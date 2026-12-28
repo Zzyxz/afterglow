@@ -262,7 +262,7 @@ void Passes::Dispatch(ID3D12GraphicsCommandList4* list, int pipeline, const char
     list->Dispatch((w + 7) / 8, (h + 7) / 8, 1);
     if (mark) mark(list, name);
 }
-void Passes::Custom(ID3D12GraphicsCommandList4* list, ID3D12PipelineState* pso, const char* name, UINT w, UINT h, ID3D12Resource* const srvIn[6], ID3D12Resource* const uavIn[3], UINT a, UINT b, bool gameTextures, ID3D12Resource* uav3, UINT c)
+void Passes::Custom(ID3D12GraphicsCommandList4* list, ID3D12PipelineState* pso, const char* name, UINT w, UINT h, ID3D12Resource* const srvIn[6], ID3D12Resource* const uavIn[3], UINT a, UINT b, bool gameTextures, ID3D12Resource* uav3, UINT c, ID3D12Resource* args, ID3D12CommandSignature* signature)
 {
     ID3D12Resource* srv[kSrvs] = { blue_.r.Get(), gameTextures ? frame_.depth : nullptr, gameTextures ? frame_.normal : nullptr, gameTextures ? frame_.motion : nullptr };
     for (int i = 0; i < 6; ++i) srv[4 + i] = srvIn[i];
@@ -270,7 +270,7 @@ void Passes::Custom(ID3D12GraphicsCommandList4* list, ID3D12PipelineState* pso, 
     Tables(list, srv, uav);
     UINT k[4] = { a, b, c, 0 };
     list->SetPipelineState(pso); list->SetComputeRoot32BitConstants(1, 4, k, 0);
-    list->Dispatch((w + 7) / 8, (h + 7) / 8, 1);
+    if (args) list->ExecuteIndirect(signature, 1, args, 0, nullptr, 0); else list->Dispatch((w + 7) / 8, (h + 7) / 8, 1);
     if (mark) mark(list, name);
 }
 

@@ -29,6 +29,7 @@ struct CacheSettings {
     UINT budget = 65536;           // rays the update may start a frame (each also costs its hit's shadow rays)
     UINT maxSamples = 8;           // most rays one cell sends a frame (when the budget allows)
     UINT evictAfter = 600;         // frames without a hit asking before a cell is freed
+    bool list = true;              // the update runs over a list of the cells that need it instead of over the whole table (rt_cache.hlsl): the same light, much cheaper on AMD's cards
     UINT debug = 0;                // 1: rtp::Passes::Gi's result is the cache's light at the visible surface (magenta: no answer)
 };
 
@@ -48,8 +49,9 @@ public:
     ID3D12Resource* Table() const { return table_.Get(); }   // for tests: Cells() + 1 records of 12 UINTs (rt_cache.hlsli)
 
 private:
-    Microsoft::WRL::ComPtr<ID3D12Resource> table_, cb_;
-    Microsoft::WRL::ComPtr<ID3D12PipelineState> pso_;
+    Microsoft::WRL::ComPtr<ID3D12Resource> table_, cb_, args_;
+    Microsoft::WRL::ComPtr<ID3D12CommandSignature> signature_;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> pso_, psoList_, psoUpdate_;
     unsigned char* cbAt_ = nullptr;
     UINT cells_ = 0, frame_ = 0, cbSlot_ = 0; UINT64 bytes_ = 0;
     bool clear_ = false, attached_ = false;

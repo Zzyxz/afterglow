@@ -189,6 +189,7 @@ uint Stagger(uint2 hp) { uint2 b = hp >> 3; return r_rate >= 4 ? ((b.y & 1) ? ((
 [numthreads(8, 8, 1)]
 void rg_sample(uint3 id : SV_DispatchThreadID)
 {
+    s_feedbackRatio = r_ratio;
     uint2 hp = id.xy; if (any(hp >= r_traceSize)) return;
     GSurf s;
     if (!GBuffer(hp * r_ratio, s)) { StoreReservoir(hp, Empty()); return; }
@@ -242,6 +243,7 @@ void rg_sample(uint3 id : SV_DispatchThreadID)
 [numthreads(GG, GG, 1)]
 void rg_sample_packed(uint3 id : SV_DispatchThreadID, uint me : SV_GroupIndex)
 {
+    s_feedbackRatio = r_ratio;
     uint2 hp = id.xy; uint at;
     if (me == 0) { gs_front = 0; gs_back = 0; }
     gs_slot[me].sun = 0; gs_slot[me].lamp = 0;
@@ -314,6 +316,7 @@ float3 DebugRamp(float v) { v = saturate(v); return float3(v, 1 - abs(v * 2 - 1)
 [numthreads(8, 8, 1)]
 void rg_spatial(uint3 id : SV_DispatchThreadID)
 {
+    s_feedbackRatio = r_ratio;
     int2 hp = id.xy; if (any(uint2(hp) >= r_traceSize)) return;
     GSurf s;
     if (!GBuffer(hp * r_ratio, s)) { u_0[hp] = 0; return; }

@@ -35,7 +35,7 @@ $shaders = @(
     @('rt_lights.hlsl', 'down', 'kRtLightsDownCs', 'rt_lights_down_cs.h'),
     @('rt_restir_gi.hlsl', 'rg_prep', 'kRtRestirPrepCs', 'rt_restir_prep_cs.h'), @('rt_restir_gi.hlsl', 'rg_sample', 'kRtRestirSampleCs', 'rt_restir_sample_cs.h'), @('rt_restir_gi.hlsl', 'rg_sample_packed', 'kRtRestirSamplePackedCs', 'rt_restir_sample_packed_cs.h'),
     @('rt_restir_gi.hlsl', 'rg_spatial', 'kRtRestirSpatialCs', 'rt_restir_spatial_cs.h'), @('rt_restir_gi.hlsl', 'rg_upsample', 'kRtRestirUpsampleCs', 'rt_restir_upsample_cs.h'),
-    @('rt_cache.hlsl', 'cache_update', 'kRtCacheUpdateCs', 'rt_cache_update_cs.h'),
+    @('rt_cache.hlsl', 'cache_list', 'kRtCacheListCs', 'rt_cache_list_cs.h'), @('rt_cache.hlsl', 'cache_update_list', 'kRtCacheUpdateListCs', 'rt_cache_update_list_cs.h'), @('rt_cache.hlsl', 'cache_update', 'kRtCacheUpdateCs', 'rt_cache_update_cs.h'),
     @('test\bounce_test.hlsl', 'pathref', 'kBounceTestPathrefCs', 'bounce_test_pathref_cs.h'),
     @('test\restir_test.hlsl', 'gbuffer_jitter', 'kRestirTestGbufferCs', 'restir_test_gbuffer_cs.h'),
     @('rt_lights.hlsl', 'census', 'kRtLightsCensusCs', 'rt_lights_census_cs.h'),

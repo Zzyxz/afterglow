@@ -25,6 +25,7 @@
 //     at the hit (RT_FLAG_CACHE, rt_cache.hlsli: every bounce, on screen or not), else a share of the ambient.
 // ShadeUnlit is the part that needs no ray: the glow and the further bounces (or, with the lit picture, everything:
 // `lit` is then false and there is nothing more to add).
+static uint s_feedbackRatio = 2;   // game pixels a pixel of last frame's indirect light (t_a, t_geoPrev); rt_restir_gi.hlsl sets its own
 float3 ShadeUnlit(uint2 px, uint k, float3 at, inout RtHit h, out bool lit)
 {
     lit = false;
@@ -37,10 +38,10 @@ float3 ShadeUnlit(uint2 px, uint k, float3 at, inout RtHit h, out bool lit)
         float4 c = mul(g_worldToPrevClip, float4(at, 1));
         float2 uv = float2(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5);
         if (c.w > 0 && all(uv > 0) && all(uv < 1)) {
-            int2 hp = int2(uv * g_size * 0.5); float4 gp = t_geoPrev.Load(int3(hp, 0));
+            int2 hp = int2(uv * g_size / s_feedbackRatio); float4 gp = t_geoPrev.Load(int3(hp, 0));
             float expect = length(at - g_prevCameraPos);
             if (gp.w > 0 && abs(gp.w - expect) < 0.03 * expect + 2 && dot(gp.xyz, h.normal) > 0.5) {
-                if (g_flags & RT_FLAG_LIT) return h.emissive + h.albedo * max(t_b.Load(int3(hp * 2, 0)).rgb, 0) * g_litScale;   // (the pixel the geometry test was made for)
+                if (g_flags & RT_FLAG_LIT) return h.emissive + h.albedo * max(t_b.Load(int3(hp * s_feedbackRatio, 0)).rgb, 0) * g_litScale;   // (the pixel the geometry test was made for)
                 bounce = t_a.Load(int3(hp, 0)).rgb; seen = true;
             }
         }

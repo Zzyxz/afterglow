@@ -179,7 +179,8 @@ public:
     // Custom then runs any compute shader written against rt_common.hlsli: srv[0..5] are t8..t13, uav[0..2] are u0..u2
     // (the caller sees to their states), a and b reach the shader as p_a and p_b. gameTextures false leaves t5..t7 unbound.
     void Bind(ID3D12GraphicsCommandList4* list, const Frame& frame);
-    void Custom(ID3D12GraphicsCommandList4* list, ID3D12PipelineState* pso, const char* name, UINT w, UINT h, ID3D12Resource* const srv[6], ID3D12Resource* const uav[3], UINT a, UINT b, bool gameTextures, ID3D12Resource* uav3 = nullptr, UINT c = 0);
+    void Custom(ID3D12GraphicsCommandList4* list, ID3D12PipelineState* pso, const char* name, UINT w, UINT h, ID3D12Resource* const srv[6], ID3D12Resource* const uav[3], UINT a, UINT b, bool gameTextures, ID3D12Resource* uav3 = nullptr, UINT c = 0,
+                ID3D12Resource* args = nullptr, ID3D12CommandSignature* signature = nullptr);   // args: the group counts come from this buffer (INDIRECT_ARGUMENT) instead of w and h
     ID3D12RootSignature* RootSignature() const { return root_.Get(); }
     void Restore(ID3D12GraphicsCommandList4* list);   // the heap, root signature and scene bindings of Bind again, after somebody else's were set (nothing else changes)
     ID3D12Resource* Geo() const { return geo_[cur_ & 1].r.Get(); }   // this frame's full-resolution geometry (rt_prep's output; NON_PIXEL_SHADER_RESOURCE after Begin)

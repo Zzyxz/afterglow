@@ -35,6 +35,7 @@ static void BounceInit()
     d.CS.pShaderBytecode = kBounceTestPathrefCs; d.CS.BytecodeLength = sizeof kBounceTestPathrefCs; Check(dev->CreateComputePipelineState(&d, IID_PPV_ARGS(&psoPathRef)), "path reference pipeline");
     gPath = Texture((W + 1) / 2, (H + 1) / 2, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, kRead);
     rtp::CacheSettings& s = cache.settings;   // (environment: for trying values)
+    if (getenv("RT_RC_NOLIST")) s.list = false;
     if (const char* e = getenv("RT_RC_CELL")) s.cell = (float)atof(e); if (const char* e = getenv("RT_RC_HISTORY")) s.history = (UINT)atoi(e); if (const char* e = getenv("RT_RC_BUDGET")) s.budget = (UINT)atoi(e);
     if (const char* e = getenv("RT_RC_JITTER")) s.jitter = (float)atof(e); if (const char* e = getenv("RT_RC_LEVELDIST")) s.levelDistance = (float)atof(e); if (const char* e = getenv("RT_RC_SAMPLES")) s.maxSamples = (UINT)atoi(e); if (const char* e = getenv("RT_RC_VIS")) s.visibility = atoi(e) != 0; if (const char* e = getenv("RT_RC_CHECKALL")) s.checkEveryHit = atoi(e) != 0;
 }

@@ -212,7 +212,7 @@ void RestirGi::Render(ID3D12GraphicsCommandList4* list, const Frame& frame, cons
     if (reset_) c.flags &= ~(FLAG_FEEDBACK | FLAG_LIT);
     if (!frame_.lit) c.flags &= ~FLAG_LIT;
     if (!frame_.cache || !frame_.cacheCb) c.flags &= ~FLAG_CACHE;
-    if (ratio_ != 2) c.flags &= ~(FLAG_FEEDBACK | FLAG_LIT);   // (Shade() reads last frame's light at half resolution)
+
     if (!frame_.lights || !frame_.lightGrid) { if (!frame_.lights) c.lightCount = 0; c.gridDim[0] = c.gridDim[1] = c.gridDim[2] = 0; }
     const float jitterPrev[2] = { reset_ ? view.jitter[0] : prevJitter_[0], reset_ ? view.jitter[1] : prevJitter_[1] };
     // This class works with unjittered matrices and the jitter beside them (rt_restir_gi.hlsl, GBuffer). A frame in

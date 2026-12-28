@@ -5237,6 +5237,7 @@ static bool LightFactsRead(const void* bl, bool shadow, LightRaw* o)
 // was seen for lcls.settle frames, and one found to be a fixture by a glowing shape stays one when that shape leaves the scene.
 // *skipOut (in units of 4): how far from the light its shadow rays stop when a glowing shape - the lamp's own bulb or
 // shade - is within the reach that makes it a fixture: past that shape's far side, F4RHI_LIGHTSHADOWS_SHADE at most.
+static bool LampSmooth() { static const bool on = !EnvIs("F4RHI_LAMPSMOOTH", "0"); return on; }   // 0: as before, a lamp's class acts at once and a lamp in its shade may wait 120 frames for its bulb to be noticed
 static unsigned char LightClassOf(const void* bl, bool shadow, LightRaw* rawOut = nullptr, int* ruleOut = nullptr, float* glowOut = nullptr, unsigned char* skipOut = nullptr)
 {
     if (skipOut) *skipOut = 0;
@@ -5245,7 +5246,7 @@ static unsigned char LightClassOf(const void* bl, bool shadow, LightRaw* rawOut 
     const UINT64 now = g_presentIndex; auto it = lcls.cache.find(bl);
     if (it != lcls.cache.end() && !rawOut) {
         LightClasses::Entry& e = it->second; e.seen = now;
-        const UINT64 period = e.cls == rtp::LC_UNKNOWN ? 8 : 90 + (((size_t)bl >> 4) & 31);
+        const UINT64 period = e.cls == rtp::LC_UNKNOWN ? 8 : LampSmooth() && !e.skip && (e.cls == rtp::LC_FILL || now - e.first < 240) ? 4 : 90 + (((size_t)bl >> 4) & 31);
         if (now - e.at < period) { if (ruleOut) *ruleOut = e.rule; if (skipOut) *skipOut = e.skip; return e.cls; }
     }
     LightRaw raw; if (!LightFactsRead(bl, shadow, &raw)) { if (rawOut) *rawOut = raw; if (ruleOut) *ruleOut = 0; return rtp::LC_UNKNOWN; }
@@ -5585,7 +5586,8 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
         rn.width = rn.height = 0; g_lodAlpha.bind = true; rn.mask11.Reset(); rn.mask12.Reset(); rn.gi11.Reset(); rn.gi12.Reset(); rn.maskSrv.Reset(); rn.giSrv.Reset();
         rn.useRestir = false;
         if (RtNextRestir()) {   // (a failure leaves the indirect light to rn.passes)
-            if (!rn.restir.Init(rt.device.Get(), dv.width, dv.height, 16)) Log("rt passes: ReSTIR GI: Init failed (%s); the plain indirect pass is used", rn.restir.Error());
+            char full[8] = {}; const UINT ratio = GetEnvironmentVariableA("F4RHI_GI_RESTIR_RATIO", full, sizeof full) && full[0] == '1' ? 1u : 2u;   // 1: a ray for every rendered pixel
+            if (!rn.restir.Init(rt.device.Get(), dv.width, dv.height, 16, ratio)) Log("rt passes: ReSTIR GI: Init failed (%s); the plain indirect pass is used", rn.restir.Error());
             else {
                 rn.useRestir = true;
                 rn.restir.denoiser = [](ID3D12GraphicsCommandList4* l, const rtp::RestirDenoise& io) { return rn.passes.NrdRadiance(l, io.noisy, io.dest, io.reset); };   // NRD's ReLAX while F4RHI_RTDENOISE=nrd is running (false: the own denoiser of rtp::RestirGi takes the frame)
@@ -5598,9 +5600,10 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
                 if (GetEnvironmentVariableA("F4RHI_GI_RESTIR_NEIGHBOURS", e, sizeof e)) { const int v = atoi(e); if (v >= 0 && v <= 8) s.spatialCount = (UINT)v; }
                 if (GetEnvironmentVariableA("F4RHI_GI_RESTIR_HISTORY", e, sizeof e)) { const int v = atoi(e); if (v >= 1 && v <= 250) s.maxHistory = (UINT)v; }
                 if (GetEnvironmentVariableA("F4RHI_GI_RESTIR_DENOISE_HISTORY", e, sizeof e)) { const int v = atoi(e); if (v >= 1 && v <= 250) s.history = (UINT)v; }
+                s.atrous = 5; if (GetEnvironmentVariableA("F4RHI_GI_RESTIR_FILTER", e, sizeof e)) { const int v = atoi(e); if (v >= 1 && v <= 5) s.atrous = (UINT)v; }   // the denoiser's blur steps, each twice as wide as the last (5: with 3 the light on plain surfaces was blotchy)
                 if (GetEnvironmentVariableA("F4RHI_GI_RESTIR_DEBUG", e, sizeof e)) { const int v = atoi(e); if (v >= 0 && v <= 4) s.debug = (UINT)v; }
-                Log("rt passes: ReSTIR GI ready: trace grid 1/2, %.0f MB of textures; temporal %d, spatial %d (%u neighbours), validation %d (every %u), visibility ray %d, a ray every %u frame(s), history %u, denoiser history %u, debug view %u",
-                    rn.restir.TextureBytes() / 1048576.0, (int)s.temporal, (int)s.spatial, s.spatialCount, (int)s.validate, s.validateEvery, (int)s.visibility, s.rate, s.maxHistory, s.history, s.debug);
+                Log("rt passes: ReSTIR GI ready: trace grid 1/%u, %u filter steps, %.0f MB of textures; temporal %d, spatial %d (%u neighbours), validation %d (every %u), visibility ray %d, a ray every %u frame(s), history %u, denoiser history %u, debug view %u",
+                    ratio, s.atrous, rn.restir.TextureBytes() / 1048576.0, (int)s.temporal, (int)s.spatial, s.spatialCount, (int)s.validate, s.validateEvery, (int)s.visibility, s.rate, s.maxHistory, s.history, s.debug);
             }
         }
         rn.passes.settings.giTextures = !rn.useRestir;   // (the plain indirect pass's own textures: not made when ReSTIR has the indirect light)
@@ -5835,6 +5838,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
         if (cacheNow && rn.cacheSpace != g_spaceFrame + 1) { rn.cacheSpace = g_spaceFrame + 1; rn.cache.Reset(); }   // another interior: its cells lie in the same numbers as the last one's
         if (cacheNow) { c.ambT[3] *= rn.cacheAmb; c.offscreenBounce *= rn.cacheAmb; rn.cache.Attach(f, cam.posAdjust); }   // (scene space + PosAdjust = the world, where the cells stay put)
         if (own) rn.passes.Begin(rt.list.Get(), f);
+        static const bool cacheList = !EnvIs("F4RHI_GI_CACHE_LIST", "0"); rn.cache.settings.list = cacheList != ((g_rtTune & 2048) != 0);   // ("rttune 2048": the other way round)
         if (cacheNow) rn.cache.Update(rt.list.Get(), rn.passes);   // before either indirect pass shades a hit
         if (want & 1) rn.passes.Shadow(rt.list.Get());
         if ((want & 2) && !rn.useRestir) rn.passes.Gi(rt.list.Get());
@@ -6232,6 +6236,21 @@ __declspec(dllexport) int __cdecl F4RHI_LightShadows(int stage, void* light, uns
         if ((int)i == pip.rec) PipboyApply(lights[n], rn.kept.c, rn.eyeNow, rn.posAdjustNow);   // F4RHI_PIPBOYSHADOW: its place in first person, the flashlight's cone
         keys.push_back(r.light); cls[n] = r.cls; tech[n] = r.technique; ++n; }
     if (EmissiveLightsOn()) EmissiveNote(em.gameLamp, lights, cls, n, rn.posAdjustNow);   // (before a fill mode acts: the lights as the game has them)
+    // A class is known some frames after its lamp is first drawn: what it does to the light comes in over half a second instead of
+    // in one frame. A lamp away for a second starts at its place. F4RHI_LAMPLOG=1 tells what changed between two frames.
+    if (n && LightClassWanted() && (lcls.fill == 2 || lcls.fill == 4)) {
+        struct Seen { UINT64 at; float dim; unsigned char cls, skip; }; static std::unordered_map<const void*, Seen> was; static const bool tell = EnvIs("F4RHI_LAMPLOG", "1");
+        const UINT64 now = g_presentIndex; const float goal = lcls.fillScale;
+        for (UINT i = 0; i < n; ++i) {
+            const float to = cls[i] == rtp::LC_FILL ? goal : 1.0f; const unsigned char skip = (unsigned char)((lights[i].flags >> rtp::LIGHT_SKIP_SHIFT) & 63);
+            auto it = was.find(keys[i]); const bool fresh = it == was.end() || now - it->second.at > 60;
+            if (tell && (fresh || it->second.cls != cls[i] || it->second.skip != skip)) Log("lamp %p: %s, class %d -> %d, stop %d -> %d, colour %.2f, at %.0f %.0f %.0f", keys[i], fresh ? "new" : "changed", fresh ? -1 : it->second.cls, cls[i], fresh ? -1 : it->second.skip * 4, skip * 4, lights[i].color[1], lights[i].pos[0], lights[i].pos[1], lights[i].pos[2]);
+            float dim = fresh ? to : it->second.dim; const float step = fabsf(1 - goal) / 30; dim = dim < to ? (dim + step < to ? dim + step : to) : (dim - step > to ? dim - step : to);
+            was[keys[i]] = { now, dim, cls[i], skip };
+            if (LampSmooth() && dim != to && to > 0) for (int k = 0; k < 3; ++k) lights[i].color[k] *= dim / to;   // (the fill mode below multiplies by `to`)
+        }
+        if (was.size() > 4096) for (auto s = was.begin(); s != was.end();) { if (now - s->second.at > 600) s = was.erase(s); else ++s; }
+    }
     if (n && LightClassWanted()) {
         if (LightCensusDue()) {   // every light as the game has it (before a fill mode acts), each looked at afresh
             ls.censusRows.resize(n);
