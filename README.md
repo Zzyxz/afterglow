@@ -58,6 +58,27 @@ RDNA 4 card and has never been run.
 
 Screenshots are of Fallout 4, a game by Bethesda; all rights in it are its owners'.
 
+## What to expect on RDNA 4 (an estimate, not a measurement)
+
+RDNA 4 cards (Radeon RX 9000) have faster ray tracing hardware than RDNA 3 and can run AMD's FSR Ray Regeneration, a denoiser RDNA 3
+cards cannot use. **This project has not been run on one.** Estimated averages for a Radeon RX 9070 XT, same settings, RT on + FSR:
+
+| View | RX 7900 XTX, measured | RX 9070 XT, estimated |
+|---|---|---|
+| Diamond City market, night | 84 | 85 to 105 |
+| The Prydwen, main deck | 150 | 150 to 170 |
+| Faneuil Hall street, day | 124 | 125 to 140 |
+| Faneuil Hall courtyard, day | 145 | 145 to 175 |
+| The Third Rail entrance, Goodneighbor | 227 | 225 to 265 |
+
+That is from about the same speed to about 25% faster than the RX 7900 XTX, with the most to gain where ray tracing takes most of the frame. It is
+worked out from the time the RX 7900 XTX spent on ray tracing in each view, taking the RX 9070 XT as 5% to 35% faster in that part and 0% to 7%
+slower in the rest, the range of [TechSpot's comparison of the two cards](https://www.techspot.com/review/3191-radeon-9070-xt-vs-radeon-7900-xtx/)
+in other games. Drivers, the processor and the scene can move it outside this range.
+
+Ray Regeneration support is in the code as an option, off by default (`F4RHI_RTDENOISE=fsr`), and covers the indirect light only. Its inputs pass
+their offline tests, but it has never been run, so its picture and its cost are unknown and not part of the estimate. Results from RDNA 4 owners are welcome.
+
 ## What this is
 
 This tree is the [f4_decomp](https://github.com/momusdigital/f4_decomp) decompilation of Fallout 4 (at its commit
