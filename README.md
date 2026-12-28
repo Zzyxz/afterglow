@@ -16,6 +16,50 @@ from the original project's page.*
 > See `docs\port\fsr.md`, `docs\port\amd_rt.md` and `devtools\linux\README.md`.
 > Tested on one Radeon RX 7900 XTX under Linux with Proton. Not tested: RDNA 4, NVIDIA and Intel cards, Windows, HDR output.
 
+## Ray tracing off and on, with frame rates
+
+Radeon RX 7900 XTX, Core i9-13900KF, Linux with Proton, 2560 x 1440. Average frames a second:
+
+| View | RT off | RT off + FSR | RT on | RT on + FSR |
+|---|---|---|---|---|
+| Diamond City market, night | 137 | 133 | 49 | **84** |
+| The Prydwen, main deck | 242 | 237 | 116 | **150** |
+| Faneuil Hall street, day | 108 | 104 | 103 | **124** |
+| Faneuil Hall courtyard, day | 127 | 131 | 95 | **145** |
+| The Third Rail entrance, Goodneighbor | 573 | 545 | 152 | **227** |
+
+FSR is the Quality mode (drawn at 1707 x 960); without it the game is drawn at full size. Each number is the average of two runs
+of 8 seconds with a still camera and no frame cap; the two differed by 10% at most. Expect less in motion and in fights. With ray tracing
+off the graphics card is not the limit in these views, so FSR gains little or nothing. "RT off" is this renderer with its ray tracing switched off,
+not the original game.
+
+Left: ray tracing off. Right: on, at the default settings. Both with FSR Quality. FSR Ray Regeneration is not shown: it needs an
+RDNA 4 card and has never been run.
+
+**Diamond City market, night**
+
+![Diamond City market, night: ray tracing off (left) and on (right)](docs/images/rt_market.jpg)
+
+**The Prydwen, main deck**
+
+![The Prydwen, main deck: ray tracing off (left) and on (right)](docs/images/rt_prydwen.jpg)
+
+**Faneuil Hall street, day**
+
+![Faneuil Hall street, day: ray tracing off (left) and on (right)](docs/images/rt_street.jpg)
+
+**Faneuil Hall courtyard, day**
+
+![Faneuil Hall courtyard, day: ray tracing off (left) and on (right)](docs/images/rt_square.jpg)
+
+**The Third Rail entrance, Goodneighbor**
+
+![The Third Rail entrance, Goodneighbor: ray tracing off (left) and on (right)](docs/images/rt_rail.jpg)
+
+Screenshots are of Fallout 4, a game by Bethesda; all rights in it are its owners'.
+
+## What this is
+
 This tree is the [f4_decomp](https://github.com/momusdigital/f4_decomp) decompilation of Fallout 4 (at its commit
 `00cee10bb6d00c76f442f3a86f49d6588ce77835`) with a new renderer back end. The game's Direct3D 11 calls are carried
 out in Direct3D 12 by a module of our own (`f4rhi.dll`, source in `rhi\`), and on top of that:
@@ -38,8 +82,8 @@ need your own copy of the game, and you build your own executable from it. Read 
 (`README_f4_decomp.md`) first: everything it says about what the decompilation is, and is not, applies here too.
 Read `LICENSE-f4rhi.md` for what is licensed and what is not.
 
-**State.** Developed and measured on one machine (RTX 5090, 3840 x 2160, Windows 11). The fallbacks for other
-hardware described below are in the code but have not been run on such hardware.
+**State.** The original was developed and measured on one machine (RTX 5090, 3840 x 2160, Windows 11). The changes for AMD
+cards were developed and measured on a Radeon RX 7900 XTX under Linux. Other hardware has not been tried.
 
 ## What changed against f4_decomp
 
