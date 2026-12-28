@@ -335,14 +335,14 @@ void Passes::Begin(ID3D12GraphicsCommandList4* list, const Frame& frame)
         nrdBegun_ = nrd->Begin(list, *this, cam);
     }
 }
-void Passes::Denoise(ID3D12GraphicsCommandList4* list, const char* what, UINT scale, Tex& raw, Tex* hist, Tex* mom, Tex* filt, Tex* geo, UINT maxHistory, float clampK, UINT iterations, float sigma, Tex** result, UINT d)
+void Passes::Denoise(ID3D12GraphicsCommandList4* list, const char* what, UINT scale, Tex& raw, Tex* hist, Tex* mom, Tex* filt, Tex* geo, UINT maxHistory, float clampK, UINT iterations, float sigma, Tex** result, UINT d, Tex* light)
 {
     UINT c = geoCur_, p = c ^ 1, w = scale == 1 ? rw_ : rhw_, h = scale == 1 ? rh_ : rhh_;
     char name[48];
     if (!hist[0].r && !OwnTextures(scale)) { error_ = "textures (the own denoiser's history)"; *result = &raw; return; }   // (out of memory: the raw trace)
     const bool sun = hist == shHist_, own = sun || hist == giHist_;   // (the local lights' chains keep their own account of a gap: lsLast_, lsReset_)
     UINT skipped = ~1u; UINT& ranAt = own ? ownAt_[sun ? 0 : 1] : skipped; const bool gap = own && ranAt + 1 != cur_; ranAt = cur_;   // did not run last frame (NRD had the signal, or the textures are new): no history
-    { Tex* srv[kSrvs - 4] = { &geo[c], &geo[p], &raw, &hist[p], &mom[p], nullptr }; Tex* uav[kUavs] = { &hist[c], &mom[c], &filt[0] };
+    { Tex* srv[kSrvs - 4] = { &geo[c], &geo[p], &raw, &hist[p], &mom[p], light }; Tex* uav[kUavs] = { &hist[c], &mom[c], &filt[0] };
       snprintf(name, sizeof name, "%s temporal", what);
       Dispatch(list, P_TEMPORAL, name, w, h, srv, uav, scale, maxHistory, clampK, nullptr, d | (gap ? 1u : 0u)); }
     for (UINT i = 0; i < iterations; ++i) {
@@ -579,7 +579,7 @@ bool Passes::Lights(ID3D12GraphicsCommandList4* list, const Frame& frameIn, cons
             }
             if (answer == DENOISE_BUILTIN) {
                 if (denoiser) { const bool was = lsReset_; if (!chain(ch, rw, rh)) { reset_ = wasReset; return false; } if (lsReset_ && !was) reset_ = true; }
-                Denoise(list, ch ? "lights specular" : "lights diffuse", half ? 2 : 1, *noisy, hist, mom, filt, half ? geoHalf_ : geo_, settings.lightsHistory, settings.lightsClamp, settings.lightsAtrous, settings.lightsSigma, &out, (ch ? 16u : 0u) | 8u);   // bit 3: the shadow kind of history clamp at half resolution too
+                Denoise(list, ch ? "lights specular" : "lights diffuse", half ? 2 : 1, *noisy, hist, mom, filt, half ? geoHalf_ : geo_, settings.lightsHistory, settings.lightsClamp, settings.lightsAtrous, settings.lightsSigma, &out, (ch ? 16u : 0u) | 8u | (settings.lightsCalm ? 32u : 0u), settings.lightsCalm ? ud : nullptr);   // bit 3: the shadow kind of history clamp at half resolution too
             }
             if (out) { if (ch) { shareS = out; sBits = 0; } else shareD = out; }
         }
@@ -589,7 +589,7 @@ bool Passes::Lights(ID3D12GraphicsCommandList4* list, const Frame& frameIn, cons
     // (the one-ray estimates are in lsRaw_; when resolve does not read them the diffuse picture is written over them)
     Tex* outD = rawT;
     if (shareD == rawT || shareS == rawT || half) { if (!LsNeed(lsOutD_, rw, rh, F)) { reset_ = wasReset; return false; } outD = &lsOutD_; }
-    { UINT a = (in.view & 255) | sBits | (half ? 1024u : 0u);
+    { UINT a = (in.view & 255) | sBits | (half ? 1024u : 0u) | (settings.lightsCalm ? 4096u : 0u);
       Tex* srv[kSrvs - 4] = { &geo_[c], half ? &geoHalf_[c] : nullptr, shareD, shareS, ud, us }; Tex* uav[kUavs] = { outD, &lsOutS_, den ? &lsShare_[c] : nullptr, nullptr };
       inMotionSlot_ = half ? &lsRaw_ : nullptr;            // (rt_lights.hlsl: t_own)
       Dispatch(list, P_LS_RESOLVE, "lights resolve", rw, rh, srv, uav, a, 0, shareD == rawT ? 0.0f : k.lsSnap); inMotionSlot_ = nullptr; }

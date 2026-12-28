@@ -7242,7 +7242,7 @@ static void RtSetConsole(const char* what)
         { "rsteady", &f.steady, nullptr, nullptr }, { "rsoft", &f.softGate, nullptr, nullptr }, { "rhist", nullptr, &f.history, nullptr }, { "rclamp", nullptr, nullptr, &f.clampK }, { "rsteps", nullptr, &f.atrous, nullptr },
         { "rluma", nullptr, nullptr, &f.clampLuma }, { "rblur", nullptr, nullptr, &f.blurPixels }, { "rlobe", nullptr, nullptr, &f.lobeBlur }, { "rsigma", nullptr, nullptr, &f.sigma }, { "rvirt", nullptr, nullptr, &f.virtualAlpha },
         { "ghist", nullptr, &q.history, nullptr }, { "gsteps", nullptr, &q.atrous, nullptr }, { "gclamp", nullptr, nullptr, &q.clampK }, { "gsigma", nullptr, nullptr, &q.sigma }, { "gmax", nullptr, &q.maxHistory, nullptr }, { "gnear", nullptr, &q.spatialCount, nullptr },
-        { "lhist", nullptr, &p.lightsHistory, nullptr }, { "lsteps", nullptr, &p.lightsAtrous, nullptr }, { "lclamp", nullptr, nullptr, &p.lightsClamp }, { "lsigma", nullptr, nullptr, &p.lightsSigma }, { "lhalf", &p.lightsHalf, nullptr, nullptr } };
+        { "lhist", nullptr, &ls.history, nullptr }, { "lsteps", nullptr, &ls.atrous, nullptr }, { "lclamp", nullptr, nullptr, &p.lightsClamp }, { "lsigma", nullptr, nullptr, &p.lightsSigma }, { "lhalf", &ls.half, nullptr, nullptr }, { "lcalm", &p.lightsCalm, nullptr, nullptr }, { "gcalm", &q.calm, nullptr, nullptr } };
     for (const Item& i : items) if (!strcmp(i.name, n)) { const float was = i.b ? *i.b : i.u ? (float)*i.u : *i.f; if (i.b) *i.b = v != 0; else if (i.u) *i.u = (UINT)v; else *i.f = v; Log("console: rtset %s %g (was %g)", n, v, was); return; }
     Log("console: rtset: no setting '%s'", n);
 }

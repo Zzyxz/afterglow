@@ -301,7 +301,7 @@ void RestirGi::Render(ID3D12GraphicsCommandList4* list, const Frame& frame, cons
             char name[48];
             { Bind b; b.virtualFrame = true; b.srv[0] = &geo_[cu]; b.srv[1] = &geo_[pr]; b.srv[2] = &raw_; b.srv[3] = &hist_[pr]; b.srv[4] = &mom_[pr];
               b.uav[0] = &hist_[cu]; b.uav[1] = &mom_[cu]; b.uav[2] = &filt_[0];
-              Dispatch(list, P_TEMPORAL, "gi restir temporal", tw_, th_, b, 1, st.history, st.clampK, dreset | 2u); }   // bit 1: the indirect light's history test (rt_denoise.hlsl)
+              Dispatch(list, P_TEMPORAL, "gi restir temporal", tw_, th_, b, 1, st.history, st.clampK, dreset | 2u | (st.calm ? 32u : 0u)); }   // bit 1: the indirect light's history test (rt_denoise.hlsl)
             for (UINT i = 0; i < st.atrous; ++i) {
                 Bind b; b.virtualFrame = true; b.srv[0] = &geo_[cu]; b.srv[2] = &filt_[i & 1]; b.uav[0] = &filt_[(i & 1) ^ 1];
                 snprintf(name, sizeof name, "gi restir atrous %u", i);

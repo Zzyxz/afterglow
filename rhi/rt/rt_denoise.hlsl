@@ -22,14 +22,15 @@ float3 PosAt(int2 q, float dist) { return g_cameraPos + ViewDir(float2(q * p_a) 
 float3 Signal(int2 q) { float4 v = t_a.Load(int3(q, 0)); return (p_d & 16) ? v.aaa : v.rgb; }
 
 // The group's 8 x 8 pixels and two around them, read once for all 64 (each pixel looks at 5 x 5): rgb the signal, a = 1 on
-// a surface, 0 on the sky and outside the picture.
+// a surface, 0 on the sky and outside the picture. (The lamps' shares with p_d bit 5: a = the unshadowed lamp light there, t_d.
+// Where no lamp reaches, the share says 1 and multiplies nothing; it must not tell a dark neighbour that it is lit.)
 #define TW 12
 groupshared float4 gs_tap[TW * TW];
 [numthreads(8, 8, 1)]
 void temporal(uint3 id : SV_DispatchThreadID, uint3 inGroup : SV_GroupThreadID, uint me : SV_GroupIndex)
 {
     { int2 from = int2(id.xy - inGroup.xy) - 2, all = PassSize();
-      for (uint i = me; i < TW * TW; i += 64) { int2 q = from + int2(i % TW, i / TW); bool on = !any(q < 0) && !any(q >= all) && t_geo.Load(int3(q, 0)).w > 0; gs_tap[i] = on ? float4(Signal(q), 1) : 0; } }
+      for (uint i = me; i < TW * TW; i += 64) { int2 q = from + int2(i % TW, i / TW); bool on = !any(q < 0) && !any(q >= all) && t_geo.Load(int3(q, 0)).w > 0; gs_tap[i] = on ? float4(Signal(q), (p_d & 40) == 40 ? Luma(t_d.Load(int3(q * p_a, 0)).rgb) + 1e-6 : 1) : 0; } }
     GroupMemoryBarrierWithGroupSync();
     int2 px = id.xy; int2 size = PassSize(); if (px.x >= size.x || px.y >= size.y) return;
     float4 geo = t_geo.Load(int3(px, 0)); float3 raw = Signal(px);
@@ -40,6 +41,19 @@ void temporal(uint3 id : SV_DispatchThreadID, uint3 inGroup : SV_GroupThreadID, 
     for (int y = -2; y <= 2; ++y) for (int x = -2; x <= 2; ++x) {
         float4 c = gs_tap[(inGroup.y + 2 + y) * TW + inGroup.x + 2 + x]; if (c.a <= 0) continue;
         m1 += c.rgb; m2 += c.rgb * c.rgb; n += 1;
+    }
+    // p_d bits 3 and 5 together (the lamps' shares): in deep shadow one ray in dozens reaches a lamp and says "all of its light",
+    // up to four times over. Where the 24 around it agree on next to nothing it is held near what they say; in a penumbra
+    // they differ among themselves and it passes. What is lost is a share of a few hundredths.
+    if ((p_d & 40) == 40 && n > 8) {
+        float3 mo = 0, so = 0; float wo = 0;
+        for (int oy = -2; oy <= 2; ++oy) for (int ox = -2; ox <= 2; ++ox) {
+            if (!ox && !oy) continue;
+            float4 c = gs_tap[(inGroup.y + 2 + oy) * TW + inGroup.x + 2 + ox]; if (c.a <= 0) continue;
+            mo += c.rgb * c.a; so += c.rgb * c.rgb * c.a; wo += c.a;
+        }
+        mo /= wo; so = sqrt(max(0, so / wo - mo * mo)); float3 held = min(raw, mo + 2 * so + 0.1);
+        m1 += held - raw; m2 += held * held - raw * raw; raw = held;
     }
     m1 /= n; m2 /= n; float3 sd = sqrt(max(0, m2 - m1 * m1));
 
@@ -95,6 +109,21 @@ void temporal(uint3 id : SV_DispatchThreadID, uint3 inGroup : SV_GroupThreadID, 
     }
     float len = 0; float lum = Luma(raw);
     float3 color = raw; float2 moments = float2(lum, lum * lum);
+    if (w <= 0.01 && (p_d & 32)) {
+        // p_d bit 5: a pixel without history does not start from its one ray (a lucky one is a bright dot, which the filter
+        // spreads and the history keeps) but from the mean of the rays around it as far away as it is, and counts as several frames. Those that face
+        // another way count less, not nothing: a blade of grass or a splinter has next to no neighbour of its own.
+        float3 s1 = 0, topC = 0; float s2 = 0, sn = 0, sw = 0, top = 0, second = 0;
+        for (int sy = -2; sy <= 2; ++sy) for (int sx = -2; sx <= 2; ++sx) {
+            float4 tap = gs_tap[(inGroup.y + 2 + sy) * TW + inGroup.x + 2 + sx]; if (tap.a <= 0) continue;
+            float4 gs = t_geo.Load(int3(px + int2(sx, sy), 0)); if (abs(gs.w - geo.w) > max(tol, 0.03 * geo.w + 2)) continue;
+            if (p_d & 8) tap.rgb = saturate(tap.rgb);
+            float ls = Luma(tap.rgb), kn = dot(gs.xyz, geo.xyz) < 0.7 ? 0.3 : 1; sn += kn; kn *= tap.a; s1 += tap.rgb * kn; s2 += ls * ls * kn; sw += kn;
+            if (ls * kn > top) { second = top; top = ls * kn; topC = tap.rgb * kn; } else second = max(second, ls * kn);
+        }
+        if (top > 2 * second) s1 -= topC * (1 - 2 * second / top);   // (one lucky ray among them does not speak for all)
+        if (sn > 1) { color = max(s1, 0) / sw; moments = float2(Luma(color), s2 / sw); len = min(sn * 0.5, 6) - 1; len = max(len, 0); }
+    }
     if (w > 0.01) {
         hist /= w; mom /= w; len = hist.a;
         // (history found a pixel away while the picture moves is a neighbour's, uncovered ground more often than not: it counts for a few frames, enough to start from, not for a settled one)

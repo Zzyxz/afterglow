@@ -122,6 +122,7 @@ struct Settings {
     bool lightsHalf = true;             // the built-in denoiser works on the shares at half resolution (a quarter of its cost; the unshadowed light stays at full resolution). Off, or with `denoiser` set: full resolution
     bool lightsSignal = false;          // with `denoiser` set: the trace also writes the signal NVIDIA's SIGMA takes (DenoiseJob::signal) and the hook is offered ONE job, "lights signal", before the two of the shares. The ray then finds the nearest occluder (dearer than the first), and reservoirs are not reused
     bool lightsSpecular = true;         // the specular light's share is denoised by itself; off: it follows the diffuse light's (half the denoising)
+    bool lightsCalm = true;             // against bright dots while the picture moves: a pixel without history starts from the rays around it, and so does a thin thing's own estimate in resolve
     UINT lightsHistory = 24, lightsAtrous = 3; float lightsClamp = 1.0f, lightsSigma = 3.0f;
 };
 // One denoising job of Lights(), for a denoiser other than the built-in one (Passes::denoiser). The signal is a share
@@ -239,7 +240,7 @@ private:
     void Tables(ID3D12GraphicsCommandList4* list, ID3D12Resource* const srv[kSrvs], ID3D12Resource* const uav[kUavs]);
     void Dispatch(ID3D12GraphicsCommandList4* list, int pipeline, const char* name, UINT w, UINT h,
                   Tex* const srv[kSrvs - 4], Tex* const uav[kUavs], UINT a, UINT b, float c, ID3D12Resource* extB = nullptr, UINT bits = 0, ID3D12Resource* extA = nullptr);
-    void Denoise(ID3D12GraphicsCommandList4* list, const char* what, UINT scale, Tex& raw, Tex* hist, Tex* mom, Tex* filt, Tex* geo, UINT maxHistory, float clampK, UINT iterations, float sigma, Tex** result, UINT d = 0);
+    void Denoise(ID3D12GraphicsCommandList4* list, const char* what, UINT scale, Tex& raw, Tex* hist, Tex* mom, Tex* filt, Tex* geo, UINT maxHistory, float clampK, UINT iterations, float sigma, Tex** result, UINT d = 0, Tex* light = nullptr);
 
     Microsoft::WRL::ComPtr<ID3D12Device5> device_;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> root_;

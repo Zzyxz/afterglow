@@ -489,7 +489,22 @@ void resolve(uint3 id : SV_DispatchThreadID)
         // A pixel none of the four lies on the surface of (a thin thing: a table's leg far away, a wire) would take the
         // share of what is behind it. It takes its own one-ray estimate instead, for the part the four cannot vouch for:
         // noisy, but of the right surface.
-        if (g.w > 0) share = lerp(saturate(t_own.Load(int3(px, 0))), share, saturate(wSum * 4));
+        if (g.w > 0 && wSum < 0.25) {
+            float4 own = saturate(t_own.Load(int3(px, 0)));
+            if (p_a & 4096) {
+                // One ray says "all of the lamp" or "none of it": on grass tips that was a bright dot that came and went.
+                // So the rays of the pixels around that are as far away speak with it, each by the light it is the share of.
+                float4 o4 = 0; float ow = 0;
+                for (int y = -2; y <= 2; ++y) for (int x = -2; x <= 2; ++x) {
+                    int2 q = int2(px) + int2(x, y); if (any(q < 0) || any(q >= int2(g_size))) continue;
+                    float dq = t_geo.Load(int3(q, 0)).w; if (dq <= 0 || abs(dq - g.w) > 0.03 * g.w + 2) continue;
+                    float k = (Luma(t_c.Load(int3(q, 0)).rgb + t_d.Load(int3(q, 0)).rgb) + 1e-5) / (4 + x * x + y * y);
+                    o4 += saturate(t_own.Load(int3(q, 0))) * k; ow += k;
+                }
+                own = o4 / max(ow, 1e-9);
+            }
+            share = lerp(own, share, saturate(wSum * 4));
+        }
         if (!((px.x | px.y) & 1)) u_2[px >> 1] = ShareAt(px >> 1);
     } else { share = ShareAt(px); u_2[px] = share; }
     float3 shareD = share.rgb; float shareS = share.a;

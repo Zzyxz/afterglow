@@ -310,13 +310,17 @@ void temporal(uint3 id : SV_DispatchThreadID)
     if (geo.a <= 0) { u_0[h] = 0; u_1[h] = 0; u_2[h] = 0; return; }
     float3 n; float alpha; uint source; UnpackGeo(geo, n, alpha, source);
 
-    float3 m1 = 0, m2 = 0; float cnt = 0, invMin = 1e9, invMax = 0, oMax = 0;   // inv: one over the hit distance (a miss: 0); oMax: the brightest of the other eight
+    float3 m1 = 0, m2 = 0; float cnt = 0, invMin = 1e9, invMax = 0, oMax = 0, top = -1, second = 0; float3 topC = 0;   // top, second: the brightest two of the nine; inv: one over the hit distance (a miss: 0); oMax: the brightest of the other eight
     for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
         int2 q = h + int2(x, y); if (any(q < 0) || any(q >= size)) continue;
         float4 c = t_a.Load(int3(q, 0)); if (c.a < 0) continue;
         m1 += c.rgb; m2 += c.rgb * c.rgb; cnt += 1; float iq = c.a > 0 ? 1 / c.a : 0; invMin = min(invMin, iq); invMax = max(invMax, iq); if (x || y) oMax = max(oMax, Luma(c.rgb));
+        float lq = Luma(c.rgb); if (lq > top) { second = max(top, 0); top = lq; topC = c.rgb; } else second = max(second, lq);
     }
-    m1 /= cnt; m2 /= cnt; float3 sd = sqrt(max(0, m2 - m1 * m1));
+    // REFL_STEADY: the brightest of the nine is held to twice the next one in their mean as well. Without this one ray into a lamp made its
+    // eight neighbours start from a ninth of it where they had no history: a bright spot three traced pixels wide on every uncovered plank.
+    if ((r_flags & REFL_STEADY) && cnt > 1 && top > 2 * second + 0.02) { float f = (2 * second + 0.02) / top; m1 -= topC * (1 - f); m2 -= topC * topC * (1 - f * f); }
+    m1 = max(m1, 0) / cnt; m2 /= cnt; float3 sd = sqrt(max(0, m2 - m1 * m1));
     // REFL_STEADY: in a dark room one ray in many comes back from a lamp, up to r_clampLuma bright among neighbours that met dark metal; the
     // filter spreads it into a soft dot that lives as long as the history. Such a sample is held to twice the brightest of its eight neighbours.
     if (r_flags & REFL_STEADY) { float l0 = Luma(raw.rgb), lim = 2 * oMax + 0.02; if (l0 > lim) raw.rgb *= lim / l0; }
@@ -341,7 +345,7 @@ void temporal(uint3 id : SV_DispatchThreadID)
         if (!have) have = History(v, size, uvSurface, false, pos, pos, n, alpha, geo.a, expect, tol, hist, mom);
     }
     float len = 0, lum = Luma(raw.rgb); float3 color = raw.rgb;
-    if (!have && (r_flags & REFL_STEADY)) color = m1;   // no history: the nine rays around speak for the pixel, not its one
+    if (!have && (r_flags & REFL_STEADY)) { color = m1; lum = Luma(m1); len = min(cnt * 0.33, 2); }   // no history: the nine rays around speak for the pixel, not its one
     // .w: did the ray bring anything (REFL_MISSKEEP: a miss off screen did not); accumulated, the share of the lobe that does
     float4 moments = float4(lum, lum * lum, raw.a > 0 ? 1 / raw.a : 0, Met(source));
     if (have) {
