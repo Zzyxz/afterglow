@@ -196,6 +196,7 @@ struct Context final : ID3D11DeviceContext {
     GpuProf* prof = nullptr;
     void ProfSet(const GpuProf::Key& k, const ResourceCore* core, const ResourceCore* depthCore); void ProfDraw(UINT count); void ProfCompute(); void ProfTexture(UINT kind, const ResourceCore* core); void ProfListEnd(); void ProfListStart(); void ProfFrame();
 
+    Buffer* hookOwner = nullptr; alignas(16) unsigned char hookCopy[1024];   // the constant buffer being filled for g_cbHook (Map)
     Context(Device* d, bool isDeferred) : dev(d), deferred(isDeferred) { if (deferred) ++dev->holds; }   // a deferred context exists only while the caller holds it; the immediate one counts while the caller holds it (AddRef)
     ~Context()
     {
