@@ -77,6 +77,22 @@ static void ResolveNow(UINT64 frame, bool atMark)
     static bool said = false; if (!said) { said = true; Log("cull: first test submitted %s: depth %llux%u format %d, rendered %ux%u, matrix reading %d, camera entry %d of %d", atMark ? "at the mark" : "before Present", (unsigned long long)dd.Width, dd.Height, (int)dd.Format, a.width, a.height, reading, pick.picked, pick.count); }
 }
 
+// "path FILE SECONDS" of the F4RHI_CONSOLE list (test aid): the player is carried along a line of points in even steps of
+// distance ("x y z heading" a line, a file in the game folder), by the clock, so that two runs show the same view at the same
+// moment whatever their frame rate. Meant for use after "tcl" (no falling, no walls).
+static struct Path { bool on = false; double t0 = 0, secs = 1; std::vector<std::array<float, 4>> points; } path;
+static void PathTick()
+{
+    if (!path.on || !OnMainThread()) return;
+    double t = (NowMs() - path.t0) / (path.secs * 1000.0); if (t >= 1) { t = 1; path.on = false; }
+    const double at = t * (double)(path.points.size() - 1); const size_t i = (std::min)((size_t)at, path.points.size() - 2); const float f = (float)(at - (double)i);
+    static char cmds[256][48]; static unsigned next = 0; static const char* const what[4] = { "player.setpos x %.3f", "player.setpos y %.3f", "player.setpos z %.3f", "player.setangle z %.3f" };
+    for (int k = 0; k < 4; ++k) {
+        char* cmd = cmds[next++ & 255]; sprintf_s(cmd, 48, what[k], path.points[i][k] + (path.points[i + 1][k] - path.points[i][k]) * f);
+        reinterpret_cast<void (*)(const char*)>(reinterpret_cast<char*>(GetModuleHandleA(nullptr)) + 0x125b4a0)(cmd);
+    }
+}
+
 // From F4RHI_Frame (after it has counted the present): the frame that ends is g_presentIndex - 1.
 static void CullFrame(void* rendererData, void* renderTargetManager)
 {
@@ -87,6 +103,7 @@ static void CullFrame(void* rendererData, void* renderTargetManager)
         sprintf_s(cmd, 48, "player.setangle z %.3f", turn.from + (turn.to - turn.from) * (float)t);
         reinterpret_cast<void (*)(const char*)>(reinterpret_cast<char*>(GetModuleHandleA(nullptr)) + 0x125b4a0)(cmd);
     }
+    PathTick();
     if (!inited || !OnMainThread()) return;
     const UINT64 frame = g_presentIndex - 1;
     if (openedAt == frame) { ++nFrames; ResolveNow(frame, false); }
@@ -110,6 +127,14 @@ static double TurnStart(const char* args)
     float from = 0, to = 360, secs = 6; sscanf_s(args, "%f %f %f", &from, &to, &secs); if (!(secs > 0.1f)) secs = 0.1f;
     turn.from = from; turn.to = to; turn.secs = secs; turn.t0 = NowMs(); turn.on = true;
     Log("console: turn: player.setangle z from %.1f to %.1f over %.1f s", from, to, secs);
+    return secs;
+}
+static double PathStart(const char* args)
+{
+    char name[64] = ""; float secs = 60; sscanf_s(args, "%63s %f", name, (unsigned)sizeof name, &secs); path.points.clear(); FILE* f = nullptr;
+    if (!fopen_s(&f, name, "r")) { std::array<float, 4> p; while (fscanf_s(f, "%f %f %f %f", &p[0], &p[1], &p[2], &p[3]) == 4) path.points.push_back(p); fclose(f); }
+    if (path.points.size() < 2 || !(secs > 0.1f)) { Log("console: path: %s has no usable points", name); return 0; }
+    path.secs = secs; path.t0 = NowMs(); path.on = true; Log("console: path: %s, %zu points in %.1f s", name, path.points.size(), secs);
     return secs;
 }
 }   // namespace cullglue

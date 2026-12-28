@@ -236,6 +236,30 @@ static void JumpHook()   // by DllMain, before the game runs
 // F4RHI_REFLEX (the block "Latency" further down): markers around the game's Present, the frame start when the game does not tell it, the end of it all.
 static bool g_reflNow = true, g_cacheNow = true; static void RtSetConsole(const char* what);   // "rtset" in the console list
 extern "C" { static bool ReflexPresentBegin(); static void ReflexPresentEnd(bool marked); static void ReflexGone(); static void ReflexConsole(const char* command); static void FgShotAsk(const char* name); }   // defined inside the file's extern "C" part
+// F4RHI_STATLOG=1 (off): f4rhi_stats.csv in the game folder, a line every quarter second: time ms, frames the game rendered and
+// pictures presented since the start, average delay in ms from the start of a frame (its waits over, input about to be read)
+// to its picture: Direct3D 11: the card has finished it; native with frame generation: its own Present has returned (the
+// later of the two moments, so the comparison favours Direct3D 11). "mark NAME" in the console list adds a line with the time.
+struct StatLog { bool asked = false, on = false; FILE* f = nullptr; double start = 0, last = 0, handSum = 0; int handN = 0; UINT64 frames = 0; ComPtr<ID3D11Fence> fence; ComPtr<ID3D11DeviceContext4> context; HANDLE wake = nullptr; std::mutex m; std::vector<std::pair<UINT64, double>> open; double doneSum = 0; int doneN = 0; };
+static StatLog g_stat; static double NowMs(); static void StatShown(unsigned long long* presents, double* after);   // the latter below f4fg's part
+static bool StatOn() { if (!g_stat.asked) { g_stat.asked = true; char e[4]; if (GetEnvironmentVariableA("F4RHI_STATLOG", e, sizeof e) && e[0] == '1') g_stat.on = !fopen_s(&g_stat.f, "f4rhi_stats.csv", "wb"); } return g_stat.on; }
+static void StatMark(const char* name) { if (StatOn()) { fprintf(g_stat.f, "%.3f,mark,%s\n", NowMs(), name); fflush(g_stat.f); } }
+static void StatPresent(IDXGISwapChain* chain, bool native)   // right before the game's Present
+{
+    StatLog& s = g_stat; if (!StatOn()) return; const double now = NowMs(); ++s.frames;
+    if (s.start > 0 && native) { s.handSum += now - s.start; ++s.handN; }
+    if (s.start > 0 && !native) {
+        if (!s.context) { ComPtr<ID3D11Device5> d; ComPtr<ID3D11DeviceContext> c; if (SUCCEEDED(chain->GetDevice(IID_PPV_ARGS(&d))) && SUCCEEDED(d->CreateFence(0, D3D11_FENCE_FLAG_NONE, IID_PPV_ARGS(&s.fence)))) { d->GetImmediateContext(&c); c.As(&s.context); s.wake = CreateEventA(nullptr, FALSE, FALSE, nullptr);
+                CreateThread(nullptr, 0, [](void*) -> DWORD { StatLog& s = g_stat; for (;;) { UINT64 v = 0; double t = 0; { std::lock_guard<std::mutex> l(s.m); if (!s.open.empty()) { v = s.open[0].first; t = s.open[0].second; } } if (!v) { Sleep(0); continue; }
+                    if (s.fence->GetCompletedValue() < v) { s.fence->SetEventOnCompletion(v, s.wake); WaitForSingleObject(s.wake, 200); } const double d = NowMs() - t; std::lock_guard<std::mutex> l(s.m); s.open.erase(s.open.begin()); s.doneSum += d; ++s.doneN; } }, nullptr, 0, nullptr); } else { static bool said = false; if (!said) { said = true; Log("statlog: no Direct3D 11 fence: no delay"); } } }
+        if (s.context) { s.context->Signal(s.fence.Get(), s.frames); std::lock_guard<std::mutex> l(s.m); s.open.push_back({ s.frames, s.start }); }
+    }
+    s.start = 0;
+    if (now - s.last < 250) return; s.last = now; double delay = 0; unsigned long long shown = s.frames;
+    if (native) { double after = 0; StatShown(&shown, &after); delay = s.handN && after > 0 ? s.handSum / s.handN + after : 0; s.handSum = 0; s.handN = 0; }
+    else { std::lock_guard<std::mutex> l(s.m); delay = s.doneN ? s.doneSum / s.doneN : 0; s.doneSum = 0; s.doneN = 0; }
+    fprintf(s.f, "%.3f,%llu,%llu,%.2f\n", now, (unsigned long long)s.frames, shown, delay); fflush(s.f);
+}
 class ProxySwapChain final : public IDXGISwapChain {
 public:
     ProxySwapChain(ComPtr<IDXGISwapChain3> real, const DXGI_SWAP_CHAIN_DESC& asked, UINT realFlags)
@@ -306,6 +330,7 @@ public:
         { static int over = -2; if (over == -2) { char e[8]; over = GetEnvironmentVariableA("F4RHI_SYNC", e, sizeof e) ? atoi(e) : -1; if (over >= 0) Log("present: sync interval %d from F4RHI_SYNC (the game asks for %u)", over, sync); } if (over >= 0) sync = (UINT)over; }   // F4RHI_SYNC=0: measurements with frames presented but not held to the display's rate
         FrameCap();
         m_stats.Frame(m_real3 ? "D3D11On12" : g.mode == 2 ? "two devices" : g.mode == 3 ? "native Direct3D 12" : "Direct3D 11");
+        if (!m_real3) StatPresent(m_real.Get(), g.mode == 3);
         if (!m_real3) { const bool marked = ReflexPresentBegin(); const HRESULT hrp = m_real->Present(sync, flags); ReflexPresentEnd(marked); return hrp; }   // both do nothing unless F4RHI_REFLEX or F4RHI_FG is on
         UINT i = m_real3->GetCurrentBackBufferIndex();
         ID3D11Resource* target = m_wrapped[i].Get();
@@ -4286,6 +4311,8 @@ __declspec(dllexport) void __stdcall F4RHI_Frame(void* rendererData, void* rende
                 else if (!strncmp(c, "opt ", 4)) {   // test: "opt F4RHI_NAME=VALUE": a live option changed for this run as the menu would, without writing f4rhi.ini
                     char* eq = strchr(c + 4, '='); if (eq) { *eq = 0; SetEnvironmentVariableA(c + 4, eq + 1); const bool took = OptionApply(0, c + 4, eq + 1); Log("console: opt %s = %s%s", c + 4, eq + 1, took ? "" : " (not a live option)"); } }
                 else if (!strcmp(c, "pausemenu")) { reinterpret_cast<void (*)()>(exe + 0xb7f980)(); Log("console: pausemenu: PauseMenu::TogglePauseMenu called (the menu opens, or closes when it is up, at the next processing of the interface's messages)"); }   // test: the pause menu without the keyboard (F4RHI_MENUSCALE)
+                else if (!strncmp(c, "path ", 5)) holdUntil = now + cullglue::PathStart(c + 5) * 1000;   // path FILE SECONDS
+                else if (!strncmp(c, "mark ", 5)) StatMark(c + 5);   // F4RHI_STATLOG=1
                 else if (!strncmp(c, "hold ", 5)) {   // test: "hold VK MS": that key held down so long (walking, jumping)
                     static WORD vk; static int ms; char* e = nullptr; vk = (WORD)strtoul(c + 5, &e, 16); ms = atoi(e);
                     CreateThread(nullptr, 0, [](void*) -> DWORD { INPUT i = {}; i.type = INPUT_KEYBOARD; i.ki.wVk = vk; i.ki.wScan = (WORD)MapVirtualKeyA(vk, 0); SendInput(1, &i, sizeof i); Sleep(ms); i.ki.dwFlags |= KEYEVENTF_KEYUP; SendInput(1, &i, sizeof i); return 0; }, nullptr, 0, nullptr); }
@@ -7295,6 +7322,7 @@ static struct ReflexState {
 } rx;
 // "rtset NAME VALUE" in the F4RHI_CONSOLE list (test aid): a setting of the ray traced passes changed while the game runs,
 // so that one run compares many of them from the same spot.
+static void StatShown(unsigned long long* presents, double* after) { if (!fg.most) return; f4fg::Stats s = {}; f4fg::GetStats(&s); *presents = s.presents; *after = s.shownAfterMs; }
 static void RtSetConsole(const char* what)
 {
     char n[24] = ""; float v = 0; if (sscanf_s(what, "%23s %f", n, (unsigned)sizeof n, &v) != 2) { Log("console: rtset %s: a name and a number are needed", what); return; }
@@ -7325,7 +7353,7 @@ static void FgHold()
 static void ReflexFrameStart()
 {
     if (fg.most) { FgHold(); f4fg::FrameStart(lowLat.Early() || (rx.on && rx.mode >= 1)); }
-    LowLatencyStart(); fg.startedAt = NowMs();
+    LowLatencyStart(); fg.startedAt = NowMs(); g_stat.start = fg.startedAt;
     if (!rx.on) return;
     if (rx.frames++ % 30 == 0) {
         const int want = rx.wantMode.load(); if (want != rx.mode) { rx.mode = want; f4reflex::SetMode(want); }
@@ -7405,6 +7433,7 @@ static const char* FgRowName() { return !fg.most ? "Frame generation" : f4fg::By
 // be read, 2 where the simulation is done and drawing begins. Nothing unless F4RHI_REFLEX or F4RHI_FG is on.
 extern "C" __declspec(dllexport) void __cdecl F4RHI_ReflexMark(int point)
 {
+    if (point == 0 && StatOn() && g.mode != 3) g_stat.start = NowMs();
     if (!rx.on && !fg.most && !lowLat.Paced()) return;
     if (point == 0) { rx.gameCalls.fetch_add(1, std::memory_order_relaxed); ReflexFrameStart(); }
     else if (!rx.on && !f4xell::On()) return;

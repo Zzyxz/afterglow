@@ -9,6 +9,23 @@ downloads here, and you need your own copy of the game.
 > tracing, on top of [momusdigital/f4_decomp](https://github.com/momusdigital/f4_decomp), the decompilation of the game.
 > Neither project is responsible for the changes made here. See [Credits](#credits) and [Licence](#licence).
 
+## Vanilla and Afterglow, side by side
+
+[![The same walk through Boston: vanilla on the left, Afterglow on the right](docs/images/afterglow_comparison.jpg)](https://github.com/local-ai-demon/afterglow/releases/download/comparison-video-1/afterglow-comparison.mp4)
+
+**[Watch the video](https://github.com/local-ai-demon/afterglow/releases/download/comparison-video-1/afterglow-comparison.mp4)**
+(81 seconds, 1440p, 79 MB). The same 70-second walk through Boston, with live numbers on both sides. Averages:
+
+| | FPS | FPS with frame generation | Latency |
+|---|---|---|---|
+| Vanilla (Direct3D 11, TAA) | 137 | - | 7.5 ms |
+| Afterglow, ray-traced lighting (in the video) | 107 | **214** | 20.6 ms |
+| Afterglow, with extra bounces and reflections | 87 | **173** | 24.7 ms |
+
+Afterglow uses FSR 4 upscaling (Quality), FSR frame generation and Anti-Lag 2 here. Latency is the time from the start of a
+frame, when input is read, to the finished picture, without mouse and monitor: ray tracing and frame generation both add to
+it. The vanilla side also has the game speed and loading fixes, so that the two walks match. One run each, characters frozen.
+
 ## What Afterglow adds so far
 
 - **Lighting:** ReSTIR indirect light, extra light bounces and ray-traced reflections with much less noise.
