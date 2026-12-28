@@ -84,6 +84,7 @@ All read through `f4opt::Env` (directly or by `EnvIs`).
 
 | Switch | Code default | Play |
 |---|---|---|
+| `F4RHI_UPSCALER` | `auto` | `auto` (DLSS where it runs, else FSR: `fsr.md`) |
 | `F4RHI_DLSS` | 0 | `quality` |
 | `F4RHI_DLSS_RR` | 0 | 1 |
 | `F4RHI_HDR` | 0 | 1 |

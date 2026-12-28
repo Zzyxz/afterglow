@@ -370,33 +370,31 @@ float3 LightAt(RtLight l, float3 at, float3 n, out float3 to, out float dist)
     }
     return l.color * (att * nl);
 }
+float LightReach(float dist) { return max(dist - min(16, 0.25 * dist), 0); }   // a shadow ray stops short of the lamp the light sits in
 float3 LightShadow(RtLight l, float3 from, float3 to, float dist)
 {
     if (l.flags & RT_LIGHT_NOSHADOW) return 1;
-    return Visibility(from, to, 0, max(dist - min(16, 0.25 * dist), 0));   // stops short of the lamp the light sits in
+    return Visibility(from, to, 0, LightReach(dist));
 }
-// The local lights' light at a hit with ONE shadow ray, whatever the number of lights: the candidates are the lights
-// of the hit's grid cell (those whose sphere reaches it); up to 8 of them (one from each of 8 equal stretches of the
-// cell's list) are weighed by what they would give unshadowed, one is drawn, and its shadowed light is divided by
-// the chance it had (resampled importance sampling: unbiased whatever the number of lights).
-float3 LocalLights(float3 at, float3 n, float3 from, float u0, float u1, bool all = false)   // all: every light of the cell, each with its shadow ray
+bool LightList(float3 at, out uint first, out uint count, out bool grid)   // the lights that may reach a point: false: none
 {
-    if (g_flags & RT_FLAG_ALL_LIGHTS) all = true;
-    if (!g_lightCount) return 0;
-    uint first = 0, count = g_lightCount; bool grid = g_gridDim.x != 0;
+    first = 0; count = g_lightCount; grid = g_gridDim.x != 0;
+    if (!g_lightCount) return false;
     if (grid) {
         int3 c = int3(floor((at - g_gridMin) * g_gridInvCell));
-        if (any(c < 0) || any(c >= int3(g_gridDim))) return 0;
+        if (any(c < 0) || any(c >= int3(g_gridDim))) return false;
         uint cell = (uint(c.z) * g_gridDim.y + uint(c.y)) * g_gridDim.x + uint(c.x);
         first = g_lightGrid[cell]; count = g_lightGrid[cell + 1] - first;
-        if (!count || count > g_lightCount || first > RT_GRID_UINTS - count) return 0;   // hitch-s1d: (no cell lists a light twice: a larger count is not a grid of this frame, and the loop below must not take its end from it)
+        if (!count || count > g_lightCount || first > RT_GRID_UINTS - count) return false;   // hitch-s1d: (no cell lists a light twice: a larger count is not a grid of this frame, and the loop below must not take its end from it)
     }
-    float3 to; float dist;
-    if (all) {
-        float3 sum = 0;
-        for (uint j = 0; j < count; ++j) { RtLight l = g_lights[grid ? min(g_lightGrid[first + j], g_lightCount - 1) : j]; float3 c = LightAt(l, at, n, to, dist); if (any(c > 0)) sum += c * LightShadow(l, from, to, dist); }
-        return sum;
-    }
+    return true;
+}
+// One of the lights first .. first + count of the list (grid: of g_lightGrid), drawn by what each gives an unshadowed
+// surface at `at`. Returns that light's share over its probability, unshadowed; the shadow ray that decides it goes
+// from the surface along `to` as far as tMax (tMax < 0: the light casts no shadow, or nothing lights the point).
+float3 LocalLightPick(float3 at, float3 n, float u0, float u1, uint first, uint count, bool grid, out float3 to, out float tMax)
+{
+    to = float3(0, 0, 1); tMax = -1; float dist;
     const uint kTake = 8; uint m = min(count, kTake); float step = float(count) / m;
     uint cand[kTake]; float w[kTake]; float wSum = 0;
     for (uint j = 0; j < kTake; ++j) {
@@ -412,7 +410,25 @@ float3 LocalLights(float3 at, float3 n, float3 from, float u0, float u1, bool al
     float run = 0, p = 0; uint pick = 0;
     for (uint j2 = 0; j2 < m; ++j2) { if (w[j2] <= 0) continue; pick = j2; p = (1 - g_lightEven) * w[j2] / wSum + g_lightEven / live; run += p; if (run > u1) break; }
     RtLight l = g_lights[cand[pick]]; float3 c = LightAt(l, at, n, to, dist);
-    return c * (step / p) * LightShadow(l, from, to, dist);
+    if (!(l.flags & RT_LIGHT_NOSHADOW)) tMax = LightReach(dist);
+    return c * (step / p);
+}
+// The local lights' light at a hit with ONE shadow ray, whatever the number of lights: the candidates are the lights
+// of the hit's grid cell (those whose sphere reaches it); up to 8 of them (one from each of 8 equal stretches of the
+// cell's list) are weighed by what they would give unshadowed, one is drawn, and its shadowed light is divided by
+// the chance it had (resampled importance sampling: unbiased whatever the number of lights).
+float3 LocalLights(float3 at, float3 n, float3 from, float u0, float u1, bool all = false)   // all: every light of the cell, each with its shadow ray
+{
+    if (g_flags & RT_FLAG_ALL_LIGHTS) all = true;
+    uint first, count; bool grid; if (!LightList(at, first, count, grid)) return 0;
+    float3 to; float dist;
+    if (all) {
+        float3 sum = 0;
+        for (uint j = 0; j < count; ++j) { RtLight l = g_lights[grid ? min(g_lightGrid[first + j], g_lightCount - 1) : j]; float3 c = LightAt(l, at, n, to, dist); if (any(c > 0)) sum += c * LightShadow(l, from, to, dist); }
+        return sum;
+    }
+    float tMax; float3 c1 = LocalLightPick(at, n, u0, u1, first, count, grid, to, tMax);
+    return tMax >= 0 ? c1 * Visibility(from, to, 0, tMax) : c1;
 }
 // ---- contact shadows (RT_FLAG_CONTACT) ---------------------------------------------------------------------------------
 // A shadow ray starts Bias(dist) off the surface, so what stands nearer than that casts nothing: a collar on a neck, a

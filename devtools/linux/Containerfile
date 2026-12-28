@@ -1,0 +1,2 @@
+FROM registry.fedoraproject.org/fedora:45
+RUN dnf -y install --setopt=install_weak_deps=False clang lld llvm wine-core mesa-vulkan-drivers vulkan-tools vulkan-loader python3 git tar xz zstd unzip which file && dnf clean all

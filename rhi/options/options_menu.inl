@@ -46,7 +46,7 @@ static void Draw(HDC dc, RECT rc)
 {
     HBRUSH back = CreateSolidBrush(RGB(12, 16, 12)); FillRect(dc, &rc, back); DeleteObject(back);
     SetBkMode(dc, TRANSPARENT); HGDIOBJ old = SelectObject(dc, m.font);
-    const int line = m.fontPx + m.fontPx / 4, pad = m.fontPx; int y = pad / 2; const int mid = rc.right * 58 / 100;
+    const int line = m.fontPx + m.fontPx / 6, pad = m.fontPx; int y = pad / 2; const int mid = rc.right * 58 / 100;
     SetTextColor(dc, RGB(120, 255, 140)); const char* title = "f4rhi options    F10 close    up / down choose    left / right change"; TextOutA(dc, pad, y, title, (int)strlen(title)); y += line + line / 3;
     const int count = f4opt::Count(); const char* group = ""; const char* about = "";
     for (int i = 0; i < count; ++i) {
@@ -66,7 +66,7 @@ static void Draw(HDC dc, RECT rc)
 }
 static void Paint(HWND wnd) { PAINTSTRUCT ps; HDC dc = BeginPaint(wnd, &ps); RECT rc; GetClientRect(wnd, &rc); Draw(dc, rc); EndPaint(wnd, &ps); }
 static void FontFor(int px) { if (px != m.fontPx) { if (m.font) DeleteObject(m.font); m.font = CreateFontA(-px, 0, 0, 0, FW_NORMAL, 0, 0, 0, ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, "Consolas"); m.fontPx = px; } }
-static void SizeFor(int px, int* w, int* h) { const int line = px + px / 4, rows = f4opt::Count() + 6 /* group headings */ + 6; *w = px * 52; *h = rows * line + px; }
+static void SizeFor(int px, int* w, int* h) { const int line = px + px / 6, rows = f4opt::Count() + 9 /* group headings */ + 5; *w = px * 52; *h = rows * line + px; }
 
 static LRESULT CALLBACK Proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 {

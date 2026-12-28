@@ -25,6 +25,9 @@ WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEM
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+The changes for AMD cards made in this version of the tree (described in `docs\port\fsr.md`, `docs\port\amd_rt.md` and
+`devtools\linux\`) are under the same licence. The original work is at <https://github.com/theSchizz92/Fallout4-RT>.
+
 ## NOTICE
 
 Read this before relying on the licence above. It says what that licence does not and cannot cover.
@@ -52,10 +55,11 @@ Read this before relying on the licence above. It says what that licence does no
 4. **Nothing of the game is included, and nothing third-party.** This tree holds no game file, no executable, no
    shader bytecode, and no file of any SDK. To build or run anything, the reader must obtain under their own
    licences: a legally owned copy of Fallout 4; Microsoft's compilers and Windows SDK; NVIDIA's DLSS SDK (including
-   `nvngx_dlss.dll` and `nvngx_dlssd.dll`) and, optionally, NvAPI, NRD and MathLib. The executable a builder makes
+   `nvngx_dlss.dll` and `nvngx_dlssd.dll`) and, optionally, NvAPI, NRD and MathLib; AMD's FSR SDK and its DLLs. The executable a builder makes
    contains the game's code and must never be shared. The f4_decomp_exe tools are a separate project under their own
    terms and are not part of this tree.
 
 5. **No affiliation.** Fallout, Fallout 4, Bethesda and ZeniMax are trademarks of ZeniMax Media Inc.; NVIDIA, DLSS
-   and Reflex are trademarks of NVIDIA Corporation; DirectX is a trademark of Microsoft Corporation. This project is
+   and Reflex are trademarks of NVIDIA Corporation; AMD, Radeon, FidelityFX and FSR are trademarks
+   of Advanced Micro Devices, Inc.; DirectX is a trademark of Microsoft Corporation. This project is
    not affiliated with or endorsed by any of them.

@@ -746,6 +746,11 @@ under Ray Reconstruction and NRD are **built, switched off**. Checks **R10**, **
 | `F4RHI_RTGLASS=1` (blended glass tints shadow rays) | Runs in the game without fault | No window with the sun behind it was in a test view |
 | `F4RHI_AO=1` (ray-traced ambient occlusion, the first lighting feature built) | 2026-12-23: about 2 ms more outdoors at 2560 x 1440 | Superseded by GI, which stands in for it |
 
+**Added 2026-12-27, for AMD cards.** The trace can gather its shadow rays into one list for each 8 x 8 group
+(`F4RHI_GI_PACK`, on for AMD): the same picture, 4.39 to 1.89 ms on an RX 7900 XTX (`amd_rt.md`).
+`F4RHI_RTDENOISE=fsr` hands the light to AMD's FSR Ray Regeneration on a Radeon RX 9000; it has never been seen
+running (`fsr.md`).
+
 ### 3.6 Lamp shadows, fill lights and other local lights
 
 **State: lamp pass in the play configuration** (`F4RHI_LIGHTSHADOWS=1`, `F4RHI_LIGHTFILL=2`,
@@ -1187,6 +1192,9 @@ latency. At 3840 x 2160 with DLSS balanced: 79 rendered and 157 shown a second, 
 0.24 ms), against 125 to 130 without; about 10 ms more delay. In single pictures taken while turning (console `fgshot
 NAME`), generated ones show thin grass, wires and the HUD as cleanly as the rendered ones beside them; nobody has judged
 it in play. The menu row offers Off and 2x (restart).
+
+**AMD FSR (added 2026-12-27).** Without DLSS, or with `F4RHI_UPSCALER=fsr`, FSR upscales from the same inputs. Run on one
+card, an RX 7900 XTX under Linux and Proton; not with HDR output (`fsr.md`).
 
 ### 3.11 Menus and screens under a render scale
 
@@ -1813,12 +1821,13 @@ None of the following is bundled, and none may be committed. Build scripts take 
 | Visual Studio 2022 with a current Windows SDK (includes dxc and fxc) | Building `f4rhi.dll` and the shader tools | Yes | **T7** |
 | Python 3.10 or newer, 7-Zip | The executable builder and `devtools/` | Yes | **T1** |
 | **NVIDIA DLSS SDK** (headers, `nvngx_dlss.dll`, `nvngx_dlssd.dll` for Ray Reconstruction, `nvngx_dlssg.dll` for frame generation) | DLSS, Ray Reconstruction, frame generation | For those features; `rhi/build.ps1 -NoRr` builds without Ray Reconstruction | Under NVIDIA's RTX SDKs licence. The runtime DLLs go beside the executable. Redistribution has conditions (**F9**) |
+| **AMD FSR SDK** 2.4 (headers, and its DLLs to run) | FSR upscaling, Ray Regeneration | Optional (`rhi/build.ps1 -Fsr`) | AMD's licence; `fsr.md` |
 | **NvAPI** | Reflex | Optional: stubs are built when it is absent | MIT licence |
 | **Direct3D 12 Agility SDK** | A newer Direct3D 12 runtime beside the executable | See note | `devtools/add_d3d12_exports.py` adds the two exports (`D3D12SDKVersion`, `D3D12SDKPath`) by which Windows loads the runtime from `.\D3D12\` beside the executable. The script writes SDK version 616 unless another is given. It is a development aid only (the Direct3D 12 debug layer on a machine without one): the renderer uses nothing newer than DXR 1.1, which Windows' own Direct3D 12 has, and the exports and the folder are **not needed to play**. A release executable should not be given the exports; without them, or without the folder, Windows' own runtime is used |
 | **NRD** (NVIDIA Real-Time Denoisers, v4.18.1) and **MathLib** (v11) | `F4RHI_RTDENOISE=nrd` | Optional (`rhi/build.ps1 -Nrd`); off in play | MathLib is MIT; NRD under its own licence. Built by `rhi/rt/nrd/build_nrd.ps1` |
 | **RTXDI** | Nothing at present | No | Obtained for the lamp pass's light sampling and not used; the pass has its own |
 
-Not used: Streamline (DLSS is driven through NGX directly), the FSR SDK, the DirectStorage SDK.
+Not used: Streamline (DLSS is driven through NGX directly), the DirectStorage SDK.
 
 Already part of the game, not of this project, and still running through the layer: Scaleform (the interface), Bink
 (video), NVIDIA HBAO+ and the NVIDIA god-ray library (the last replaced in play by the traced shafts of 3.8).

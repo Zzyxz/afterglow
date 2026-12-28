@@ -42,8 +42,10 @@
 #include <unordered_map>
 #include <vector>
 #include <wrl/client.h>
+#ifndef F4DLSS_OFF   // without the DLSS SDK: dlss\ngx_off.h, through dlss\f4rr.h below
 #include <nvsdk_ngx.h>
 #include <nvsdk_ngx_helpers.h>
+#endif
 
 using Microsoft::WRL::ComPtr;
 
@@ -81,6 +83,7 @@ extern "C" void N11_Trace(int on);
 #include "rt/rt_lightclass.h"   // which local lights are fixtures, effects or fills (F4RHI_LIGHTFILL, F4RHI_LIGHTCENSUS; docs/port/rt_lights.md 8)
 #include "rt/rt_nrd.h"          // NVIDIA's NRD in place of the passes' own denoiser (F4RHI_RTDENOISE=nrd; docs/port/rt_nrd.md)
 #include "dlss/f4rr.h"          // >>> F4RHI_DLSS_RR hunk 1 of 8 <<< DLSS Ray Reconstruction and the shared description of the upscaler's inputs (docs/port/dlss_rr.md)
+#include "fsr/f4fsr.h"          // AMD FSR in the upscaler's slot (F4RHI_UPSCALER; docs/port/fsr.md)
 #include "rt/rt_cache.h"        // the further bounces from a world-space radiance cache (F4RHI_GI_BOUNCES, F4RHI_GI_CACHE; docs/port/rt_bounces.md)
 #include "rt/rt_restir_gi.h"    // the indirect light with reservoirs in place of rtp::Passes::Gi (F4RHI_GI=restir; docs/port/rt_restir_gi.md)
 #include "rt/rt_thin.h"         // which triangles of a cut-out mesh are thin sheets (F4RHI_RTTRANSMIT; docs/port/rt_transmission.md)
@@ -474,7 +477,9 @@ static HRESULT CreateSecondDevice(ID3D11Device* device, ID3D11DeviceContext* con
 static HWND g_gameWindow;   // its thread is the game's main thread
 static bool OnMainThread() { return g_gameWindow && GetWindowThreadProcessId(g_gameWindow, nullptr) == GetCurrentThreadId(); }
 static NVSDK_NGX_Parameter* g_ngx;
-static int g_dlss;   // 1 when DLSS Super Resolution reports itself available
+static int g_dlss;   // 1 when an upscaler is available: DLSS Super Resolution, or FSR (g_upscaler says which)
+static int g_upscaler;   // what the upscaler's slot runs: 0 nothing, 1 DLSS, 2 FSR (ChooseUpscaler)
+static f4fsr::Upscaler g_fsr;
 static unsigned g_dlssOptimal[5][2];   // render size NGX names for DLAA, quality, balanced, performance at the output size; [4] the output size
 static char g_dlssPreset[4] = { '-', '-', '-', '-' };   // the model preset asked for per mode (F4RHI_DLSS_PRESET); '-': NGX's default
 extern "C" void N11_SetMipBias(float bias);
@@ -491,6 +496,9 @@ static bool RrAsked() { static int v = -1; if (v < 0) v = EnvIs("F4RHI_DLSS_RR",
 extern "C" { static bool RrActive(); }   // Ray Reconstruction is what the upscaler's slot runs this frame (defined beside g_dlssOn, inside the exports' extern "C" block)
 // <<< F4RHI_DLSS_RR
 
+#ifdef F4DLSS_OFF
+static void ProbeDlss(ID3D11Device*, UINT, UINT) { Log("DLSS: this build has none (made without the DLSS SDK)"); }
+#else
 static void ProbeDlss(ID3D11Device* device, UINT width, UINT height)
 {
     wchar_t dir[MAX_PATH]; DWORD n = GetModuleFileNameW(nullptr, dir, MAX_PATH);
@@ -542,6 +550,31 @@ static void ProbeDlss(ID3D11Device* device, UINT width, UINT height)
             Log("DLSS: model preset asked for (F4RHI_DLSS_PRESET=%s): DLAA %c, quality %c, balanced %c, performance %c", p, g_dlssPreset[0], g_dlssPreset[1], g_dlssPreset[2], g_dlssPreset[3]);
         } else Log("DLSS: F4RHI_DLSS_PRESET=%s is not a preset letter (E to O) or \"latest\"; NGX's default stays", p);
     }
+}
+#endif   // F4DLSS_OFF
+
+// F4RHI_UPSCALER=auto | dlss | fsr: which upscaler F4RHI_DLSS's modes use. auto (unset): DLSS where it runs, else FSR.
+// F4RHI_FSR_VERSION=<start of a version's name, e.g. 4 or 3.1>: that version of FSR first (unset: AMD's own choice for the card).
+// The rest of the module asks g_dlss ("is there an upscaler") and g_dlssOptimal (its render sizes), whichever it is.
+static void ChooseUpscaler(UINT width, UINT height)
+{
+    char want[16] = ""; GetEnvironmentVariableA("F4RHI_UPSCALER", want, sizeof want);
+    const bool fsrAsked = !_stricmp(want, "fsr"), dlssAsked = !_stricmp(want, "dlss");
+    if (want[0] && !fsrAsked && !dlssAsked && _stricmp(want, "auto")) Log("upscaler: F4RHI_UPSCALER=%s is not auto, dlss or fsr; taken as auto", want);
+    g_upscaler = g_dlss ? 1 : 0;
+    if (dlssAsked || (g_dlss && !fsrAsked)) { Log("upscaler: %s", g_dlss ? "DLSS" : "none: F4RHI_UPSCALER=dlss, and DLSS is not available here (auto or fsr would use FSR)"); return; }
+    if (g.mode != 3) { Log("upscaler: FSR needs native mode (F4RHI_MODE=native); %s", g_dlss ? "DLSS is used" : "none"); return; }
+    char version[16] = ""; GetEnvironmentVariableA("F4RHI_FSR_VERSION", version, sizeof version);
+    bool ok = g_fsr.Init(g.device12.Get(), version, [](const char* line) { Log("%s", line); });
+    unsigned size[4][2]; static const float ratio[4] = { 1.0f, 1.5f, 1.7f, 2.0f };   // FSR's native anti-aliasing, quality, balanced, performance
+    for (int i = 0; i < 4; ++i) { size[i][0] = (unsigned)(width / ratio[i] + 0.5f); size[i][1] = (unsigned)(height / ratio[i] + 0.5f); }
+    if (ok) {   // made once now, so that a card that cannot run it is known before the world is drawn at a smaller size
+        const int mode = EnvIs("F4RHI_DLSS", "quality") ? 1 : EnvIs("F4RHI_DLSS", "balanced") ? 2 : EnvIs("F4RHI_DLSS", "performance") ? 3 : 0;
+        f4dlss::Inputs in; in.renderW = size[mode][0]; in.renderH = size[mode][1]; in.outW = width; in.outH = height; ok = g_fsr.Create(in);
+    }
+    if (!ok) { Log("FSR: not available (%s); %s", g_fsr.Why(), g_dlss ? "DLSS is used" : "the world is drawn at the output size with the game's own anti-aliasing"); return; }
+    g_upscaler = 2; g_dlss = 1; memcpy(g_dlssOptimal, size, sizeof size); g_dlssOptimal[4][0] = width; g_dlssOptimal[4][1] = height;
+    Log("upscaler: FSR %s (render sizes for %ux%u: quality %ux%u, balanced %ux%u, performance %ux%u)", g_fsr.Version(), width, height, size[1][0], size[1][1], size[2][0], size[2][1], size[3][0], size[3][1]);
 }
 
 // Texture mip bias under upscaling (DLSS guide 3.5): the game picks mips for the render size; with log2(render width /
@@ -745,6 +778,7 @@ static ID3D12CommandAllocator* List12Allocator()
 }
 // GPU time of the ray tracing passes (rt/rt_gputime.h): queries around each, read back when the GPU has got there, one
 // log line every 600 frames. F4RHI_GPUTIME=0: no queries.
+static UINT g_rtTune; static UINT64 g_gpuWindow;   // console list "rttune BITS" (development: 512 F4RHI_GI_PACK, 1024 F4RHI_RTSKIPFLAT the other way round, within one run) and "gputime NAME" (the passes' GPU time since the last rttune); g_gpuWindow: the present the window began at, 0 none
 static rtp::GpuTimer g_gpuTime;
 static void GpuTimeFrame()
 {
@@ -754,7 +788,7 @@ static void GpuTimeFrame()
     g_gpuTime.Collect(g.fence12->GetCompletedValue());
     // The period is F4RHI_GPUPROF's (F4RHI_GPUPROF_FRAMES, 600 presents by default), so that with both on the two tables cover the same frames: this line splits what that table calls "between lists" of the stages lights and post (docs/port/integration_w3.md)
     static long period = 0; if (!period) { char e[16]; period = GetEnvironmentVariableA("F4RHI_GPUPROF_FRAMES", e, sizeof e) ? atol(e) : 600; if (period < 1) period = 600; }
-    if (++frames % period == 0) { char t[800]; double total = 0; const long dropped = g_gpuTime.Dropped();
+    if (++frames % period == 0 && !g_gpuWindow) { char t[800]; double total = 0; const long dropped = g_gpuTime.Dropped();
         if (g_gpuTime.Report(t, sizeof t, (int)period, &total)) Log("gpu time: our Direct3D 12 passes %.2f ms a frame over the last %ld (%s); rendered %ux%u of %ux%u; queries dropped %ld, lists that had to wait for an allocator %ld", total, period, t, RenderW(), RenderH(), dv.width, dv.height, dropped, g_listRing.waits); }
 }
 
@@ -1760,6 +1794,13 @@ static void ReadbackService()   // frame thread: a few read-backs a frame (they 
 // Reads the rest pose: positions, skin weights (three halves; the fourth weight is what is left of 1), bone numbers, indices.
 static float HalfToFloat(unsigned short h);
 static double NowMs();
+static UINT AdapterVendor()   // PCI vendor of the Direct3D 12 device's card (0x1002 AMD, 0x10de NVIDIA, 0x8086 Intel), 0 unknown
+{
+    static UINT vendor = 0; if (vendor || !g.device12) return vendor;
+    const LUID id = g.device12->GetAdapterLuid(); ComPtr<IDXGIFactory4> f; ComPtr<IDXGIAdapter1> a; DXGI_ADAPTER_DESC1 d = {};
+    if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&f))) && SUCCEEDED(f->EnumAdapterByLuid(id, IID_PPV_ARGS(&a))) && SUCCEEDED(a->GetDesc1(&d))) vendor = d.VendorId;
+    return vendor;
+}
 // positionsOnly: just the positions again (a dynamic shape's rest pose changes with its morphs). Returns 0, or 1 unreadable, 2 bad index.
 static int ReadSkinSource(const GeomRead* r, UINT stride, bool full, UINT skinOffset, const unsigned char* positions, UINT positionStride, bool positionsOnly,
                           float* pos, float* weights, unsigned char* bones, unsigned short* indices)
@@ -4071,7 +4112,7 @@ __declspec(dllexport) void __stdcall F4RHI_Frame(void* rendererData, void* rende
             // The ratio is the render width NGX names for the mode over the output width, a quarter pixel up: the game takes
             // floor(size x ratio) (0.667 gave 2561 x 1440 at 3840 x 2160, where DLSS's quality mode is 2560 x 1440).
             if (scale == 0) { int mode = EnvIs("F4RHI_DLSS", "quality") ? 1 : EnvIs("F4RHI_DLSS", "balanced") ? 2 : EnvIs("F4RHI_DLSS", "performance") ? 3 : 0;
-                if (mode && !g_dlss) { mode = 0; Log("render scale: none: F4RHI_DLSS asks for a DLSS mode but DLSS is not available here (the \"DLSS:\" lines above say why); the world is drawn at the output size with the game's own anti-aliasing"); }   // (it used to render small with nothing to upscale it)
+                if (mode && !g_dlss) { mode = 0; Log("render scale: none: F4RHI_DLSS asks for an upscaling mode but no upscaler is available here (the \"DLSS:\" and \"FSR:\" lines above say why); the world is drawn at the output size with the game's own anti-aliasing"); }   // (it used to render small with nothing to upscale it)
                 if (mode) { scale = g_dlssOptimal[mode][0] && g_dlssOptimal[4][0] ? (float)g_dlssOptimal[mode][0] / g_dlssOptimal[4][0] : mode == 1 ? 0.6667f : mode == 2 ? 0.58f : 0.5f;
                     if (g_dlssOptimal[mode][1] && g_dlssOptimal[4][1]) scaleY = (float)g_dlssOptimal[mode][1] / g_dlssOptimal[4][1]; } }
             if (scale < 0.3f || scale > 1) scale = 0; if (scaleY < 0.3f || scaleY > 1) scaleY = scale;
@@ -4213,6 +4254,8 @@ __declspec(dllexport) void __stdcall F4RHI_Frame(void* rendererData, void* rende
                 else if (!strncmp(c, "profile ", 8)) { char* sp = strrchr(c, ' '); double secs = sp > c + 8 ? atof(sp + 1) : 10; if (sp > c + 8) *sp = 0; strncpy_s(prof::label, c + 8, _TRUNCATE); prof::ask = 1; profUntil = now + secs * 1000; holdUntil = profUntil; }
                 else if (!strncmp(c, "geo ", 4)) { g_geoHold = atoi(c + 4) == 0; Log("console: draw packets %s", g_geoHold ? "refused from here on" : "taken again"); }
                 else if (!strncmp(c, "split ", 6)) { g_geoSplit = atoi(c + 6); Log("console: draw packets split after %d textures or views", g_geoSplit); }
+                else if (!strncmp(c, "rttune ", 7)) { g_rtTune = (UINT)strtoul(c + 7, nullptr, 0); g_gpuTime.Clear(); g_gpuWindow = g_presentIndex; }
+                else if (!strncmp(c, "gputime ", 8)) { char t[1200]; double total = 0; const long frames = (long)(g_presentIndex - g_gpuWindow); g_gpuTime.Report(t, sizeof t, frames, &total); Log("gputime %s: rttune 0x%x, %ld frames, total %.3f (%s)", c + 8, g_rtTune, frames, total, t); g_gpuWindow = 0; }
                 else if (!strncmp(c, "turn ", 5)) holdUntil = now + cullglue::TurnStart(c + 5) * 1000;   // turn FROM TO SECONDS: player.setangle z every frame (culling tests)
                 else if (!strncmp(c, "loadprof ", 9)) loadprof::Mark(c + 9);
                 else if (!strncmp(c, "ramplog ", 8)) { g_rampLogStart = true; g_rampLogUntil = real + atof(c + 8) * 1000.0; }   // the present-time block compares with NowMs, not with this list's clock
@@ -5006,6 +5049,7 @@ static bool TracePass(ID3D11Texture2D* depth, const RayViewArgs& ray, ID3D12Pipe
 //   F4RHI_SUNRADIUS   angular radius of the sun in degrees (default 0.27; 0 gives hard shadows through the new plumbing)
 //   F4RHI_RTDENOISE   0: the raw traces (default 1); nrd: NVIDIA's NRD (SIGMA for the sun's shadows, ReLAX for the
 //                     indirect light) in place of the passes' own denoiser, in a build made with rhi\build.ps1 -Nrd;
+//                     fsr: AMD's FSR Ray Regeneration for the indirect light (docs/port/fsr.md);
 //                     in any other build, or when NRD fails, the own denoiser runs and the log says so (docs/port/rt_nrd.md)
 //   F4RHI_RTSPP       shadow rays a pixel (1); F4RHI_GI_SPP indirect rays a traced pixel (1)
 //   F4RHI_GI_BLEND    0..1 between the game's ambient and the traced light (1); F4RHI_GI_DEBUG=1 shows the traced light alone
@@ -5026,7 +5070,7 @@ static bool TracePass(ID3D11Texture2D* depth, const RayViewArgs& ray, ID3D12Pipe
 //                     every frame at a pixel and the history was thrown away all over rough surfaces: rt_scale.md)
 //   F4RHI_RTRESCUE    0: no 3x3 search for history when the reprojected taps fail (default 1)
 //   F4RHI_RTJITTEREXACT 1: history fetched where the point was drawn last frame (default 0; measured worse: rt_scale.md)
-//   F4RHI_RTSKIPFLAT  1: the shadow filter passes fully lit and fully dark pixels through (default 0; rt_scale.md)
+//   F4RHI_RTSKIPFLAT  1: the shadow filter passes fully lit and fully dark pixels through (default: on for AMD's cards, else 0; rt_scale.md)
 //   F4RHI_GI_BOUNCES  1 (default): one bounce and what last frame's picture adds; 2: a radiance cache holding one bounce;
 //                     3 and more, or "all": the cache holds every bounce (docs/port/rt_bounces.md). Both indirect passes.
 //   F4RHI_GI_CACHE    1: the cache only at hits the screen has no answer for; 2: at every hit (default when
@@ -5514,6 +5558,28 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
         Log("rt passes: NRD %s denoises the sun's shadows (SIGMA) and the indirect light (ReLAX) at %ux%u of %ux%u; %.0f MiB of textures beside the passes' %.0f; jitter told %+.0f, bump-mapped normal in guides %u", rtnrd::Denoiser::Version(), w, h, dv.width, dv.height,
             rn.nrd.TextureBytes() / 1048576.0, rn.passes.TextureBytes() / 1048576.0, rn.passes.settings.nrdJitter, rn.passes.settings.nrdShadingNormal);
     };
+    // AMD's FSR Ray Regeneration for the indirect light (F4RHI_RTDENOISE=fsr, with F4RHI_GI=1; rhi\fsr\f4fsr.h; docs/port/fsr.md).
+    // The sun's and the lamps' shadows keep the passes' own denoiser. Whatever fails leaves the own one for this signal too.
+    auto startRegen = [&]() {
+        static f4fsr::Regeneration regen; static bool tried = false; rn.passes.giDenoiser = nullptr;
+        if (!EnvIs("F4RHI_RTDENOISE", "fsr")) return;
+        if (!tried) { tried = true; if (!regen.Init(rt.device.Get(), [](const char* line) { Log("%s", line); })) Log("rt passes: F4RHI_RTDENOISE=fsr, but FSR Ray Regeneration is not available (%s); the passes' own denoiser runs", regen.Why()); }
+        const UINT w = rn.passes.HalfWidth(), h = rn.passes.HalfHeight();
+        if (!regen.Available()) return;
+        if (!regen.Fits(w, h) && !regen.Create(w, h)) { Log("rt passes: FSR Ray Regeneration: %s; the passes' own denoiser runs", regen.Why()); return; }
+        rn.passes.giDenoiser = [](ID3D12GraphicsCommandList4* l, const rtp::GiJob& j) {
+            static long bad = 0; const rtp::Constants& c = *j.c; if (bad >= 5) return false;
+            rtnrd::Camera cam; rtnrd::Denoiser::Unjitter(c.clipToWorld, c.jitter, (UINT)c.size[0], (UINT)c.size[1], cam.clipToWorld); memcpy(cam.worldToPrevClip, c.worldToPrevClip, sizeof cam.worldToPrevClip);
+            rtnrd::Denoiser::Views v; if (!rtnrd::Denoiser::Decompose(cam, v)) return false;
+            f4fsr::RegenFrame f; f.depth = j.depth; f.motion = j.motion; f.normal = j.normal; f.albedo = j.albedo; f.noisy = j.noisy; f.out = j.out; f.width = j.width; f.height = j.height; f.maxWidth = j.maxWidth; f.maxHeight = j.maxHeight; f.frame = c.frame; f.reset = j.reset;
+            for (int i = 0; i < 16; ++i) { f.view[i] = (float)v.worldToView[i]; f.projection[i] = (float)v.viewToClip[i]; }
+            // texel q holds the light at the game's pixel 2 q, whose point lies at 2 q + 0.5 - jitter: a quarter of a texel before the texel's centre
+            for (int i = 0; i < 2; ++i) f.jitter[i] = c.jitter[i] * 0.5f + 0.25f;
+            for (int i = 0; i < 3; ++i) f.cameraDelta[i] = c.prevCameraPos[i] - c.cameraPos[i];
+            if (regen.Record(l, f)) return true;
+            if (++bad == 5) Log("rt passes: FSR Ray Regeneration failed 5 times; the passes' own denoiser from here on"); return false; };
+        Log("rt passes: FSR Ray Regeneration %s denoises the indirect light at %ux%u", regen.Version(), w, h);
+    };
     if (rn.width != dv.width || rn.height != dv.height) {
         WaitForD3D12(dv.lastSubmitted);
         rn.width = rn.height = 0; g_lodAlpha.bind = true; rn.mask11.Reset(); rn.mask12.Reset(); rn.gi11.Reset(); rn.gi12.Reset(); rn.maskSrv.Reset(); rn.giSrv.Reset();
@@ -5543,6 +5609,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
         rn.passes.SetMaterialTexture(0, scene.atlas12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM);   // the cut-out atlas; RtInstance.uvRect picks the tile
         if (scene.table12) rn.passes.SetMaterialTexture(1, scene.table12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM);   // the colour table; uvRect is one texel
         startNrd();
+        startRegen();
         }
         if ((RtNextFlags() & 2) && !rn.cacheSaid) {   // once: the table does not depend on the picture's size (a failure leaves the indirect light as it was)
             rn.cacheSaid = true; char e[32]; int bounces = 1, mode = 0;
@@ -5708,6 +5775,10 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
         const bool litNow = rn.useLit && rn.lit12 && rn.litAt == g_presentIndex && continued && !jumped;   // the copy made at the Present just before this frame
         c.flags = (haveSun && sunAtHits ? rtp::FLAG_SUN : 0) | rtp::FLAG_FEEDBACK | rtp::FLAG_AMB_GAMMA | rtp::FLAG_TEX_GAMMA | (litNow ? rtp::FLAG_LIT : 0) | (rn.backSun ? rtp::FLAG_BACKSUN : 0) | (rn.backBlack ? rtp::FLAG_BACK_BLACK : 0);
         c.flags |= (rn.geoNormal ? rtp::FLAG_GEO_NORMAL : 0) | (rn.rescue ? 0 : rtp::FLAG_NO_RESCUE) | (rn.jitterExact ? rtp::FLAG_JITTER_EXACT : 0);
+
+        {   // F4RHI_GI_PACK=0 | 1: the indirect light's shadow rays gathered into lists before they are traced (rt_gi.hlsl, tracePacked; the same picture). Unset: on AMD's cards, where it more than halves the trace; not measured on others
+            static int pack = -1; if (pack < 0) { char e[8]; pack = GetEnvironmentVariableA("F4RHI_GI_PACK", e, sizeof e) ? e[0] != '0' : AdapterVendor() == 0x1002; Log("rt passes: indirect light traced with %s (F4RHI_GI_PACK)", pack ? "packed shadow rays" : "each pixel's own shadow rays"); }
+            rn.passes.settings.giPacked = (pack != 0) != ((g_rtTune & 512) != 0); static const bool flat = EnvIs("F4RHI_RTSKIPFLAT", "1") || (AdapterVendor() == 0x1002 && !EnvIs("F4RHI_RTSKIPFLAT", "0")); /* unset: on for AMD's cards, a third of the shadow denoiser's time in a street */ rn.passes.settings.atrousSkipFlat = flat != ((g_rtTune & 1024) != 0); }
         if (RtTransmit()) { c.flags |= rtp::FLAG_TRANSMIT | (rn.thinDebug ? rtp::FLAG_TRANSMIT_DEBUG : 0); c.thinLayers = rn.thinLayers; c.thinTint = rn.thinTint; }
         if (RtContact()) {
             static const float len = [] { char e[32]; return GetEnvironmentVariableA("F4RHI_CONTACTSHADOWS_LEN", e, sizeof e) ? (float)atof(e) : 0.0f; }(), reach = [] { char e[32]; return GetEnvironmentVariableA("F4RHI_CONTACTSHADOWS_REACH", e, sizeof e) ? (float)atof(e) : 1000.0f; }();
@@ -6506,6 +6577,62 @@ static void RrCollect(const game::RendererData* rd, const UINT* rtIds)
     }
     g_rrFrame.valid = true;
 }
+// FSR in the upscaler's slot (native mode): on a command list of our own between two of the layer's, as DlssNative does it
+// below. The colour, depth and motion textures are "parked" (left in the common state when the layer closes a list).
+static bool FsrCamera(f4fsr::Camera* o);   // beside FgReadCamera
+static int FsrNative(const F4RHI_DlssArgs* a)
+{
+    static struct { ComPtr<ID3D11Texture2D> writable; DXGI_FORMAT writableFor = DXGI_FORMAT_UNKNOWN; bool failed = false; long frames = 0, bad = 0; double ms = 0, last = 0; UINT64 last12 = 0;
+                    ComPtr<ID3D12CommandAllocator> alloc[4]; UINT64 fence[4] = {}; } s;
+    if (!g_dlss || s.failed || !a || !a->color || !a->depth || !a->motion || !a->output || !g.device11 || !g.context11) return 0;
+    const double t0 = NowMs(); HRESULT hr;
+    D3D11_TEXTURE2D_DESC colour, out, have = {}; a->color->GetDesc(&colour); a->output->GetDesc(&out); if (s.writable) s.writable->GetDesc(&have);
+    if (!s.writable || have.Width != out.Width || have.Height != out.Height || s.writableFor != out.Format) {
+        D3D11_TEXTURE2D_DESC w = {}; w.Width = out.Width; w.Height = out.Height; w.MipLevels = 1; w.ArraySize = 1; w.SampleDesc.Count = 1; s.writableFor = out.Format;
+        w.Format = out.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ? DXGI_FORMAT_R8G8B8A8_UNORM : out.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ? DXGI_FORMAT_B8G8R8A8_UNORM : out.Format;
+        w.BindFlags = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET; w.MiscFlags = D3D11_RESOURCE_MISC_SHARED;   // "shared": parked by the layer
+        s.writable.Reset(); if (FAILED(hr = g.device11->CreateTexture2D(&w, nullptr, &s.writable))) { Log("FSR: no writable copy of the output (format %d), 0x%08lx", (int)out.Format, hr); s.failed = true; return 0; }
+    }
+    N11_Park(a->color); N11_Park(a->depth); N11_Park(a->motion);
+    f4dlss::Inputs in; in.color = N11_Resource12(a->color); in.depth = N11_Resource12(a->depth); in.motion = N11_Resource12(a->motion); in.output = N11_Resource12(s.writable.Get());
+    if (!in.color || !in.depth || !in.motion || !in.output) return 0;
+    in.renderW = a->renderWidth ? a->renderWidth : colour.Width; in.renderH = a->renderHeight ? a->renderHeight : colour.Height; in.outW = out.Width; in.outH = out.Height;
+    in.jitterX = a->jitterX; in.jitterY = a->jitterY; in.mvScaleX = a->mvScaleX; in.mvScaleY = a->mvScaleY; in.reset = a->reset != 0;
+    in.hdr = (a->flags & 1) != 0; in.mvJittered = (a->flags & 2) != 0; in.depthInverted = (a->flags & 4) != 0; in.autoExposure = (a->flags & 8) != 0;   // (bit 16, vectors at the render size, is always so in the game)
+    if (!in.hdr && HdrOutOn() && g_out.peak > g_out.paper) in.rrHeadroom = (float)pow(g_out.peak / g_out.paper, 1 / 2.2);   // HDR output: the tone-mapped signal goes above 1 (not yet seen on an HDR display)
+    in.frameMs = s.last > 0 && t0 - s.last < 200 ? (float)(t0 - s.last) : 16.7f; s.last = t0;
+    f4fsr::Camera camera; if (!FsrCamera(&camera)) { camera.nearZ = 15; camera.farZ = 350000; camera.fovY = 0.86f; }
+    g.context11->Flush();   // what the game has drawn so far goes to the queue first
+    if (!g_fsr.Fits(in)) {
+        WaitForD3D12(s.last12);   // nothing in flight uses the old context
+        if (!g_fsr.Create(in)) { Log("FSR: given up (%s); the game's own anti-aliasing from here on", g_fsr.Why()); s.failed = true; return 0; }
+        in.reset = true;
+        Log("FSR %s: %ux%u -> %ux%u, colour format %d (%s), output format %d, camera %.1f to %.0f, %.1f degrees high, %.0f MB", g_fsr.Version(), in.renderW, in.renderH, in.outW, in.outH, (int)colour.Format,
+            in.hdr ? "linear" : "tone-mapped", (int)out.Format, camera.nearZ, camera.farZ, camera.fovY * 57.29578f, g_fsr.VramBytes() / 1048576.0);
+    }
+    // an allocator whose last list the queue has finished; a wait only when all four are still in flight
+    const UINT64 done = g.fence12->GetCompletedValue(); int pick = 0;
+    for (int i = 1; i < 4; ++i) if (s.fence[i] < s.fence[pick]) pick = i;
+    if (s.fence[pick] > done) WaitForD3D12(s.fence[pick]);
+    if ((!s.alloc[pick] && FAILED(hr = g.device12->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&s.alloc[pick])))) || FAILED(hr = s.alloc[pick]->Reset())) { Log("FSR: no command allocator, 0x%08lx", hr); s.failed = true; return 0; }
+    subq::BeforeReset(g.list.Get()); if (FAILED(hr = g.list->Reset(s.alloc[pick].Get(), nullptr))) { Log("FSR: list Reset -> 0x%08lx", hr); s.failed = true; return 0; }
+    const D3D12_RESOURCE_STATES read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, common = D3D12_RESOURCE_STATE_COMMON, write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+    Transition(in.color, common, read); Transition(in.depth, common, read); Transition(in.motion, common, read); Transition(in.output, common, write);
+    g_gpuTime.Begin(g.list.Get(), "fsr"); const bool ok = g_fsr.Record(g.list.Get(), in, camera); g_gpuTime.End(g.list.Get(), "fsr");
+    Transition(in.color, read, common); Transition(in.depth, read, common); Transition(in.motion, read, common); Transition(in.output, write, common);
+    g_gpuTime.Resolve(g.list.Get());
+    if (FAILED(hr = g.list->Close())) { Log("FSR: list Close -> 0x%08lx; given up", hr); s.failed = true; return 0; }
+    ID3D12CommandList* lists[] = { g.list.Get() }; subq::Execute(g.queue.Get(), 1, lists); const UINT64 v = ++g.fenceValue; subq::Signal(g.queue.Get(), g.fence12.Get(), v); s.fence[pick] = s.last12 = v; g_gpuTime.Submitted(v);
+    if (!ok) { ++s.bad; if (s.bad <= 5) Log("FSR: the upscale could not be recorded (frame %ld)", s.frames);
+        if (s.bad % 5 == 0) { WaitForD3D12(s.last12); if (!g_fsr.NextVersion()) { Log("FSR: given up; the game's own anti-aliasing from here on"); s.failed = true; } }
+        return 0; }
+    if (FAILED(hr = g.device12->GetDeviceRemovedReason())) { Log("FSR: Direct3D 12 device lost, 0x%08lx", hr); s.failed = true; return 0; }
+    g.context11->CopyResource(a->output, s.writable.Get());
+    s.ms += NowMs() - t0;
+    if (++s.frames % 600 == 30) { Log("FSR: %.2f ms a frame on the CPU side (%ld frames, %ld failed), jitter %.3f %.3f", s.ms / (s.frames < 600 ? 30 : 600), s.frames, s.bad, a->jitterX, a->jitterY); s.ms = 0; }
+    return 1;
+}
+#ifndef F4DLSS_OFF
 // F4RHI_DLSS_RR_DUMP=1 (a diagnostic, off by default): at each "shot NAME" of the console list, once a name, what Ray
 // Reconstruction was given and what it wrote on one and the same frame go to f4rhi_shots\rrdump_NAME_<what>.raw
 // (24 bytes of header: "F4RD", width, height, DXGI format, bytes a row, rows; then the rows): the game's tone-mapped
@@ -6679,6 +6806,7 @@ static int DlssNative(const F4RHI_DlssArgs* a, const D3D11_TEXTURE2D_DESC& in, c
 }
 __declspec(dllexport) int __cdecl F4RHI_Dlss(const F4RHI_DlssArgs* a)
 {
+    if (g_upscaler == 2) return FsrNative(a);
     if (!g_dlss || !g_ngx || !a || !a->color || !a->depth || !a->motion || !a->output || !g.device11 || !g.context11 || g_dlssRun.failed) return 0;
     D3D11_TEXTURE2D_DESC in, out; a->color->GetDesc(&in); a->output->GetDesc(&out);
     UINT inW = a->renderWidth ? a->renderWidth : in.Width, inH = a->renderHeight ? a->renderHeight : in.Height;
@@ -6730,6 +6858,9 @@ __declspec(dllexport) int __cdecl F4RHI_Dlss(const F4RHI_DlssArgs* a)
     if (++g_dlssRun.frames % 600 == 30) { Log("DLSS: %.2f ms a frame on the CPU side (%ld frames), jitter %.3f %.3f", g_dlssRun.ms / (g_dlssRun.frames < 600 ? 30 : 600), g_dlssRun.frames, a->jitterX, a->jitterY); g_dlssRun.ms = 0; }
     return g_dlssRun.handle && NVSDK_NGX_SUCCEED(r) ? 1 : 0;
 }
+#else
+__declspec(dllexport) int __cdecl F4RHI_Dlss(const F4RHI_DlssArgs* a) { return g_upscaler == 2 ? FsrNative(a) : 0; }   // without FSR the game's own anti-aliasing stands
+#endif   // F4DLSS_OFF
 // ---------------------------------------------------------------------------------------------------------------------
 // Frame generation (rhi\fg\f4fg: DLSS-FG through NGX; docs\port\frame_generation.md and frame_generation_patch.md).
 // F4RHI_FG: unset or 0 = off (nothing below runs: the layer's present hook stays null and no texture is copied);
@@ -6793,6 +6924,17 @@ static bool FgReadCamera(int entry, FgCam* o)
         o->nearZ = *(const float*)(exe + (0x14672325cull - 0x140000000ull)); o->farZ = *(const float*)(exe + (0x146723260ull - 0x140000000ull));
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+// The camera's distances and vertical field of view for FSR. The matrix is world to clip without jitter; its clip-w line is
+// the unit view direction, which tells whether lines are rows (0) or columns (1), and its clip-y line is up / tan(half the angle).
+static bool FsrCamera(f4fsr::Camera* o)
+{
+    CameraRead cam; CameraPick pick; FgCam c;
+    if (!ReadCameraCache(&cam, &pick) || !FgReadCamera(pick.picked, &c) || !(c.nearZ > 0) || !(c.farZ > c.nearZ)) return false;
+    const float* m = c.unjittered; auto length = [m](int line, bool columns) { const float x = columns ? m[line] : m[line * 4], y = columns ? m[4 + line] : m[line * 4 + 1], z = columns ? m[8 + line] : m[line * 4 + 2]; return sqrtf(x * x + y * y + z * z); };
+    const bool columns = fabsf(length(3, true) - 1) < fabsf(length(3, false) - 1); const float cot = length(1, columns);
+    if (fabsf(length(3, columns) - 1) > 0.02f || cot < 0.2f || cot > 20) return false;
+    o->nearZ = c.nearZ; o->farZ = c.farZ; o->fovY = 2 * atanf(1 / cot); return true;
 }
 // 1 when the game is paused, frozen or loading (frame_generation.md 4.5): UI singleton *(0x1458d0898): count of pausing
 // menus +0x1e0, freeze frame +0x1f0; Main singleton *(0x145aa4278): time frozen +0x2a; loading: 0x1465422a1, 0x145adbe0f.
@@ -7119,7 +7261,7 @@ extern "C" __declspec(dllexport) void __cdecl F4RHI_FgHudless(int background)
 static std::atomic<bool> g_dlssOn{ false };
 // >>> F4RHI_DLSS_RR hunk 8 of 8 (this, and the two marked lines in F4RHI_DlssGame)
 static std::atomic<bool> g_rrOn{ true };   // numpad plus: Ray Reconstruction <-> own denoiser + Super Resolution, for looking at one against the other
-static bool RrActive() { return RrAsked() && g.mode == 3 && g_dlss && g_dlssOn.load(std::memory_order_relaxed) && g_rrOn.load(std::memory_order_relaxed) && g_rr.Available() && !g_rr.Failed(); }
+static bool RrActive() { return RrAsked() && g.mode == 3 && g_dlss && g_upscaler == 1 && g_dlssOn.load(std::memory_order_relaxed) && g_rrOn.load(std::memory_order_relaxed) && g_rr.Available() && !g_rr.Failed(); }
 // <<< F4RHI_DLSS_RR
 // The start-up value from F4RHI_DLSS, read once by whichever of the game's calls comes first (the jitter, the upscale before post-processing, the anti-aliasing slot).
 static void DlssOnInit() { static bool first = true; if (first) { first = false; if (EnvIs("F4RHI_DLSS", "1") || EnvIs("F4RHI_DLSS", "dlaa") || EnvIs("F4RHI_DLSS", "quality") || EnvIs("F4RHI_DLSS", "balanced") || EnvIs("F4RHI_DLSS", "performance")) g_dlssOn = true; } }
@@ -7426,7 +7568,7 @@ __declspec(dllexport) HRESULT __stdcall F4RHI_CreateDeviceAndSwapChain(IDXGIAdap
             FAILED(hrn = g.device12->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&g.fence12)))) { Log("native mode: objects for the Direct3D 12 passes -> 0x%08lx", hrn); return hrn; }
         g.list->Close();
         { D3D12_FEATURE_DATA_D3D12_OPTIONS5 o5 = {}; if (SUCCEEDED(g.device12->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &o5, sizeof o5))) Log("raytracing tier: %d (11 = DXR 1.1, inline ray tracing)", (int)o5.RaytracingTier); } Log("mode: native Direct3D 12 (the game's Direct3D 11 calls carried out by rhi/native)");
-        if (desc && (!EnvIs("F4RHI_DLSS", "0") || FgAsked())) { ProbeDlss(*device, desc->BufferDesc.Width, desc->BufferDesc.Height); if (EnvIs("F4RHI_DLSS", "0")) g_dlss = 0; DlssMipBias(); }   // NGX on the Direct3D 12 device (frame generation needs it too; Super Resolution stays off with F4RHI_DLSS=0)
+        if (desc && (!EnvIs("F4RHI_DLSS", "0") || FgAsked())) { ProbeDlss(*device, desc->BufferDesc.Width, desc->BufferDesc.Height); if (EnvIs("F4RHI_DLSS", "0")) g_dlss = 0; else ChooseUpscaler(desc->BufferDesc.Width, desc->BufferDesc.Height); DlssMipBias(); }   // NGX on the Direct3D 12 device (frame generation needs it too; Super Resolution stays off with F4RHI_DLSS=0)
         g_hdrChain = *swapChain; HdrOutAfter(*swapChain, *device);   // F4RHI_HDR: before frame generation reads the swap chain's format
         FgInit(*swapChain, desc ? desc->OutputWindow : nullptr);   // F4RHI_FG: nothing unless set
         ReflexInit(desc ? desc->OutputWindow : nullptr);           // F4RHI_REFLEX: nothing unless set
@@ -7455,7 +7597,7 @@ __declspec(dllexport) HRESULT __stdcall F4RHI_CreateDeviceAndSwapChain(IDXGIAdap
         else { Log("second device failed (0x%08lx); Direct3D 11 only", hr12); g = State(); }
     }
     if (g.mode == 0) Log("mode: Direct3D 11 only");
-    if (device && *device && desc && !EnvIs("F4RHI_DLSS", "0")) ProbeDlss(*device, desc->BufferDesc.Width, desc->BufferDesc.Height);
+    if (device && *device && desc && !EnvIs("F4RHI_DLSS", "0")) { ProbeDlss(*device, desc->BufferDesc.Width, desc->BufferDesc.Height); ChooseUpscaler(desc->BufferDesc.Width, desc->BufferDesc.Height); }
     ComPtr<IDXGISwapChain> direct; direct.Attach(*swapChain);   // the proxy measures frame times in every mode
     *swapChain = new ProxySwapChain(direct);
     FgInit(nullptr, nullptr);   // F4RHI_FG outside native mode: one line in the log, nothing else

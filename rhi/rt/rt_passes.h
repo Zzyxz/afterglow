@@ -73,7 +73,7 @@ inline Light LightBoxRecord(const float* centre, const float* half, const float*
 }
 // The light grid LocalLights() in rt_common.hlsli reads: which lights reach each cell of a box around them. Writes
 // gridMin, gridInvCell, gridDim into c and the buffer's contents (cells + 1 offsets, then light indices) into out.
-// Lights further than ange from centre are left out of the grid (they light nothing). An empty out and
+// Lights further than range from centre are left out of the grid (they light nothing). An empty out and
 // gridDim 0 when there are no lights.
 // orderAbove: cells that list more lights than this have their list put in order of what each light can give the cell at
 // most, strongest first (Lights() looks at the head of such a list light by light and samples the rest); 0: no ordering.
@@ -89,10 +89,19 @@ struct Frame {
     D3D12_GPU_VIRTUAL_ADDRESS cache = 0, cacheCb = 0;   // FLAG_CACHE: the radiance cache's table and constants (rtp::RadianceCache::Attach fills both and sets the flag; rt_cache.h); 0 clears the flag
     Constants c = {};
 };
+// The indirect light handed to a denoiser other than the built-in one and NRD (Passes::giDenoiser; f4rhi: AMD's FSR Ray
+// Regeneration), at half resolution. All textures are maxWidth x maxHeight with the picture in the top-left width x height,
+// readable by compute shaders; `out` is writable. What is in them: rt_regen.hlsl. No matrix or jitter is applied to them:
+// texel q is the light at the game's pixel 2 q.
+struct GiJob {
+    ID3D12Resource *depth, *motion, *normal, *albedo, *noisy, *out;
+    UINT width, height, maxWidth, maxHeight; bool reset; const Constants* c;
+};
 struct Settings {
     bool denoise = true;                // off: the results are the raw traces
     bool giTextures = true;             // set false BEFORE Init when Gi() will never be called (another pass has the indirect light: rtp::RestirGi): its four textures are not made (116 MiB at 3840x2160)
     bool giFull = false;                // with denoise off: the indirect light is traced at every pixel (GiResult() is that raw trace; no upsample). For DLSS Ray Reconstruction (docs\port\dlss_rr.md), which wants one independent sample a pixel
+    bool giPacked = false;              // the indirect light's shadow rays are gathered into lists without gaps before they are traced (rt_gi.hlsl, tracePacked): the same rays and the same picture, faster on AMD's hardware. One ray a pixel only
     UINT giHalfSplit = 0;               // with denoise off and giFull off (the half-resolution trace handed over raw): not 0 = a sample brighter than giHalfSplitK times its brightest neighbour on the same surface is cut to that before the upsample, and the cut part goes to the one traced pixel times this gain (4 keeps the mean; 1 gives full-resolution-sized outliers at a quarter of their number, darker). F4RHI_RR_GIHALF=2; rt_gi.hlsl OutlierSplit. The cut part goes once to the traced pixel and gain - 1 times to one other of its 2 x 2 (giHalfSplitWhere 0: the diagonal one, 1: one of the three at random). Measured (rr_test.exe -specks): rank 3 spoils sunlit scenes; k 2, rank 0 leaves them as they were
     float giHalfSplitK = 2.0f; UINT giHalfSplitRank = 0, giHalfSplitWhere = 0;   // the neighbour the cut is measured by, counted from the brightest (0: the brightest; 3 or 4: about the median, which a second bright sample next door does not move)
     UINT shadowHistory = 24, giHistory = 48;      // most frames accumulated
@@ -212,12 +221,16 @@ public:
     ID3D12Resource* GiResult() const { return giResult_; }           // full resolution
     ID3D12Resource* GiHalf() const { return giHalfResult_; }         // half resolution, before the upsample
     ID3D12Resource* GiHistory() const { return giHistory_; }         // half resolution: the accumulation, a = frames accumulated (for tests)
+    // Set: denoises the indirect light in place of the built-in filter (settings.denoise on, NRD not running). It may set its
+    // own heap and root signature. False: the built-in filter runs this frame.
+    std::function<bool(ID3D12GraphicsCommandList4*, const GiJob&)> giDenoiser;
+    ID3D12Resource* RegenInput(int i) const { return regen_[i].r.Get(); }   // for tests: rt_regen.hlsl's u_0..u_3, then the white texture
     UINT HalfWidth() const { return hw_; } UINT HalfHeight() const { return hh_; }   // of the textures
     UINT RenderWidth() const { return rw_; } UINT RenderHeight() const { return rh_; }   // the rectangle of the last Bind: what is valid in the results (half-resolution ones: (n + 1) / 2)
 
 private:
     struct Tex { Microsoft::WRL::ComPtr<ID3D12Resource> r; D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON; };
-    enum { kPasses = 48, kSrvs = 10, kUavs = 4, kSlots = kSrvs + kUavs, kPipelines = 13 };
+    enum { kPasses = 48, kSrvs = 10, kUavs = 4, kSlots = kSrvs + kUavs, kPipelines = 14 };
     bool LsNeed(Tex& t, UINT w, UINT h, DXGI_FORMAT f);
     bool MakeTex(Tex& t, UINT w, UINT h, DXGI_FORMAT f);
     bool OwnTextures(UINT scale);       // the own denoiser's history, moments and second filter texture of a signal (1 shadows, 2 indirect light), made the first time it runs
@@ -234,6 +247,8 @@ private:
     Microsoft::WRL::ComPtr<ID3D12Resource> cb_, dummy_, blueUpload_, noCache_;   // noCache_: what u8 is bound to when a frame has no radiance cache
     Tex blue_, geo_[2], geoHalf_[2], shRaw_, shHist_[2], shMom_[2], shFilt_[2], giRaw_, giHist_[2], giMom_[2], giFilt_[2], giFull_, giPrev_, giRawFull_;   // giRawFull_: made on first use (Settings::giFull)
     Tex lsRaw_, lsHalf_, lsSig_, lsRes_[2], lsUd_, lsUs_, lsAccD_[2], lsAccS_[2], lsHistD_[2], lsMomD_[2], lsFiltD_[2], lsHistS_[2], lsMomS_[2], lsFiltS_[2], lsOutD_, lsOutS_, lsShare_[2];
+    Tex regen_[5]; bool regenWhite_ = false;   // GiJob's inputs, made on first use
+    bool GiHook(ID3D12GraphicsCommandList4* list);
     Tex lsCen_; Microsoft::WRL::ComPtr<ID3D12Resource> lsCenRead_; UINT lsCenPitch_ = 0; bool lsCenAsked_ = false;
     bool lsReset_ = true, lsHookRaw_ = false; UINT lsHeldAt_ = ~0u - 1 /* the frame lsShare_ last took the raw estimates (Lights: hold) */, lsLast_ = ~0u, geoCur_ = 0, prepFrame_ = 0, lsW_ = 0, lsH_ = 0; UINT64 lsBytes_ = 0;
     ID3D12Resource* lsDiffuse_ = nullptr; ID3D12Resource* lsSpecular_ = nullptr; ID3D12Resource* lsShares_ = nullptr;

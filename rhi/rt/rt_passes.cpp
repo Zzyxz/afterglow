@@ -10,6 +10,8 @@
 #include "rt_prep_cs.h"
 #include "rt_shadow_cs.h"
 #include "rt_gi_trace_cs.h"
+#include "rt_gi_packed_cs.h"
+#include "rt_regen_cs.h"
 #include "rt_gi_upsample_cs.h"
 #include "rt_gi_downsample_cs.h"
 #include "rt_temporal_cs.h"
@@ -26,7 +28,7 @@ namespace rtp {
 static_assert(sizeof(Constants) == 592, "Constants must match RtCb in rt_common.hlsli");
 static_assert(sizeof(Light) == 64, "Light must match RtLight in rt_common.hlsli");
 static_assert(sizeof(Instance) == 64, "Instance must match RtInstance in rt_common.hlsli");
-enum { P_PREP, P_SHADOW, P_GI_TRACE, P_GI_UPSAMPLE, P_TEMPORAL, P_ATROUS, P_LS_TRACE, P_LS_ACCUMULATE, P_LS_RESOLVE, P_LS_DOWN, P_LS_CENSUS, P_GI_DOWNSAMPLE, P_COUNT };
+enum { P_PREP, P_SHADOW, P_GI_TRACE, P_GI_UPSAMPLE, P_TEMPORAL, P_ATROUS, P_LS_TRACE, P_LS_ACCUMULATE, P_LS_RESOLVE, P_LS_DOWN, P_LS_CENSUS, P_GI_DOWNSAMPLE, P_GI_PACKED, P_REGEN, P_COUNT };
 enum { kFrameSets = 4, kCbSlots = 64, kCbSize = 768 };
 const D3D12_RESOURCE_STATES kRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, kWrite = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 
@@ -162,7 +164,7 @@ bool Passes::Init(ID3D12Device5* device, UINT width, UINT height, UINT maxMateri
     static const struct { const unsigned char* code; size_t size; } shaders[P_COUNT] = {
         { kRtPrepCs, sizeof kRtPrepCs }, { kRtShadowCs, sizeof kRtShadowCs }, { kRtGiTraceCs, sizeof kRtGiTraceCs },
         { kRtGiUpsampleCs, sizeof kRtGiUpsampleCs }, { kRtTemporalCs, sizeof kRtTemporalCs }, { kRtAtrousCs, sizeof kRtAtrousCs },
-        { kRtLightsTraceCs, sizeof kRtLightsTraceCs }, { kRtLightsAccumulateCs, sizeof kRtLightsAccumulateCs }, { kRtLightsResolveCs, sizeof kRtLightsResolveCs }, { kRtLightsDownCs, sizeof kRtLightsDownCs }, { kRtLightsCensusCs, sizeof kRtLightsCensusCs }, { kRtGiDownsampleCs, sizeof kRtGiDownsampleCs } };
+        { kRtLightsTraceCs, sizeof kRtLightsTraceCs }, { kRtLightsAccumulateCs, sizeof kRtLightsAccumulateCs }, { kRtLightsResolveCs, sizeof kRtLightsResolveCs }, { kRtLightsDownCs, sizeof kRtLightsDownCs }, { kRtLightsCensusCs, sizeof kRtLightsCensusCs }, { kRtGiDownsampleCs, sizeof kRtGiDownsampleCs }, { kRtGiPackedCs, sizeof kRtGiPackedCs }, { kRtRegenCs, sizeof kRtRegenCs } };
     for (int i = 0; i < P_COUNT; ++i) {
         D3D12_COMPUTE_PIPELINE_STATE_DESC d = {}; d.pRootSignature = root_.Get(); d.CS.pShaderBytecode = shaders[i].code; d.CS.BytecodeLength = shaders[i].size;
         if (FAILED(device->CreateComputePipelineState(&d, IID_PPV_ARGS(&pso_[i])))) { error_ = "pipeline state"; return false; }
@@ -188,7 +190,7 @@ bool Passes::Init(ID3D12Device5* device, UINT width, UINT height, UINT maxMateri
       if (FAILED(device->CreateCommittedResource(&dp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&noCache_)))) { error_ = "cache stand-in"; return false; } }
 
     const DXGI_FORMAT F = DXGI_FORMAT_R16G16B16A16_FLOAT, M = DXGI_FORMAT_R16G16_FLOAT;
-    const bool gi = settings.giTextures; giRaw_.r.Reset(); giFull_.r.Reset(); giPrev_.r.Reset(); giFilt_[0].r.Reset();
+    const bool gi = settings.giTextures; giRaw_.r.Reset(); giFull_.r.Reset(); giPrev_.r.Reset(); giFilt_[0].r.Reset(); for (Tex& t : regen_) t.r.Reset(); regenWhite_ = false;
     bool ok = MakeTex(blue_, 64, 64, DXGI_FORMAT_R8_UNORM) && MakeTex(shRaw_, w_, h_, F) && (!gi || (MakeTex(giRaw_, hw_, hh_, F) && MakeTex(giFull_, w_, h_, F) && MakeTex(giPrev_, hw_, hh_, F)));
     for (int i = 0; i < 2 && ok; ++i) ok = MakeTex(geo_[i], w_, h_, F) && MakeTex(geoHalf_[i], hw_, hh_, F);
     ok = ok && MakeTex(shFilt_[0], w_, h_, F) && (!gi || MakeTex(giFilt_[0], hw_, hh_, F));   // where a denoiser's result lands, NRD's too
@@ -365,6 +367,22 @@ void Passes::Shadow(ID3D12GraphicsCommandList4* list)
     Use(list, *out, kRead); shadowResult_ = out->r.Get();
 }
 
+bool Passes::GiHook(ID3D12GraphicsCommandList4* list)
+{
+    static const DXGI_FORMAT format[5] = { DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16G16B16A16_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R8G8B8A8_UNORM };
+    for (int i = 0; i < 5; ++i) if (!regen_[i].r && !MakeTex(regen_[i], hw_, hh_, format[i])) { error_ = "textures (the indirect light's other denoiser)"; giDenoiser = nullptr; return false; }
+    if (!regenWhite_) { regenWhite_ = true; Tex* srv[kSrvs - 4] = {}; Tex* uav[kUavs] = { &regen_[4], nullptr, nullptr }; UINT one = 1; float c; memcpy(&c, &one, 4); Dispatch(list, P_REGEN, "gi guides", hw_, hh_, srv, uav, 2, 0, c); }
+    // the length of the w row of the world-to-clip matrix (clip w over it is view depth): last frame's, both frames have the same
+    const float* w = frame_.c.worldToPrevClip + 12; const float len = std::sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]); if (!(len > 0)) return false;
+    UINT bits; memcpy(&bits, &len, 4);
+    { Tex* srv[kSrvs - 4] = { &geo_[geoCur_], nullptr, &giRaw_ }; Tex* uav[kUavs] = { &regen_[0], &regen_[1], &regen_[2], &regen_[3] };
+      Dispatch(list, P_REGEN, "gi guides", rhw_, rhh_, srv, uav, 2, bits, 0); }
+    for (Tex& t : regen_) Use(list, t, kRead);
+    Use(list, giFilt_[0], kWrite);
+    GiJob job = { regen_[0].r.Get(), regen_[1].r.Get(), regen_[2].r.Get(), regen_[4].r.Get(), regen_[3].r.Get(), giFilt_[0].r.Get(), rhw_, rhh_, hw_, hh_, reset_, &frame_.c };
+    const bool ok = giDenoiser(list, job); Restore(list); if (ok && mark) mark(list, "gi denoise (fsr)");
+    return ok;
+}
 void Passes::Gi(ID3D12GraphicsCommandList4* list)
 {
     UINT c = cur_ & 1, p = c ^ 1;
@@ -372,9 +390,10 @@ void Passes::Gi(ID3D12GraphicsCommandList4* list)
     // Settings::giFull (with the denoiser off): one ray at every pixel instead of every fourth, handed over as it is; the
     // half-resolution texture next frame's hits read for their further bounces is this frame's trace averaged 2 x 2.
     nrdRan_ &= ~2u;
+    const int trace = settings.giPacked && frame_.c.giSpp <= 1 && !(frame_.c.flags & FLAG_ALL_LIGHTS) ? P_GI_PACKED : P_GI_TRACE;
     if (settings.giFull && !settings.denoise && (giRawFull_.r || MakeTex(giRawFull_, w_, h_, DXGI_FORMAT_R16G16B16A16_FLOAT))) {
         { Tex* srv[kSrvs - 4] = { &geo_[c], &geoHalf_[p], &giPrev_ }; Tex* uav[kUavs] = { &giRawFull_, nullptr, nullptr };
-          Dispatch(list, P_GI_TRACE, "gi trace", rw_, rh_, srv, uav, 1, 0, 0, (frame_.c.flags & FLAG_LIT) ? frame_.lit : nullptr); }
+          Dispatch(list, trace, "gi trace", rw_, rh_, srv, uav, 1, 0, 0, (frame_.c.flags & FLAG_LIT) ? frame_.lit : nullptr); }
         { Tex* srv[kSrvs - 4] = { &geo_[c], nullptr, &giRawFull_ }; Tex* uav[kUavs] = { &giPrev_, nullptr, nullptr };
           Dispatch(list, P_GI_DOWNSAMPLE, "gi feedback", rhw_, rhh_, srv, uav, 2, 0, 0); }
         Use(list, giRawFull_, kRead); Use(list, giPrev_, kRead);
@@ -382,14 +401,15 @@ void Passes::Gi(ID3D12GraphicsCommandList4* list)
         return;
     }
     { Tex* srv[kSrvs - 4] = { &geo_[c], &geoHalf_[p], &giPrev_ }; Tex* uav[kUavs] = { &giRaw_, nullptr, nullptr };
-      Dispatch(list, P_GI_TRACE, "gi trace", rhw_, rhh_, srv, uav, 2, 0, 0, (frame_.c.flags & FLAG_LIT) ? frame_.lit : nullptr); }
+      Dispatch(list, trace, "gi trace", rhw_, rhh_, srv, uav, 2, 0, 0, (frame_.c.flags & FLAG_LIT) ? frame_.lit : nullptr); }
     Tex* out = &giRaw_;
     if (settings.denoise && settings.nrdGi && nrdBegun_) {   // ReLAX at half resolution
         rtnrd::RadianceArgs a; a.diffuse = giRaw_.r.Get(); a.frames = settings.nrdGiFrames; a.fastFrames = settings.nrdGiFastFrames; a.atrous = settings.nrdGiAtrous; a.prepassBlur = settings.nrdGiPrepass; a.label = "gi nrd";
         Use(list, giRaw_, kRead); Use(list, giFilt_[0], kWrite);
         if (nrd->Radiance(list, *this, nrdGiSignal, a, giFilt_[0].r.Get())) { out = &giFilt_[0]; nrdRan_ |= 2; }
     }
-    if (settings.denoise && !(nrdRan_ & 2)) Denoise(list, "gi", 2, giRaw_, giHist_, giMom_, giFilt_, geoHalf_, settings.giHistory, settings.giClamp, settings.giAtrous, settings.giSigma, &out);
+    if (settings.denoise && !(nrdRan_ & 2) && giDenoiser && GiHook(list)) out = &giFilt_[0];
+    else if (settings.denoise && !(nrdRan_ & 2)) Denoise(list, "gi", 2, giRaw_, giHist_, giMom_, giFilt_, geoHalf_, settings.giHistory, settings.giClamp, settings.giAtrous, settings.giSigma, &out);
     Use(list, *out, D3D12_RESOURCE_STATE_COPY_SOURCE); Use(list, giPrev_, D3D12_RESOURCE_STATE_COPY_DEST);
     { D3D12_TEXTURE_COPY_LOCATION dst = {}, src = {}; dst.pResource = giPrev_.r.Get(); src.pResource = out->r.Get(); D3D12_BOX box = { 0, 0, 0, rhw_, rhh_, 1 };
       list->CopyTextureRegion(&dst, 0, 0, 0, &src, &box); }   // next frame's hits read it (further bounces); only the rendered rectangle

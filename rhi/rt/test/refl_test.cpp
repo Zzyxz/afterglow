@@ -458,7 +458,8 @@ int main(int argc, char** argv)
     CreateDirectoryA(".local", nullptr); CreateDirectoryA(out.c_str(), nullptr); out += "\\"; setvbuf(stdout, nullptr, _IONBF, 0);
     {   // the adapter whose name contains "NVIDIA"
         ComPtr<IDXGIFactory6> factory; Check(CreateDXGIFactory1(IID_PPV_ARGS(&factory)), "DXGI factory"); ComPtr<IDXGIAdapter1> adapter, pick;
-        for (UINT i = 0; factory->EnumAdapters1(i, &adapter) != DXGI_ERROR_NOT_FOUND; ++i) { DXGI_ADAPTER_DESC1 d; adapter->GetDesc1(&d); if (wcsstr(d.Description, warp ? L"Microsoft Basic Render" : L"NVIDIA")) { pick = adapter; printf("adapter: %ls\n", d.Description); break; } }
+        wchar_t want[64] = L"NVIDIA"; if (const char* name = getenv("N11_TEST_ADAPTER")) if (name[0]) swprintf(want, 64, L"%hs", name);   // N11_TEST_ADAPTER=<part of an adapter's name>, as in rhi\native_test.cpp
+        for (UINT i = 0; factory->EnumAdapters1(i, &adapter) != DXGI_ERROR_NOT_FOUND; ++i) { DXGI_ADAPTER_DESC1 d; adapter->GetDesc1(&d); if (wcsstr(d.Description, warp ? L"Microsoft Basic Render" : want)) { pick = adapter; printf("adapter: %ls\n", d.Description); break; } }
         if (!pick) { printf("FAILED: no adapter named %s\n", warp ? "Microsoft Basic Render Driver" : "NVIDIA"); return 2; }
         Check(D3D12CreateDevice(pick.Get(), D3D_FEATURE_LEVEL_12_1, IID_PPV_ARGS(&dev)), "device");
         D3D12_FEATURE_DATA_D3D12_OPTIONS5 o5 = {}; dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &o5, sizeof o5);

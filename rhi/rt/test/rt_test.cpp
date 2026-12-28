@@ -174,6 +174,8 @@ static Img ReadBack(ID3D12Resource* tex)
     for (int y = 0; y < im.h; ++y) { const unsigned char* row = p + fp.Offset + (size_t)y * fp.Footprint.RowPitch;
         for (int x = 0; x < im.w; ++x) { float* o = im.at(x, y);
             if (d.Format == DXGI_FORMAT_R16G16B16A16_FLOAT) { const unsigned short* s = (const unsigned short*)row + x * 4; for (int k = 0; k < 4; ++k) o[k] = FromHalf(s[k]); }
+            else if (d.Format == DXGI_FORMAT_R16G16B16A16_UNORM) { const unsigned short* s = (const unsigned short*)row + x * 4; for (int k = 0; k < 4; ++k) o[k] = s[k] / 65535.0f; }
+            else if (d.Format == DXGI_FORMAT_R8G8B8A8_UNORM) { for (int k = 0; k < 4; ++k) o[k] = row[x * 4 + k] / 255.0f; }
             else if (d.Format == DXGI_FORMAT_R16G16_UNORM) { const unsigned short* s = (const unsigned short*)row + x * 2; o[0] = s[0] / 65535.0f; o[1] = s[1] / 65535.0f; }
             else if (d.Format == DXGI_FORMAT_R32_FLOAT) o[0] = ((const float*)row)[x];
             else if (d.Format == DXGI_FORMAT_R16G16_FLOAT) { const unsigned short* s = (const unsigned short*)row + x * 2; o[0] = FromHalf(s[0]); o[1] = FromHalf(s[1]); }
@@ -519,6 +521,18 @@ static double WorstBlock(const Img& a, const Img& b)
 }
 static Camera InteriorCamera() { Camera c; c.fov = 75; c.eye = { kIx - 180, -270, 160 }; c.target = { kIx + 60, 200, 90 }; c.Update(); return c; }
 // GPU time per pass over n frames (after 10 to warm up); the names in order are left in passOrder
+static double RelError(const Img& a, const Img& ref);
+// The indirect light's packed trace (Settings::giPacked) sends the same rays as the plain one and gives the same picture.
+static void PackedTests(const Camera& cam)
+{
+    for (int scene = 0; scene < 2; ++scene) {
+        Opt r; r.scene = scene; r.denoise = false; r.flags = rtp::FLAG_SUN | (scene ? rtp::FLAG_BACKSUN : 0u); Camera c = scene ? InteriorCamera() : cam;
+        if (scene) { r.lights = 64; SetLights(ManyLights(64), { kIx, 0, 150 }); } else { r.lights = 1; SetLights({ PointLight({ -150, 200, 300 }, 450, 4.0f, 3.2f, 2.0f) }, { 0, 0, 0 }); }
+        Img im[2]; for (int p = 0; p < 2; ++p) { passes.settings.giPacked = p != 0; passes.ResetHistory(); frameIndex = 500 + scene; Frame(c, c, r); im[p] = ReadBack(passes.GiHalf()); }
+        passes.settings.giPacked = false; long off = 0; double sum = 0, most = 0; for (int y = 0; y < im[0].h; ++y) for (int x = 0; x < im[0].w; ++x) { const double a = Lum(im[0].at(x, y)), b = Lum(im[1].at(x, y)); sum += a; most = (std::max)(most, std::fabs(a - b)); if (std::fabs(a - b) > 0.01 * a + 0.001) ++off; }
+        const double rel = RelError(im[1], im[0]); Expect(sum > 0 && rel < 1e-3 && off < im[0].w * im[0].h / 5000, "packed indirect trace, %s: the plain trace's picture (relative difference %.6f, largest %.4f, %ld of %d pixels off by more than 1 %%)", scene ? "the interior with 64 lamps" : "the open box", rel, most, off, im[0].w * im[0].h);
+    }
+}
 static void Time(const Camera& cam, const Opt& r, int n)
 {
     for (int i = 0; i < 10; ++i) Frame(cam, cam, r);
@@ -803,6 +817,45 @@ static int NrdCompare(const Camera& cam, const std::string& out)
 }
 #endif
 
+// What another denoiser is handed for the indirect light (rtp::GiJob, rt_regen.hlsl), and that its picture is the one used.
+static void RegenTests(const Camera& cam)
+{
+    printf("\nthe indirect light for FSR Ray Regeneration (its inputs only: the denoiser itself needs a Radeon RX 9000):\n");
+    static int calls; static UINT gotW, gotH; static bool answer; static rtp::Constants k; calls = 0; answer = true;
+    passes.giDenoiser = [](ID3D12GraphicsCommandList4* l, const rtp::GiJob& j) {
+        ++calls; gotW = j.width; gotH = j.height; k = *j.c; if (!answer) return false;
+        D3D12_RESOURCE_BARRIER b[2] = {}; ID3D12Resource* r[2] = { j.noisy, j.out }; const D3D12_RESOURCE_STATES was[2] = { D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS }, to[2] = { D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST };
+        for (int i = 0; i < 2; ++i) { b[i].Transition.pResource = r[i]; b[i].Transition.Subresource = 0; b[i].Transition.StateBefore = was[i]; b[i].Transition.StateAfter = to[i]; }
+        l->ResourceBarrier(2, b); l->CopyResource(j.out, j.noisy); for (auto& x : b) std::swap(x.Transition.StateBefore, x.Transition.StateAfter); l->ResourceBarrier(2, b); return true; };
+    Camera c1 = cam; c1.eye = c1.eye + V3{ 6, 3, 1 }; c1.target = c1.target + V3{ 6, 3, 1 }; c1.jit[0] = 0.37f; c1.jit[1] = -0.21f; c1.Update(); const V3 fwd = Norm(c1.target - c1.eye), was = Norm(cam.target - cam.eye);
+    auto uvOf = [](const Camera& c, V3 p, float* u, float* v) { double q[4]; for (int r = 0; r < 4; ++r) q[r] = c.worldToClip[r * 4] * p.x + c.worldToClip[r * 4 + 1] * p.y + c.worldToClip[r * 4 + 2] * p.z + c.worldToClip[r * 4 + 3]; *u = (float)(q[0] / q[3] * 0.5 + 0.5); *v = (float)(0.5 - q[1] / q[3] * 0.5); return q[3] > 0; };
+    Opt o; passes.ResetHistory(); Frame(c1, cam, o); Img used = ReadBack(passes.GiHalf()), d = ReadBack(gDepth.Get()), in[5]; for (int i = 0; i < 5; ++i) in[i] = ReadBack(passes.RegenInput(i));
+    Opt raw = o; raw.denoise = false; --frameIndex; Frame(c1, cam, raw); Img noisy = ReadBack(passes.GiHalf());
+    double ez = 0, emv = 0, edz = 0, move = 0, dzMost = 0, en = 0, ec = 0, eu = 0, ev = 0, white = 1; long n = 0, sky = 0, skyBad = 0, missed = 0, missedBad = 0, floor = 0, floorBad = 0;
+    rtnrd::Camera nc; rtnrd::Denoiser::Unjitter(k.clipToWorld, k.jitter, RW, RH, nc.clipToWorld); memcpy(nc.worldToPrevClip, k.worldToPrevClip, sizeof nc.worldToPrevClip); rtnrd::Denoiser::Views vw; const bool split = rtnrd::Denoiser::Decompose(nc, vw);
+    for (int y = 0; y < (int)RH / 2; ++y) for (int x = 0; x < (int)RW / 2; ++x) {
+        const float dd = d.at(x * 2, y * 2)[0], z = in[0].at(x, y)[0], *a = in[3].at(x, y), *b = noisy.at(x, y); for (int i = 0; i < 3; ++i) { ec = std::max(ec, (double)std::fabs(a[i] - b[i])); eu = std::max(eu, (double)std::fabs(used.at(x, y)[i] - a[i])); white = std::min(white, (double)in[4].at(x, y)[i]); }
+        if (dd >= 0.99999f) { ++sky; if (z < 400000.0f) ++skyBad; continue; }
+        if (b[3] <= 0) { ++missed; if (a[3] < 65000) ++missedBad; } else ec = std::max(ec, (double)std::fabs(a[3] - b[3]) / b[3]);
+        ++n; const V3 p = c1.Unproject(x * 2 + 0.5f, y * 2 + 0.5f, dd); const float want = Dot(p - c1.eye, fwd); ez = std::max(ez, (double)std::fabs(z - want) / want);
+        double v[4]; for (int r = 0; r < 4; ++r) v[r] = vw.worldToView[r * 4] * p.x + vw.worldToView[r * 4 + 1] * p.y + vw.worldToView[r * 4 + 2] * p.z + vw.worldToView[r * 4 + 3];
+        ev = std::max(ev, std::fabs(v[2] - want) / want); const double w = vw.viewToClip[12] * v[0] + vw.viewToClip[13] * v[1] + vw.viewToClip[14] * v[2] + vw.viewToClip[15], sx = (vw.viewToClip[0] * v[0] + vw.viewToClip[1] * v[1] + vw.viewToClip[2] * v[2] + vw.viewToClip[3]) / w;
+        ev = std::max(ev, std::fabs((sx + 1) / 2 * RW - (x * 2 + 0.5 - c1.jit[0])) / RW);
+        float u0, v0, u1, v1; const float* m = in[1].at(x, y); if (uvOf(cam, p, &u0, &v0) && uvOf(c1, p, &u1, &v1)) { emv = std::max(emv, (double)std::max(std::fabs(m[0] - (u0 - u1)), std::fabs(m[1] - (v0 - v1)))); move = std::max(move, (double)std::fabs(u0 - u1)); }
+        const float dz = Dot(p - cam.eye, was) - want; edz = std::max(edz, (double)std::fabs(m[2] - dz)); dzMost = std::max(dzMost, (double)std::fabs(dz));
+        const float* e = in[2].at(x, y); V3 N = { e[0] * 2 - 1, e[1] * 2 - 1, 0 }; N.z = 1 - std::fabs(N.x) - std::fabs(N.y); const float t = std::max(0.0f, -N.z); N.x -= (N.x > 0 ? t : N.x < 0 ? -t : 0); N.y -= (N.y > 0 ? t : N.y < 0 ? -t : 0); N = Norm(N);
+        en = std::max(en, (double)std::fabs(e[2] - 1)); if (std::fabs(p.z) < 0.5f && std::fabs(p.x) < 250 && p.y < -150) { ++floor; if (std::fabs(N.x) > 0.03f || std::fabs(N.y) > 0.03f || N.z < 0.97f) ++floorBad; } }
+    Expect(calls == 1 && gotW == (RW + 1) / 2 && gotH == (RH + 1) / 2, "asked once a frame, for the half-resolution picture (%d, %ux%u)", calls, gotW, gotH);
+    Expect(n > 10000 && ez < 1e-3 && sky > 100 && !skyBad, "depth is the distance along the view axis: largest relative difference %.2g (%ld pixels); sky beyond the range (%ld)", ez, n, sky);
+    Expect(split && ev < 1e-3, "the view and projection matrices put every point at its depth and at its pixel without the jitter: largest difference %.2g", ev);
+    Expect(emv < 0.5 / RW && move > 2.0 / RW, "motion is last frame's place minus this frame's, in UV: largest difference %.2g (a pixel is %.2g, largest motion %.3g)", emv, 1.0 / RW, move);
+    Expect(edz < 0.05 && dzMost > 1, "and its third part last frame's depth minus this frame's: largest difference %.3g of up to %.3g units", edz, dzMost);
+    Expect(floor > 300 && floorBad < 0.01 * floor && en < 1e-3, "normals unpack to the scene's (floor: %ld of %ld off), roughness 1", floorBad, floor);
+    Expect(ec < 1e-3 && missed > 100 && !missedBad && white > 0.999, "the noisy light is the raw trace's (largest difference %.2g); %ld rays that met nothing carry the largest distance; surface colour white", ec, missed);
+    Expect(eu < 1e-3, "the picture the denoiser wrote is the one the passes go on with (%.2g)", eu);
+    answer = false; passes.ResetHistory(); calls = 0; const UINT at = frameIndex; for (int i = 0; i < 4; ++i) Frame(cam, cam, o); Img a = ReadBack(passes.GiHalf()); const int asked = calls; passes.giDenoiser = nullptr; passes.ResetHistory(); frameIndex = at; for (int i = 0; i < 4; ++i) Frame(cam, cam, o);
+    const double rel = RelError(ReadBack(passes.GiHalf()), a); Expect(asked == 4 && rel < 1e-3, "when it declines, the built-in denoiser's picture is the same as without it (relative difference %.6f)", rel);
+}
 #include "rt_test_combined.inl"   // own denoiser against NRD on the merged code, jittered and bump-mapped (rt_test -combined): CombinedTable
 #include "rt_test_transmit.inl"   // light through thin things (rt_test -transmit [-nrd]): TransmitTests
 #include "rt_test_contact.inl"   // contact shadows (rt_test -contact): ContactTests
@@ -824,7 +877,8 @@ int main(int argc, char** argv)
     CreateDirectoryA(".local", nullptr); CreateDirectoryA(out.c_str(), nullptr); out += "\\";    setvbuf(stdout, nullptr, _IONBF, 0);
     {   // the adapter whose name contains "NVIDIA"
         ComPtr<IDXGIFactory6> factory; Check(CreateDXGIFactory1(IID_PPV_ARGS(&factory)), "DXGI factory"); ComPtr<IDXGIAdapter1> adapter, pick;
-        for (UINT i = 0; factory->EnumAdapters1(i, &adapter) != DXGI_ERROR_NOT_FOUND; ++i) { DXGI_ADAPTER_DESC1 d; adapter->GetDesc1(&d); if (wcsstr(d.Description, getenv("RT_WARP") ? L"Microsoft Basic Render" : L"NVIDIA")) { pick = adapter; printf("adapter: %ls\n", d.Description); break; } }   // (RT_WARP=1: the software adapter, for when the graphics card is taken; small sizes only)
+        wchar_t want[64] = L"NVIDIA"; if (const char* name = getenv("N11_TEST_ADAPTER")) if (name[0]) swprintf(want, 64, L"%hs", name);   // N11_TEST_ADAPTER=<part of an adapter's name>, as in rhi\native_test.cpp
+        for (UINT i = 0; factory->EnumAdapters1(i, &adapter) != DXGI_ERROR_NOT_FOUND; ++i) { DXGI_ADAPTER_DESC1 d; adapter->GetDesc1(&d); if (wcsstr(d.Description, getenv("RT_WARP") ? L"Microsoft Basic Render" : want)) { pick = adapter; printf("adapter: %ls\n", d.Description); break; } }   // (RT_WARP=1: the software adapter, for when the graphics card is taken; small sizes only)
         if (!pick) { printf("FAILED: no adapter named NVIDIA\n"); return 2; }
         Check(D3D12CreateDevice(pick.Get(), D3D_FEATURE_LEVEL_12_1, IID_PPV_ARGS(&dev)), "device");
         D3D12_FEATURE_DATA_D3D12_OPTIONS5 o5 = {}; dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &o5, sizeof o5);
@@ -867,6 +921,7 @@ int main(int argc, char** argv)
     if (combinedOnly) return CombinedTable(out);
     if (getenv("RT_RESTIR_NRD")) { RestirNrdTable(cam); printf("\n%s (%d failed)\n", failures ? "FAILED" : "ALL PASSED", failures); return failures ? 1 : 0; }   // ReSTIR GI with its own denoiser and with NRD (a table; restir_test.inl)
     if (timeOnly) { if (!getenv("RT_BOUNCE_ONLY")) { Timing(cam); RestirTiming(cam); } BounceTiming(); return failures ? 1 : 0; }
+    if (getenv("RT_PACKED_ONLY")) { PackedTests(cam); RegenTests(cam); printf("\n%s (%d failed)\n", failures ? "FAILED" : "ALL PASSED", failures); return failures ? 1 : 0; }   // (for working on that part alone)
     if (getenv("RT_BOUNCE_ONLY")) { BounceTests(out); printf("\n%s (%d failed)\n", failures ? "FAILED" : "ALL PASSED", failures); return failures ? 1 : 0; }   // (for working on that part alone)
     if (getenv("RT_RESTIR_ONLY")) { RestirTests(cam, out); printf("\n%s (%d failed)\n", failures ? "FAILED" : "ALL PASSED", failures); return failures ? 1 : 0; }   // (for working on that part alone)
     if (nrdOnly) return NrdCompare(cam, out);
@@ -1089,6 +1144,8 @@ int main(int argc, char** argv)
       Expect(nc > 2000 && card[0] == 0 && card[1] > 0.6, "the back of a thin sheet gets the sun its front gets: %.3f (> 0.6; 0 without the flag)", card[1]);
       Expect(nb > 2000 && std::fabs(bar[1] - bar[0]) < 0.02, "and a solid body still shadows its own far side: %.3f against %.3f", bar[1], bar[0]); }
 
+    PackedTests(cam);
+    RegenTests(cam);
     // ---- 10. the interior -------------------------------------------------------------------------------------------
     printf("\ninterior (closed room, doorway to sunlit ground, a glowing box, a lamp, a brighter lamp behind a thin wall; half resolution):\n");
     {

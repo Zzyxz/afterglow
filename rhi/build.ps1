@@ -4,8 +4,19 @@
 # SDK is copied into the repository and no DLL is added. Without -Nrd the DLL is what it was: the switch then logs that
 # this build has no NRD and the passes' own denoiser runs.
 # -NoRr: without DLSS Ray Reconstruction (F4RHI_DLSS_RR then logs that this build has none); also what happens by itself when the SDK folder has no dlssd headers.
-param([string]$Dlss = 'C:\F4Toolchain\DLSS', [string]$Nvapi = 'C:\F4Toolchain\nvapi', [switch]$NoGgxTable, [switch]$Nrd, [string]$NrdSdk = 'C:\F4Toolchain\nrd', [string]$NrdLib = 'C:\F4Toolchain\nrd_build', [switch]$NoRr)
+# -NoFsr: without AMD's FSR SDK (F4FSR_OFF); also what happens by itself when -Fsr has no SDK. Only its headers are used to build. To run, put
+# amd_fidelityfx_loader_dx12.dll and amd_fidelityfx_upscaler_dx12.dll (Kits\FidelityFX\signedbin, SDK 2.4) beside f4rhi.dll; for F4RHI_RTDENOISE=fsr amd_fidelityfx_denoiser_dx12.dll too.
+# -NoDlss: without NVIDIA's DLSS SDK (F4DLSS_OFF): no DLSS, Ray Reconstruction or frame generation, and nothing of NVIDIA's is needed to build.
+# Also what happens by itself when the default SDK folder is not there; a folder named with -Dlss that is not an SDK stops the build.
+param([string]$Dlss = 'C:\F4Toolchain\DLSS', [string]$Nvapi = 'C:\F4Toolchain\nvapi', [switch]$NoGgxTable, [switch]$Nrd, [string]$NrdSdk = 'C:\F4Toolchain\nrd', [string]$NrdLib = 'C:\F4Toolchain\nrd_build', [switch]$NoRr, [switch]$NoDlss, [string]$Fsr = 'C:\F4Toolchain\FidelityFX-SDK', [switch]$NoFsr)
 $ErrorActionPreference = 'Stop'
+$ngx = (-not $NoDlss) -and (Test-Path (Join-Path $Dlss 'include\nvsdk_ngx.h'))
+if (-not $ngx -and -not $NoDlss -and $PSBoundParameters.ContainsKey('Dlss')) { throw "no DLSS SDK at $Dlss (include\nvsdk_ngx.h is not there); -NoDlss builds without it" }
+if (-not $ngx) { Write-Host 'DLSS left out of this build (F4DLSS_OFF)' }
+$ffx = Join-Path $Fsr 'Kits\FidelityFX'; $fsrOn = (-not $NoFsr) -and (Test-Path (Join-Path $ffx 'upscalers\include\ffx_upscale.h')) -and (Test-Path (Join-Path $ffx 'denoisers\include\ffx_denoiser.h'))
+if (-not $fsrOn -and -not $NoFsr -and $PSBoundParameters.ContainsKey('Fsr')) { throw "no FSR SDK at $Fsr (Kits\FidelityFX\upscalers\include\ffx_upscale.h is not there); -NoFsr builds without it" }
+if (-not $fsrOn) { Write-Host 'FSR left out of this build (F4FSR_OFF)' }
+$fsrInc = if ($fsrOn) { ' /I"' + $ffx + '\api\include" /I"' + $ffx + '\upscalers\include" /I"' + $ffx + '\denoisers\include"' } else { ' /DF4FSR_OFF' }
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 $vs = & $vswhere -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
@@ -37,7 +48,7 @@ if ($LASTEXITCODE) { throw "dxc failed ($LASTEXITCODE)" }
 # the ray tracing passes of rhi\rt (F4RHI_SOFTSHADOWS, F4RHI_GI): compute shaders, headers into rhi\out\rt (rt\rt_passes.cpp includes them)
 $rtOut = Join-Path $out 'rt'; New-Item -ItemType Directory -Force $rtOut | Out-Null
 foreach ($s in @(@('rt_prep.hlsl', 'main', 'kRtPrepCs', 'rt_prep_cs.h'), @('rt_shadow.hlsl', 'main', 'kRtShadowCs', 'rt_shadow_cs.h'), @('rt_gi.hlsl', 'trace', 'kRtGiTraceCs', 'rt_gi_trace_cs.h'),
-                     @('rt_gi.hlsl', 'upsample', 'kRtGiUpsampleCs', 'rt_gi_upsample_cs.h'), @('rt_gi.hlsl', 'downsample', 'kRtGiDownsampleCs', 'rt_gi_downsample_cs.h'), @('rt_denoise.hlsl', 'temporal', 'kRtTemporalCs', 'rt_temporal_cs.h'), @('rt_denoise.hlsl', 'atrous', 'kRtAtrousCs', 'rt_atrous_cs.h'),
+                     @('rt_gi.hlsl', 'tracePacked', 'kRtGiPackedCs', 'rt_gi_packed_cs.h'), @('rt_regen.hlsl', 'guides', 'kRtRegenCs', 'rt_regen_cs.h'), @('rt_gi.hlsl', 'upsample', 'kRtGiUpsampleCs', 'rt_gi_upsample_cs.h'), @('rt_gi.hlsl', 'downsample', 'kRtGiDownsampleCs', 'rt_gi_downsample_cs.h'), @('rt_denoise.hlsl', 'temporal', 'kRtTemporalCs', 'rt_temporal_cs.h'), @('rt_denoise.hlsl', 'atrous', 'kRtAtrousCs', 'rt_atrous_cs.h'),
                      @('rt_lights.hlsl', 'trace', 'kRtLightsTraceCs', 'rt_lights_trace_cs.h'), @('rt_lights.hlsl', 'accumulate', 'kRtLightsAccumulateCs', 'rt_lights_accumulate_cs.h'), @('rt_lights.hlsl', 'resolve', 'kRtLightsResolveCs', 'rt_lights_resolve_cs.h'), @('rt_lights.hlsl', 'down', 'kRtLightsDownCs', 'rt_lights_down_cs.h'), @('rt_lights.hlsl', 'census', 'kRtLightsCensusCs', 'rt_lights_census_cs.h'),
                      @('rt_reflect.hlsl', 'trace', 'kRtReflTraceCs', 'rt_refl_trace_cs.h'), @('rt_reflect.hlsl', 'temporal', 'kRtReflTemporalCs', 'rt_refl_temporal_cs.h'),   # ray-traced reflections (F4RHI_RTREFLECT; rt\rt_reflect.cpp)
                      @('rt_reflect.hlsl', 'atrous', 'kRtReflAtrousCs', 'rt_refl_atrous_cs.h'), @('rt_reflect.hlsl', 'resolve', 'kRtReflResolveCs', 'rt_refl_resolve_cs.h'), @('rt_reflect.hlsl', 'water', 'kRtReflWaterCs', 'rt_refl_water_cs.h'),
@@ -60,7 +71,7 @@ if ($Nrd) {
 $dlssOut = Join-Path $out 'dlss'; New-Item -ItemType Directory -Force $dlssOut | Out-Null
 & $dxc.FullName -nologo -T cs_6_0 -E main -O3 -Vn kRrGuidesCs -Fh (Join-Path $dlssOut 'rr_guides_cs.h') (Join-Path $here 'dlss\rr_guides.hlsl') | Out-Null
 if ($LASTEXITCODE) { throw "dxc failed on dlss\rr_guides.hlsl ($LASTEXITCODE)" }
-$rr = (-not $NoRr) -and (Test-Path (Join-Path $Dlss 'include\nvsdk_ngx_helpers_dlssd.h'))
+$rr = $ngx -and (-not $NoRr) -and (Test-Path (Join-Path $Dlss 'include\nvsdk_ngx_helpers_dlssd.h'))
 $rrDef = if ($rr) { '' } else { Write-Host 'DLSS Ray Reconstruction left out of this build (F4RR_OFF)'; ' /DF4RR_OFF' }
 
 # feedback occlusion culling (F4RHI_CULL; rhi\cull, docs/port/native_culling.md): compute shaders, headers into rhi\out\cull (cull\f4cull_core.cpp includes them)
@@ -82,8 +93,9 @@ if (-not $NoGgxTable -or -not (Test-Path (Join-Path $ggxTable 'ggx_table.h'))) {
 # NvAPI (F4RHI_REFLEX, fg\f4reflex.cpp): header and import library from the SDK folder (R620, MIT licence), never copied into the repository.
 # Without the folder the DLL builds all the same and F4RHI_REFLEX logs that this build has no NvAPI.
 $nv = Test-Path (Join-Path $Nvapi 'nvapi.h'); $nvInc = if ($nv) { ' /DF4REFLEX_NVAPI /I"' + $Nvapi + '"' } else { '' }; $nvLib = if ($nv) { ' "' + $Nvapi + '\amd64\nvapi64.lib"' } else { Write-Host "NvAPI not found at $Nvapi`: F4RHI_REFLEX will report it unavailable"; '' }
-$dll = $vars + ' && cl /nologo /std:c++17 /O2 /MT /EHsc /W4 /LD' + $nvInc + $nrdInc + $rrDef + ' /I"' + $Dlss + '\include" /I"' + $ggxTable + '" /I"' + $rtOut + '" /I"' + $cullOut + '" /I"' + $dlssOut + '" "' + $here + '\f4rhi.cpp" "' + $here + '\dlss\f4rr.cpp" "' + $here + '\native\n11.cpp" "' + $here + '\lighting\ggx_hook.cpp" "' + $here + '\rt\rt_passes.cpp" "' + $here + '\rt\rt_nrd.cpp" "' + $here + '\rt\rt_reflect.cpp" "' + $here + '\rt\rt_restir_gi.cpp" "' + $here + '\rt\rt_cache.cpp" "' + $here + '\fg\f4fg.cpp" "' + $here + '\fg\f4reflex.cpp" "' + $here + '\cull\f4cull_core.cpp" /Fo"' + $out + '\\" /Fe"' + $out +
-       '\f4rhi.dll" /link /MAP:"' + $out + '\f4rhi.map" /DEBUG:NONE d3d11.lib d3d12.lib dxgi.lib user32.lib advapi32.lib d3dcompiler.lib "' + $Dlss + '\lib\Windows_x86_64\x64\nvsdk_ngx_s.lib"' + $nvLib + $nrdLink
+$ngxInc = if ($ngx) { ' /I"' + $Dlss + '\include"' } else { ' /DF4DLSS_OFF' }; $ngxLib = if ($ngx) { ' "' + $Dlss + '\lib\Windows_x86_64\x64\nvsdk_ngx_s.lib"' } else { '' }
+$dll = $vars + ' && cl /nologo /std:c++17 /O2 /MT /EHsc /W4 /LD' + $nvInc + $nrdInc + $rrDef + $ngxInc + $fsrInc + ' /I"' + $ggxTable + '" /I"' + $rtOut + '" /I"' + $cullOut + '" /I"' + $dlssOut + '" "' + $here + '\f4rhi.cpp" "' + $here + '\dlss\f4rr.cpp" "' + $here + '\fsr\f4fsr.cpp" "' + $here + '\native\n11.cpp" "' + $here + '\lighting\ggx_hook.cpp" "' + $here + '\rt\rt_passes.cpp" "' + $here + '\rt\rt_nrd.cpp" "' + $here + '\rt\rt_reflect.cpp" "' + $here + '\rt\rt_restir_gi.cpp" "' + $here + '\rt\rt_cache.cpp" "' + $here + '\fg\f4fg.cpp" "' + $here + '\fg\f4reflex.cpp" "' + $here + '\cull\f4cull_core.cpp" /Fo"' + $out + '\\" /Fe"' + $out +
+       '\f4rhi.dll" /link /MAP:"' + $out + '\f4rhi.map" /DEBUG:NONE d3d11.lib d3d12.lib dxgi.lib user32.lib advapi32.lib d3dcompiler.lib' + $ngxLib + $nvLib + $nrdLink
 cmd /c $dll
 if ($LASTEXITCODE) { throw "build failed ($LASTEXITCODE)" }
 
@@ -92,9 +104,11 @@ $test = $vars + ' && cl /nologo /std:c++17 /O2 /MT /EHsc /W3 "' + $here + '\test
 cmd /c $test
 if ($LASTEXITCODE) { throw "test harness build failed ($LASTEXITCODE)" }
 
+if ($ngx) {
 Copy-Item (Join-Path $Dlss 'lib\Windows_x86_64\rel\nvngx_dlss.dll') $out -Force   # NVIDIA's DLSS runtime, loaded by NGX
 # NVIDIA's DLSS-FG runtime (F4RHI_FG): loaded by NGX from beside Fallout4.exe; devtools\native_run.ps1 copies it there. Never committed.
 $dlssg = Join-Path $Dlss 'lib\Windows_x86_64\rel\nvngx_dlssg.dll'; if (Test-Path $dlssg) { Copy-Item $dlssg $out -Force } else { Write-Host 'nvngx_dlssg.dll not in the DLSS SDK folder: F4RHI_FG will report frame generation unavailable' }
 # NVIDIA's DLSS Ray Reconstruction runtime (F4RHI_DLSS_RR): loaded by NGX from beside Fallout4.exe; devtools\native_run.ps1 copies it there. Never committed.
 $dlssd = Join-Path $Dlss 'lib\Windows_x86_64\rel\nvngx_dlssd.dll'; if ($rr -and (Test-Path $dlssd)) { Copy-Item $dlssd $out -Force } elseif ($rr) { Write-Host 'nvngx_dlssd.dll not in the DLSS SDK folder: F4RHI_DLSS_RR will fall back to Super Resolution' }
+}
 Get-Item (Join-Path $out 'f4rhi.dll') | Select-Object Name, Length, LastWriteTime

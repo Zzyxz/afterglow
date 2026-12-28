@@ -23,8 +23,11 @@
 //   else the sun (one shadow ray into its disc) + the local lights (one shadow ray, LocalLights) + further bounces:
 //     last frame's indirect light there if the hit was on screen (RT_FLAG_FEEDBACK), else the radiance cache's light
 //     at the hit (RT_FLAG_CACHE, rt_cache.hlsli: every bounce, on screen or not), else a share of the ambient.
-float3 Shade(uint2 px, uint k, float3 at, float3 d, RtHit h)
+// ShadeUnlit is the part that needs no ray: the glow and the further bounces (or, with the lit picture, everything:
+// `lit` is then false and there is nothing more to add).
+float3 ShadeUnlit(uint2 px, uint k, float3 at, inout RtHit h, out bool lit)
 {
+    lit = false;
     if (h.back && (g_flags & RT_FLAG_BACK_BLACK)) return 0;
     if (h.inst != ~0u && (g_instances[h.inst].flags & RT_INST_NOGLOW)) h.emissive = 0;   // its light comes through LocalLights (and to the pixel itself through rt_lights): not twice
     float3 bounce = g_offscreenBounce * Sky(h.normal);
@@ -44,14 +47,30 @@ float3 Shade(uint2 px, uint k, float3 at, float3 d, RtHit h)
     }
 #endif
     if (cache && !seen) bounce = (c_flags & RC_ADD) ? bounce + CacheBounce(px, k, at, h.normal, 0) : CacheBounce(px, k, at, h.normal, bounce);   // the cell's light in place of the share of the ambient, or (RC_ADD) on top of it
-    float3 light = 0;
-    float3 from = at + h.normal * g_rayBias;
+    lit = true; return h.emissive + h.albedo * bounce;
+}
+float3 Shade(uint2 px, uint k, float3 at, float3 d, RtHit h)
+{
+    bool lit; float3 c = ShadeUnlit(px, k, at, h, lit); if (!lit) return c;
+    float3 light = 0, from = at + h.normal * g_rayBias;
+#ifdef RT_GI_ONE_LOOP   // the sun's ray and the lamp's through ONE loop over one ray query (the same rays): every copy of the query's loop is dear on AMD's hardware (docs\port\amd_rt.md)
+    if (!(g_flags & RT_FLAG_ALL_LIGHTS)) {
+        float3 lamp = 0, toLamp = 0; float lampMax = -1, sunNl = (g_flags & RT_FLAG_SUN) ? dot(h.normal, g_toSun) : 0; uint first, count; bool grid;
+        if (LightList(at, first, count, grid)) lamp = LocalLightPick(at, h.normal, Rand(px, k, 4), Rand(px, k, 5), first, count, grid, toLamp, lampMax);
+        if (lampMax < 0) light += lamp;
+        [loop] for (uint r = 0; r < 2; ++r) {
+            bool sun = r == 0; if (sun ? sunNl <= 0 : lampMax < 0 || !any(lamp > 0)) continue;
+            light += (sun ? g_sunColor * sunNl : lamp) * Visibility(from, sun ? SunSample(float2(Rand(px, k, 2), Rand(px, k, 3))) : toLamp, 0, sun ? g_shadowRayLength : lampMax);
+        }
+        return c + h.albedo * light;
+    }
+#endif
     if (g_flags & RT_FLAG_SUN) {
         float nl = dot(h.normal, g_toSun);
         if (nl > 0) light += g_sunColor * nl * Visibility(from, SunSample(float2(Rand(px, k, 2), Rand(px, k, 3))), 0, g_shadowRayLength);
     }
     light += LocalLights(at, h.normal, from, Rand(px, k, 4), Rand(px, k, 5));
-    return h.emissive + h.albedo * (light + bounce);
+    return c + h.albedo * light;
 }
 
 [numthreads(8, 8, 1)]
@@ -76,6 +95,69 @@ void trace(uint3 id : SV_DispatchThreadID)
     }
     u_0[hp] = float4(sum / spp, p_a == 1 ? 1 : tSum / spp);   // at full resolution (Settings::giFull) this is the result itself: a = 1 marks a traced surface, as the upsample does
 }
+#ifndef RT_CACHE_UPDATE
+// tracePacked: the same rays with the same random numbers as trace (one a pixel), arranged for hardware that steps many
+// rays in lockstep and is held up by the longest of them (AMD's; Settings::giPacked). In groups of GG x GG pixels every
+// pixel's first ray is traced and shaded without shadows; the shadow rays of the hits (at most two: the sun, one lamp) go
+// into one list without gaps, so that no lane idles because its pixel saw the sky, and one loop traces both kinds.
+// 8 x 8 was the fastest of the sizes tried (16 x 16 takes 1.35 times as long).
+// (Tracing the first rays in order of their direction as well was measured, and cost more than it gave: docs\port\amd_rt.md.)
+#define GG 8
+#define GN (GG * GG)
+struct GiSlot { float3 from; float3 to; float tMax; uint2 sun, lamp; };   // colours as three halves
+groupshared GiSlot gs_slot[GN];
+groupshared uint gs_list[2 * GN], gs_front, gs_back;   // gs_list: sun rays from the front, lamp rays from the back
+uint2 PackC(float3 c) { c = min(c, 65000); return uint2(f32tof16(c.x) | f32tof16(c.y) << 16, f32tof16(c.z)); }
+float3 UnpackC(uint2 v) { return float3(f16tof32(v.x & 0xffff), f16tof32(v.x >> 16), f16tof32(v.y)); }
+bool GiRay(uint2 hp, out float3 from, out float3 d)
+{
+    uint2 px = hp * p_a; float3 pos; from = 0; d = float3(0, 0, 1);
+    if (px.x >= (uint)g_size.x || px.y >= (uint)g_size.y || !SurfaceAt(px, pos)) return false;
+    float3 n = ShadingNormal(px); from = pos + n * Bias(length(pos - g_cameraPos));
+    d = CosineSample(n, float2(Rand(hp, g_frame, 0), Rand(hp, g_frame, 1))); return true;
+}
+[numthreads(GG, GG, 1)]
+void tracePacked(uint3 group : SV_GroupID, uint3 at2 : SV_GroupThreadID, uint s : SV_GroupIndex)
+{
+    uint2 corner = group.xy * GG, hp = corner + at2.xy; uint k = g_frame, at;
+    if (s == 0) { gs_front = 0; gs_back = 0; }
+    gs_slot[s].sun = 0; gs_slot[s].lamp = 0;
+    GroupMemoryBarrierWithGroupSync();
+    float3 from, d, base = 0; float t = 0; bool surface = GiRay(hp, from, d);
+    if (surface) {
+        RtHit h;
+        if (Closest(from, d, 0, g_giRayLength, h)) {
+            float3 p = from + d * h.t; bool lit; base = ShadeUnlit(hp, k, p, h, lit); t = h.t;
+            if (lit) {
+                float3 off = p + h.normal * g_rayBias; gs_slot[s].from = off;
+                float nl = (g_flags & RT_FLAG_SUN) ? dot(h.normal, g_toSun) : 0;
+                if (nl > 0) { gs_slot[s].sun = PackC(h.albedo * g_sunColor * nl); InterlockedAdd(gs_front, 1, at); gs_list[at] = s; }
+                uint first, lights; bool grid;
+                if (LightList(p, first, lights, grid)) {
+                    float3 to; float tMax; float3 c = h.albedo * LocalLightPick(p, h.normal, Rand(hp, k, 4), Rand(hp, k, 5), first, lights, grid, to, tMax);
+                    if (tMax < 0) base += c;
+                    else if (any(c > 0)) { gs_slot[s].lamp = PackC(c); gs_slot[s].to = to; gs_slot[s].tMax = tMax; InterlockedAdd(gs_back, 1, at); gs_list[2 * GN - 1 - at] = s; }
+                }
+            }
+        } else { base = Sky(d); if (g_flags & RT_FLAG_OCCLUDER_DIST) t = min(g_giRayLength, 60000.0); }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint suns = gs_front, rays = suns + gs_back;
+    for (uint r = s; r < rays; r += GN) {
+        bool sun = r < suns; uint o = sun ? gs_list[r] : gs_list[2 * GN - 1 - (r - suns)]; uint2 op = corner + uint2(o % GG, o / GG);
+        float3 to = sun ? SunSample(float2(Rand(op, k, 2), Rand(op, k, 3))) : gs_slot[o].to;
+        float3 v = Visibility(gs_slot[o].from, to, 0, sun ? g_shadowRayLength : gs_slot[o].tMax);
+        if (sun) gs_slot[o].sun = PackC(UnpackC(gs_slot[o].sun) * v); else gs_slot[o].lamp = PackC(UnpackC(gs_slot[o].lamp) * v);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (any(hp * p_a >= uint2(g_size))) return;
+    if (!surface) { u_0[hp] = 0; return; }
+    if ((g_flags & RT_FLAG_CACHE) && c_debug) { float3 p, e; SurfaceAt(hp * p_a, p); u_0[hp] = CacheLight(p, ShadingNormal(hp * p_a), 0x80038000u, e) ? float4(e, 1) : float4(0.25, 0, 0.25, 0); return; }   // as in trace
+    float3 c = base + UnpackC(gs_slot[s].sun) + UnpackC(gs_slot[s].lamp);
+    float l = Luma(c); if (l > g_giClamp) c *= g_giClamp / l;
+    u_0[hp] = float4(c, p_a == 1 ? 1 : t);
+}
+#endif
 // Outlier split (rtp::Settings::giHalfSplit; F4RHI_RR_GIHALF=2; dispatch of the upsample's shader over the HALF
 // resolution with p_b = 0x100, p_c = the factor k as a float). The raw half-resolution trace goes to Ray Reconstruction
 // through the upsample, which turns every sample into a tent of 3 x 3 full-resolution pixels. Ordinary noise survives

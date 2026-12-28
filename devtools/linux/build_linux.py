@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""Builds rhi/ with clang-cl + dxc inside the f4rt-build container. Shader lists and source lists are read from the
+project's own .ps1 scripts. usage: build_linux.py <repo> <toolchain> (run with -I)"""
+import sys,re,os,subprocess
+from concurrent.futures import ThreadPoolExecutor
+R,T=map(os.path.abspath,sys.argv[1:3]); rhi=R+'/rhi'; out=rhi+'/out'
+DXC=T+'/dxc_linux/bin/dxc'; ENV=dict(os.environ,LD_LIBRARY_PATH=T+'/dxc_linux/lib')
+for d in ('','/rt','/dlss','/cull','/obj'): os.makedirs(out+d,exist_ok=True)
+fix=lambda s:s.replace('\\','/')
+jobs={}
+def sh(src,prof,entry,var,hdr,defs=()): jobs[hdr]=[DXC,'-nologo','-T',prof,'-E',entry,'-O3',*sum((['-D',d] for d in defs),[]),'-Vn',var,'-Fh',hdr,src]
+main=open(rhi+'/build.ps1',encoding='utf-8-sig').read()
+for prof,e,var,h,src in re.findall(r"-T (\w+) -E (\w+) -O3 -Vn (\w+) -Fh \(Join-Path \$(?:out|dlssOut) '([^']+)'\) \(Join-Path \$here '([^']+)'\)",main):
+    sh(f'{rhi}/{fix(src)}',prof,e,var,f"{out}/{'dlss/' if 'dlss' in src else ''}{h}")
+for src,var,h,d in re.findall(r"@\('(cull_\w+\.hlsl)', '(\w+)', '([\w.]+)', '(\w+)'\)",main): sh(f'{rhi}/cull/{src}','cs_6_0','main',var,f'{out}/cull/{h}',[d])
+for f in ('build.ps1','rt/test/build.ps1','rt/test/build_refl.ps1'):
+    for src,e,var,h,p in re.findall(r"@\('((?:test\\)?\w+\.hlsl)', '(\w+)', '(k\w+)', '([\w.]+\.h)'(?:, '(\w+)')?\)",open(f'{rhi}/{f}',encoding='utf-8-sig').read()):
+        if src.startswith(('nrd_mock','cull_')): continue
+        sh(f'{rhi}/rt/{fix(src)}',p or 'cs_6_5',e,var,f'{out}/rt/{h}')
+inc=''
+for v in range(8):
+    d=['DF_MODEL=0','DF_POINT']+(['DF_SPOT'] if v&1 else [])+(['DF_SPECULAR'] if v>>1 else [])+(['DF_IGNORE_ROUGHNESS'] if v>>1==2 else [])+(['DF_IGNORE_RIM'] if v>>1==3 else [])
+    sh(rhi+'/lighting/df_light.hlsl','ps_6_0','main',f'kDfGame{v}',f'{out}/rt/lights_test_game_ps_{v}.h',d); inc+=f'#include "lights_test_game_ps_{v}.h"\n'
+open(out+'/rt/lights_test_game_ps.h','w').write(inc)
+g=open(rhi+'/rt/rt_godrays.hlsli',newline='').read(); open(out+'/godrays_hlsli.h','w',newline='').write('static const char kGodraysHlsli[] = R"f4rhi(\n'+g+')f4rhi";\n')
+def run(name,cmd):
+    p=subprocess.run(cmd,env=ENV,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors='replace'); return name,p.returncode,p.stdout
+bad=0
+def batch(items,label,n):
+    global bad; items=list(items); f=0
+    with ThreadPoolExecutor(n) as ex:
+        for name,rc,o in ex.map(lambda i:run(*i),items):
+            if rc: f+=1; print(f'FAILED {label} {name}\n'+'\n'.join([l for l in o.splitlines() if 'error' in l.lower()][:8] or o.splitlines()[-8:]))
+            open(f'{out}/obj/{os.path.basename(name)}.log','w').write(o)
+    print(f'{label}: {len(items)-f} of {len(items)} ok',flush=True); bad+=f
+batch(((h,c) for h,c in jobs.items()),'shaders',12)
+S=T+'/sdk'; I=[f'/imsvc{S}/{x}' for x in ('crt/include','sdk/include/ucrt','sdk/include/um','sdk/include/shared','sdk/include/winrt')]
+L=[f'/libpath:{S}/{x}' for x in ('crt/lib/x86_64','sdk/lib/um/x86_64','sdk/lib/ucrt/x86_64')]
+CF=['--target=x86_64-pc-windows-msvc','/nologo','/c','/std:c++17','/O2','/MT','/EHsc','/D_CRT_SECURE_NO_WARNINGS','-mssse3','/clang:-ftrivial-auto-var-init=zero','-Wno-everything','-ferror-limit=30','-fms-compatibility-version=19.40',*I,f'/I{out}',f'/I{out}/rt',f'/I{out}/cull',f'/I{out}/dlss',f'/I{R}/.local/ggx/table']
+dll=[fix(x).lstrip('/') for x in re.findall(r"\$here \+ '(\\[\w\\]+\.cpp)\"",main[main.index('$dll = '):main.index('cmd /c $dll')])]
+rt=['rt/rt_passes.cpp','rt/rt_nrd.cpp']
+T_={'f4rhi.dll':(dll,['d3d11','d3d12','dxgi','user32','advapi32','d3dcompiler'],['/dll']),
+ 'rt/rt_test.exe':(['rt/test/rt_test.cpp','rt/rt_restir_gi.cpp','rt/rt_cache.cpp']+rt,['d3d12','dxgi'],[]),
+ 'rt/lights_test.exe':(['rt/test/lights_test.cpp']+rt,['d3d12','dxgi','d3dcompiler'],[]),
+ 'rt/refl_test.exe':(['rt/test/refl_test.cpp','rt/rt_reflect.cpp']+rt,['d3d12','dxgi'],[]),
+ 'native_test.exe':(['native_test.cpp'],['d3d12','dxgi','d3d11','d3dcompiler','dbghelp','user32'],[]),
+ 'f4rhi_test.exe':(['test_harness.cpp'],['d3d11','dxgi','user32','gdi32'],[])}
+FX=T+'/fsrsdk/Kits/FidelityFX'
+D=lambda t:['/DF4DLSS_OFF','/DF4RR_OFF',f'/I{FX}/api/include',f'/I{FX}/upscalers/include',f'/I{FX}/denoisers/include'] if t=='f4rhi.dll' else []
+obj=lambda t,s:f"{out}/obj/{t.replace('/','_')}__{s.replace('/','_')}.obj"
+batch(((obj(t,s),['clang-cl',*CF,*D(t),f'/Fo{obj(t,s)}','--',f'{rhi}/{s}']) for t,(ss,_,_) in T_.items() for s in ss),'C++ files',12)
+batch(((t,['lld-link','/nologo',*x,*L,f'/out:{out}/{t}',*[obj(t,s) for s in ss],*[l+'.lib' for l in ls]]) for t,(ss,ls,x) in T_.items()),'links',6)
+sys.exit(bad>0)

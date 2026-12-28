@@ -1,5 +1,11 @@
 # Credits
 
+This tree is a modified version of [theSchizz92/Fallout4-RT](https://github.com/theSchizz92/Fallout4-RT), by theSchizz92 and the
+f4rhi contributors, which is built on [momusdigital/f4_decomp](https://github.com/momusdigital/f4_decomp). The rest of this page is
+f4_decomp's own list of the people who rebuilt the game's source.
+
+## f4_decomp
+
 Fallout 4 was rebuilt function by function by a community of contributors, coordinated on [f4decomp.com](https://f4decomp.com). These
 contributors chose to be named; the numbers are the functions and bytes of verified matches each of them handed in (as of 2026-12-23).
 40 further contributors took part anonymously.

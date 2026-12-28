@@ -17,6 +17,7 @@
 //
 // The denoiser between rg_spatial and rg_upsample is not here: it is whatever rtp::RestirGi is given (by default
 // rt_denoise.hlsl run on the trace grid as if it were a whole frame; see rt_restir_gi.cpp).
+#define RT_GI_ONE_LOOP
 #include "rt_gi.hlsl"   // Shade(), and through it rt_common.hlsli. Its entry points are not used.
 
 cbuffer RestirCb : register(b2)

@@ -8,8 +8,15 @@
 #pragma once
 #include <d3d11.h>
 #include <d3d12.h>
+#ifdef F4DLSS_OFF   // built without the DLSS SDK (rhi\build.ps1 found none, or -NoDlss)
+#ifndef F4RR_OFF
+#define F4RR_OFF    // Ray Reconstruction is part of that SDK
+#endif
+#include "ngx_off.h"
+#else
 #include <nvsdk_ngx.h>
 #include <nvsdk_ngx_helpers.h>
+#endif
 #ifndef F4RR_OFF
 #include <nvsdk_ngx_helpers_dlssd_d3d.h>
 #endif
@@ -51,6 +58,7 @@ struct Inputs {
     ID3D12Resource* colorBeforeTransparency = nullptr;   // optional (presets E, F): the noisy colour before particles and glass
 };
 
+#ifndef F4DLSS_OFF
 inline NVSDK_NGX_PerfQuality_Value Quality(UINT renderH, UINT outH)
 {
     const float ratio = outH ? (float)renderH / (float)outH : 1.0f;
@@ -65,11 +73,15 @@ inline int CreateFlags(const Inputs& in, bool rayReconstruction)
            (in.mvJittered ? NVSDK_NGX_DLSS_Feature_Flags_MVJittered : 0) | (in.depthInverted ? NVSDK_NGX_DLSS_Feature_Flags_DepthInverted : 0) |
            (in.autoExposure && !rayReconstruction ? NVSDK_NGX_DLSS_Feature_Flags_AutoExposure : 0);
 }
+#else
+inline int CreateFlags(const Inputs&, bool) { return 0; }   // NGX flags: no feature is ever made in this build
+#endif
 // What makes a created feature unusable for a frame: sizes or flags changed.
 struct FeatureKey { UINT renderW, renderH, outW, outH; int flags; bool rr;
     bool operator==(const FeatureKey& o) const { return renderW == o.renderW && renderH == o.renderH && outW == o.outW && outH == o.outH && flags == o.flags && rr == o.rr; } };
 inline FeatureKey KeyOf(const Inputs& in, bool rr) { return { in.renderW, in.renderH, in.outW, in.outH, CreateFlags(in, rr), rr }; }
 
+#ifndef F4DLSS_OFF
 inline NVSDK_NGX_DLSS_Create_Params SrCreate(const Inputs& in)
 {
     NVSDK_NGX_DLSS_Create_Params c = {}; c.Feature.InWidth = in.renderW; c.Feature.InHeight = in.renderH; c.Feature.InTargetWidth = in.outW; c.Feature.InTargetHeight = in.outH;
@@ -84,6 +96,7 @@ inline NVSDK_NGX_D3D12_DLSS_Eval_Params SrEval(const Inputs& in)
     e.InReset = in.reset ? 1 : 0; e.InMVScaleX = in.mvScaleX; e.InMVScaleY = in.mvScaleY; e.InFrameTimeDeltaInMsec = in.frameMs;
     return e;
 }
+#endif
 #ifndef F4RR_OFF
 inline NVSDK_NGX_DLSSD_Create_Params RrCreate(const Inputs& in)
 {

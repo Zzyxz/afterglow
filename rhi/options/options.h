@@ -111,7 +111,8 @@ struct Table
 {
     enum { MAX = 48 }; Option o[MAX]; int count; SRWLOCK lock; char path[MAX_PATH]; bool fileRead; bool dirty = false; bool defaults = false; bool seeded[32] = {}; char extra[2048];   // defaults: StartDefaults ran (the play values are in effect); seeded: which of PlaySwitches it put into the environment   // dirty: a change waits for Flush   // extra: lines of the file that are not ours to interpret, kept on save
     Table() : o{
-        F4OPT("F4RHI_DLSS", "DLSS", "Upscaling", CHOICE, RESTART, 0, 0, 0, "0|quality|balanced|performance|dlaa", "Off|Quality|Balanced|Performance|DLAA (native)", "0", "NVIDIA DLSS super resolution in place of the game's anti-aliasing, and the resolution the world is rendered at."),
+        F4OPT("F4RHI_DLSS", "Upscaling", "Upscaling", CHOICE, RESTART, 0, 0, 0, "0|quality|balanced|performance|dlaa", "Off|Quality|Balanced|Performance|Native (DLAA / FSR native)", "0", "DLSS or FSR (see Upscaler) in place of the game's anti-aliasing, and the resolution the world is rendered at."),
+        F4OPT("F4RHI_UPSCALER", "Upscaler", "Upscaling", CHOICE, RESTART, 0, 0, 0, "auto|dlss|fsr", "Auto|DLSS|FSR", "auto", "Auto: NVIDIA DLSS where the card has it, else AMD FSR."),
         F4OPT("F4RHI_DLSS_RR", "Ray Reconstruction", "Upscaling", TOGGLE, RESTART, 0, 1, 1, "", "", "0", "DLSS Ray Reconstruction denoises the ray-traced light in place of our own denoisers. Needs DLSS."),
         F4OPT("F4RHI_HDR", "HDR output", "Display", CHOICE, RESTART, 0, 0, 0, "0|1|scrgb", "Off|HDR10|scRGB", "0", "HDR output. Windows' HDR setting must be on for the display."),
         F4OPT("F4RHI_HDR_PAPERWHITE", "HDR paper white (nits)", "Display", SLIDER, RESTART, 40, 1000, 10, "", "", "200", "Brightness of white in the scene under HDR."),

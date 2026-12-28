@@ -84,17 +84,17 @@ static const IngameLook kIngameLook[] = {
     { "F4RHI_PIPBOYLIGHT_MODE",   "Pip-Boy light",                       0, 0, 0, nullptr, "Game's own|Shadows|Flashlight" },
     { "F4RHI_FPSCAP",             "Frame rate cap",                      0, 0, 0, "0|60|90|120|144|165", "Off|60|90|120|144|165" },
     { "F4RHI_LOADSCALE",          "Full-size loading screens",           0, 0, 0, nullptr, nullptr },
-    { "F4RHI_PIPBOYSCALE",        "Fast Pip-Boy (keeps DLSS scale)",     0, 0, 0, nullptr, "Off|Pip-Boy|All menus" },
+    { "F4RHI_PIPBOYSCALE",        "Fast Pip-Boy (keeps render scale)",     0, 0, 0, nullptr, "Off|Pip-Boy|All menus" },
     { "F4RHI_POSTSCALE",          "Full-size VATS and screen effects",   0, 0, 0, nullptr, nullptr },
     { "F4RHI_FLARESCALE",         "Sun glare hidden by buildings",       0, 0, 0, nullptr, nullptr },
-    { "F4RHI_DLSS",               "DLSS",                                0, 0, 0, nullptr, "Off|Quality|Balanced|Performance|DLAA" },
+    { "F4RHI_DLSS",               "Upscaling",                           0, 0, 0, nullptr, "Off|Quality|Balanced|Performance|Native" },
     { "F4RHI_FG",                 "DLSS frame generation",               0, 0, 0, nullptr, "Off|2x" },
     { "F4RHI_REFLEX",             "NVIDIA Reflex",                       0, 0, 0, nullptr, "Off|On|On + Boost" },
     { "F4RHI_SHADOWS",            "Ray-traced sun shadows",              0, 0, 0, nullptr, nullptr },
     { "F4RHI_AO",                 "Ray-traced ambient occlusion",        0, 0, 0, nullptr, nullptr },
     { "F4RHI_CONTACTSHADOWS",     "Contact shadows",                     0, 0, 0, nullptr, nullptr },
 };
-static const char* const kIngameRestart[] = { "F4RHI_DLSS", "F4RHI_DLSS_RR", "F4RHI_FG", "F4RHI_REFLEX", "F4RHI_SHADOWS", "F4RHI_SOFTSHADOWS", "F4RHI_GI", "F4RHI_CONTACTSHADOWS", "F4RHI_AO", "F4RHI_LIGHTSHADOWS", "F4RHI_RTREFLECT", "F4RHI_GODRAYS" };
+static const char* const kIngameRestart[] = { "F4RHI_DLSS", "F4RHI_UPSCALER", "F4RHI_DLSS_RR", "F4RHI_FG", "F4RHI_REFLEX", "F4RHI_SHADOWS", "F4RHI_SOFTSHADOWS", "F4RHI_GI", "F4RHI_CONTACTSHADOWS", "F4RHI_AO", "F4RHI_LIGHTSHADOWS", "F4RHI_RTREFLECT", "F4RHI_GODRAYS" };
 static bool IngameAsked() { static int v = -1; if (v < 0) v = EnvIs("F4RHI_OPTIONS_INGAME", "1") ? 1 : 0; return v == 1; }
 
 // The option of menu row `row` (-1 past the end): the live ones in table order, then kIngameRestart's that are not live.

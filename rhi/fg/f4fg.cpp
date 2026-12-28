@@ -6,6 +6,24 @@
 // interval. Two sets of output textures alternate, and the host is held back while two jobs are unfinished, so a set
 // is never written while it is still being shown.
 #include "f4fg.h"
+#ifdef F4DLSS_OFF   // built without the DLSS SDK: frame generation reports itself unavailable, and a host that calls Init first never gets further
+#include <cstring>
+namespace f4fg {
+int Init(const InitDesc& desc) { if (desc.log) desc.log("fg: this build has no frame generation (made without the DLSS SDK)"); return 0; }
+void Shutdown() {}
+void SetMultiplier(int) {}
+void SetPresentCeiling(double) {}
+void SetSlack(double) {}
+HRESULT Present(const Frame&, UINT) { return E_NOTIMPL; }
+double FrameStart(bool) { return 0; }
+void Flush() {}
+void BeforeResize() {}
+bool Resize(UINT, UINT, UINT, UINT) { return false; }
+void GetStats(Stats* out) { if (out) memset(out, 0, sizeof *out); }
+unsigned PresentTimes(double*, unsigned char*, unsigned) { return 0; }
+void DebugLast(ID3D12Resource** generated, ID3D12Resource** rendered) { if (generated) *generated = nullptr; if (rendered) *rendered = nullptr; }
+}   // namespace f4fg
+#else
 #include <windows.h>
 #include <wrl/client.h>
 #include <atomic>
@@ -379,3 +397,4 @@ void DebugLast(ID3D12Resource** generated, ID3D12Resource** rendered)
 }
 
 }   // namespace f4fg
+#endif   // F4DLSS_OFF
