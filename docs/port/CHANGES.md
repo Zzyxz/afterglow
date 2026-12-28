@@ -115,7 +115,7 @@ game's shadow cascades out altogether.
 | Feedback occlusion culling | built, switched off | `F4RHI_CULL` |
 | Worker-thread command recording | built, switched off | `F4RHI_GEO_WORKERS` |
 | Pipeline precompile from a data scan; speculative and asynchronous pipelines | built, switched off | `F4RHI_PSOPLAN`, `_PSOSPEC`, `_PSOASYNC` |
-| Frame-rate corrections for cloth, slow motion, movement factors, input, streaming budget | built, switched off | `F4RHI_FRAMETIME` bits 1 to 6 |
+| Frame-rate corrections for jumps, cloth, slow motion, movement factors, input, streaming budget | in the play configuration | `F4RHI_FRAMETIME` bits 1 to 5 and 7 |
 | First-person body shadow | abandoned | `F4RHI_PLAYERSHADOW` |
 | Direct3D 11 on 12 translation | abandoned (kept for comparison) | `F4RHI_MODE=on12` |
 
@@ -1207,7 +1207,7 @@ and code that the game never ran under a scale assumes the whole target.
 | Fault seen | Cause | Fix | Switch (default off) | Confirmed by |
 |---|---|---|---|---|
 | Loading screens drawn in the top-left two thirds | The loading thread never clears the "dynamic viewport" flag and nothing upscales | `DisplayLoadingScreen` 0x140cbfe30 brackets the menu's render with `F4RHI_LoadScale`: ratio 1 during it, restored after | `F4RHI_LOADSCALE=1` | Test pictures |
-| The game slows down with the Pip-Boy open | The game forces the ratio to 1.0 while the Pip-Boy is open, so the world and every traced pass run at output size | `FUN_141d31b90` asks `F4RHI_PipboyScale` and keeps the scale; only the Pip-Boy's own 3D pass (`RenderPrepassesAndMenus` 0x140ae8110) is bracketed at ratio 1 | `F4RHI_PIPBOYSCALE=1` | Not yet confirmed by a person |
+| The game slows down with the Pip-Boy open | The game forces the ratio to 1.0 while the Pip-Boy is open, so the world and every traced pass run at output size | `FUN_141d31b90` asks `F4RHI_PipboyScale` and keeps the scale; only the Pip-Boy's own 3D pass (`RenderPrepassesAndMenus` 0x140ae8110) is bracketed at ratio 1 | `F4RHI_PIPBOYSCALE=1` | **Withdrawn 2026-12-28 (off, no menu row):** with it the middle of the Pip-Boy's screen is black under an upscaler |
 | VATS drawn in a quarter of the screen | An effect drawn after DLSS takes the output-size picture but the render-scale viewport | After such an evaluate the DLL stretches depth and holds ratio 1 until the effects end (DLL only) | `F4RHI_POSTSCALE=1` | Not yet confirmed by a person |
 | Sun glare visible through buildings | The lens flare's visibility test (0x14281a180) reads depth at unscaled screen positions | Positions are multiplied by the ratio at upload (`F4RHI_FlareScale`) | `F4RHI_FLARESCALE=1` | Picture pair (glare through a wall gone) |
 | A patch of water flashes bright pink or green for a frame | The game writes the lamps' places and colours only for shaders with constant 15; no water shader has it, so the lamp pass read leftovers (0x14288d3e8; in the game as shipped) | Asks for constant 16; lamps that do not light water are written black | none | River view: 10 of 108 pictures before, 0 of 60 after |
@@ -1306,7 +1306,8 @@ Notes:
     carries the fraction of a millisecond for the script clocks.
   - **Measured (P8):** game speed up to 1.283 to 1.286 times real time at 160 presents a second without it; 0.999 to
     1.001 at every rate with it.
-- **Why the play value is 0x801:** bit 0 and the 8 ms sleep are the only parts fully measured. Bits 1 to 6 correct
+- **Finding 3, jumps are lower at high frame rates** (2026-12-28). In the air the falling gravity (x 1.85) is applied whenever the character is not higher than its highest place so far; above 60 frames a second the body has often not moved since the last call. **Fix (bit 7, in the DLL, `JumpHook`).** Measured: 87.0, 87.2 and 87.2 units at 60, 120 and 219 frames a second; 46.0 without it at 225. A fall of 400 units takes 0.75 to 0.76 s at all of them.
+- **The play value is 0x8bf** since 2026-12-28 (0x801 before). Bits 0 and 7 and the 8 ms sleep are measured; bits 1 to 5 run without trouble but their effect has not been judged. What they are:
   other per-frame behaviour (cloth and wind stepping, the slow-motion ramp, movement factors, lock-pick and workshop
   input, the streaming budget, a fixed-rate loading screen; functions in 2.4). They are in the executable but need a
   person at the controls to judge, and have not been judged.
@@ -1695,7 +1696,7 @@ Defaults are given as full profile / lite profile where they differ.
 | `F4RHI_LOADHOLD` | 0..30 s | 0 | 5 (ini) | restart | Loading screen stays until the scene has caught up |
 | `F4RHI_LOADHOLD_BLACK` | 0..20 s | off | — | — | A black hold after a load |
 | `F4RHI_LOAD` | bit 0 | 0 | — | — | The game's present barrier not raised |
-| `F4RHI_FRAMETIME` | bit mask (0xff7f) | 0 | 0x801 (launcher) | — | Frame-rate corrections by bit (3.12) |
+| `F4RHI_FRAMETIME` | bit mask (0xffff) | 0 | 0x8bf (built in) | — | Frame-rate corrections by bit (3.12) |
 | `F4RHI_GAME_TEXPACE`, `_GAME_TEXSWAPS`, `_GAME_LOADPOLL` | various | off | — | — | Game-side texture pace, swaps a frame, load poll |
 | `F4RHI_TEX_THREADS` | 0 to 12 | 0 | 4 | — | Streamed textures unpacked on helper threads |
 | `F4RHI_TEX_RANGE`, `_TEX_STATS` | 1 to 40; 0/1 | 1; 0 | — | — | Distance at which textures lose size; counts in the log |

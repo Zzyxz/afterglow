@@ -77,7 +77,7 @@ inline const PlayValue* PlayOptions(int* count)
         { "F4RHI_PIPBOYLIGHT_MODE", "1" },   // the player's own light casts shadows; the Display row offers Game's own / Shadows / Flashlight
         { "F4RHI_FG", "2" }, { "F4RHI_LOWLATENCY", "auto" }, { "F4RHI_WAVES", "1" }, { "F4RHI_FOG_BRIGHT", "0.6" }, { "F4RHI_FOG_FAR", "0.12" },
         { "F4RHI_SMOOTH", "1" }, { "F4RHI_RELEASEMS", "1" }, { "F4RHI_PLACED", "2" }, { "F4RHI_LOADHOLD", "5" },
-        { "F4RHI_LOADSCALE", "1" }, { "F4RHI_PIPBOYSCALE", "1" }, { "F4RHI_POSTSCALE", "1" }, { "F4RHI_FLARESCALE", "1" },
+        { "F4RHI_LOADSCALE", "1" }, { "F4RHI_PIPBOYSCALE", "0" }, { "F4RHI_POSTSCALE", "1" }, { "F4RHI_FLARESCALE", "1" },
     };
     *count = (int)(sizeof k / sizeof k[0]); return k;
 }
@@ -91,7 +91,7 @@ inline const PlayValue* PlaySwitches(int* count)
         { "F4RHI_DXIL", "1" },                 // the dxc-built shader package f4rhi_shaders.bin beside the executable, where it exists
         { "F4RHI_GODRAYS_PACK", "1" }, { "F4RHI_GODRAYS_WARM", "1" }, { "F4RHI_GODRAYS_DARK", "1" }, { "F4RHI_GODRAYS_STRIDE", "4" },   // sun shafts: packed trace, warm pipeline, no pass without light, one pixel in 16
         { "F4RHI_BLASPOOL", "1" }, { "F4RHI_BLASRATE", "64" }, { "F4RHI_READBATCH", "1" },   // hitches: pooled bottom-level structures, 64 new ones a frame, one read-back wait a frame
-        { "F4RHI_FRAMETIME", "0x801" },        // bit 0: the game's timer from the performance counter; bits 8-15: 8 ms of sleep after each loading-screen frame. Not a log.
+        { "F4RHI_FRAMETIME", "0x8bf" },        // bit 0: the game's timer from the performance counter; bits 1-5: cloth, slow motion, movement factors, input and streaming by time, not by frame; bit 7: jumps as high at any frame rate (JumpHook); bits 8-15: 8 ms of sleep after each loading-screen frame. Not a log.
         { "F4RHI_MOVEKEEP", "1" },             // moved rigid objects keep their place in the ray scene
         { "F4RHI_DLSS_RR_HEADROOM", "1" },     // Ray Reconstruction under HDR output keeps highlights up to the display's peak; does nothing without both
 
@@ -163,6 +163,7 @@ struct Table
         while (count < MAX && o[count].name) ++count;
         // Not offered in menus (decided 2026-12-25); still in the store, the file and the environment, for tests:
         if (Option* p = Find("F4RHI_PLAYERSHADOW")) p->offer = "";   // the body shadow in first person: withdrawn after play
+        if (Option* p = Find("F4RHI_PIPBOYSCALE")) p->offer = "";    // with it the middle of the Pip-Boy's screen is black under an upscaler (seen 2026-12-28): withdrawn
         if (Option* p = Find("F4RHI_LOWLATENCY")) p->offer = "0|auto";
         if (Option* p = Find("F4RHI_REFLEX")) p->offer = "";         // "Low latency" switches Reflex on NVIDIA cards; the switch stays for tests (2: boost)
         if (Option* p = Find("F4RHI_FG")) p->offer = "0|2";          // more pictures than 2x would hold the renderer to a third or a quarter of the display's rate

@@ -206,9 +206,33 @@ static void FrameCap()
 // Asked by the game's BSTimer::Update and its loading-screen loop (docs/port/frame_time.md 4.5): bit 0, the timers use the
 // sub-millisecond delta; bits 1-6, the corrections of include/f4rhi_frametime.h (cloth 2, slow-motion ramp 4, per-frame factors 8, input 0x10, streaming 0x20, loading screen at a fixed rate 0x40); bits 8-15, milliseconds to sleep after each loading-screen frame (with 0x40: its frame interval). F4RHI_FRAMETIME (default 0: the
 // game as it was), "frametime N" in the F4RHI_CONSOLE list. A plain read: called from several threads, some holding the renderer lock.
-static unsigned FrameTimeEnv() { char e[16]; return GetEnvironmentVariableA("F4RHI_FRAMETIME", e, sizeof e) ? (unsigned)strtoul(e, nullptr, 0) & 0xff7fu : 0; }
+static unsigned FrameTimeEnv() { char e[16]; return GetEnvironmentVariableA("F4RHI_FRAMETIME", e, sizeof e) ? (unsigned)strtoul(e, nullptr, 0) & 0xffffu : 0; }
 static std::atomic<unsigned> g_frameTimeFlags{ FrameTimeEnv() };
-extern "C" __declspec(dllexport) unsigned int __cdecl F4RHI_FrameTimeFlags(void) { return g_frameTimeFlags.load(std::memory_order_relaxed); }
+extern "C" __declspec(dllexport) unsigned int __cdecl F4RHI_FrameTimeFlags(void) { return g_frameTimeFlags.load(std::memory_order_relaxed) & 0xff7fu; }
+// Bit 7 (0x80) of F4RHI_FRAMETIME: jumps as high at any frame rate. bhkCharacterStateInAir::Update (0x141e14e40, slot 9 of
+// the table at 0x142e9a278) applies the falling gravity (x fInAirFallingCharGravityMult, 1.85) whenever the character is not
+// higher than the highest place seen so far. Above 60 frames a second the body has often not moved yet since the last
+// call, so a rising character counts as falling: a jump of 82 units at 60 a second was 46 at 222 (2026-12-28). While the
+// velocity points up, the highest place is therefore put just under the present one before the game's own code runs.
+typedef void (*InAirUpdate_t)(void* state, char* controller);
+static InAirUpdate_t g_inAirUpdate = nullptr;
+static void InAirUpdate(void* state, char* c)
+{
+    float& top = *reinterpret_cast<float*>(c + 0x328); const float was = top; bool rising = false;   // fFallStartHeight; +0x160 OutVelocity, +0x32c fFallTime
+    if ((g_frameTimeFlags.load(std::memory_order_relaxed) & 0x80u) && *reinterpret_cast<const float*>(c + 0x168) > 0.01f && *reinterpret_cast<const float*>(c + 0x32c) < 1.0f) {
+        alignas(16) float at[4] = {}; reinterpret_cast<void (*)(const void*, float*, bool)>((*reinterpret_cast<void***>(c))[51])(c, at, true);
+        const float height = at[2] * *reinterpret_cast<const float*>(reinterpret_cast<const char*>(GetModuleHandleA(nullptr)) + 0x3863680);
+        if (height <= was) { top = height - 0.01f; rising = true; }
+    }
+    g_inAirUpdate(state, c);
+    if (rising && top < was && *reinterpret_cast<const float*>(c + 0x32c) > 0) top = was;   // the fall is still measured from the highest place
+}
+static void JumpHook()   // by DllMain, before the game runs
+{
+    char* exe = reinterpret_cast<char*>(GetModuleHandleA(nullptr)); void** slot = reinterpret_cast<void**>(exe + 0x2e9a278) + 9; DWORD old;
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(exe); if (reinterpret_cast<const IMAGE_NT_HEADERS*>(exe + dos->e_lfanew)->OptionalHeader.SizeOfImage < 0x6000000 || *slot != exe + 0x1e14e40) return;   // another program (the tests), another version
+    if (VirtualProtect(slot, sizeof *slot, PAGE_READWRITE, &old)) { g_inAirUpdate = reinterpret_cast<InAirUpdate_t>(*slot); *slot = reinterpret_cast<void*>(&InAirUpdate); VirtualProtect(slot, sizeof *slot, old, &old); Log("frame rate: jump gravity corrected (F4RHI_FRAMETIME bit 7)"); }
+}
 // F4RHI_REFLEX (the block "Latency" further down): markers around the game's Present, the frame start when the game does not tell it, the end of it all.
 static bool g_reflNow = true, g_cacheNow = true; static void RtSetConsole(const char* what);   // "rtset" in the console list
 extern "C" { static bool ReflexPresentBegin(); static void ReflexPresentEnd(bool marked); static void ReflexGone(); static void ReflexConsole(const char* command); static void FgShotAsk(const char* name); }   // defined inside the file's extern "C" part
@@ -4237,6 +4261,17 @@ __declspec(dllexport) void __stdcall F4RHI_Frame(void* rendererData, void* rende
                     PROCESS_MEMORY_COUNTERS_EX pm = {}; pm.cb = sizeof pm; if (K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pm), sizeof pm)) Log("measure %s: process private bytes %.0f MB, working set %.0f MB", meas.name, pm.PrivateUsage / 1048576.0, pm.WorkingSetSize / 1048576.0);
                 }
             }
+            static struct { char name[32]; double from = 0, until = 0; std::vector<std::array<float, 4>> at; } track;
+            if (track.until) {
+                const char* p = *reinterpret_cast<const char* const*>(exe + 0x5aa4388);
+                if (p) { const float* q = reinterpret_cast<const float*>(p + 0xd0); track.at.push_back({ (float)((now - track.from) / 1000), q[0], q[1], q[2] }); }
+                if (now >= track.until && track.at.size() > 2) {
+                    track.until = 0; const auto& a = track.at; size_t top = 0; for (size_t i = 0; i < a.size(); ++i) if (a[i][3] > a[top][3]) top = i;
+                    const float ground = a.back()[3]; float left = -1, down = -1, way = 0;
+                    for (size_t i = 1; i < a.size(); ++i) { way += hypotf(a[i][1] - a[i - 1][1], a[i][2] - a[i - 1][2]); if (a[i][3] > ground + 4) { if (left < 0) left = a[i][0]; down = a[i][0]; } }
+                    Log("track %s: %zu frames, %.0f a second; highest %.1f above the end at %.3f s, in the air %.3f s (%.3f to %.3f), way over ground %.1f", track.name, a.size(), a.size() / a.back()[0], a[top][3] - ground, a[top][0], left < 0 ? 0 : down - left, left, down, way);
+                }
+            }
             static double profUntil = 0; if (profUntil && now >= profUntil) { profUntil = 0; prof::ask = 2; }
             while (state == 4 && now >= holdUntil && !settling && !waitLoad && !meas.on && !g_shotName[0]) {   // (a shot waits a few frames for its jitter step: the list waits with it)
                 if (!next || !*next) { state = 3; Log("console: list finished"); break; }
@@ -4251,6 +4286,12 @@ __declspec(dllexport) void __stdcall F4RHI_Frame(void* rendererData, void* rende
                 else if (!strncmp(c, "opt ", 4)) {   // test: "opt F4RHI_NAME=VALUE": a live option changed for this run as the menu would, without writing f4rhi.ini
                     char* eq = strchr(c + 4, '='); if (eq) { *eq = 0; SetEnvironmentVariableA(c + 4, eq + 1); const bool took = OptionApply(0, c + 4, eq + 1); Log("console: opt %s = %s%s", c + 4, eq + 1, took ? "" : " (not a live option)"); } }
                 else if (!strcmp(c, "pausemenu")) { reinterpret_cast<void (*)()>(exe + 0xb7f980)(); Log("console: pausemenu: PauseMenu::TogglePauseMenu called (the menu opens, or closes when it is up, at the next processing of the interface's messages)"); }   // test: the pause menu without the keyboard (F4RHI_MENUSCALE)
+                else if (!strncmp(c, "hold ", 5)) {   // test: "hold VK MS": that key held down so long (walking, jumping)
+                    static WORD vk; static int ms; char* e = nullptr; vk = (WORD)strtoul(c + 5, &e, 16); ms = atoi(e);
+                    CreateThread(nullptr, 0, [](void*) -> DWORD { INPUT i = {}; i.type = INPUT_KEYBOARD; i.ki.wVk = vk; i.ki.wScan = (WORD)MapVirtualKeyA(vk, 0); SendInput(1, &i, sizeof i); Sleep(ms); i.ki.dwFlags |= KEYEVENTF_KEYUP; SendInput(1, &i, sizeof i); return 0; }, nullptr, 0, nullptr); }
+                else if (!strncmp(c, "lift ", 5)) { const char* p = *reinterpret_cast<const char* const*>(exe + 0x5aa4388); if (p) { char t[64]; sprintf_s(t, "player.setpos z %.1f", *reinterpret_cast<const float*>(p + 0xd8) + atof(c + 5)); reinterpret_cast<void (*)(const char*)>(exe + 0x125b4a0)(t); } }   // test: the player put N units higher
+                else if (!strncmp(c, "track ", 6)) {   // test: "track NAME SECONDS": the player's way from now on, for comparing movement and physics between frame rates
+                    char* sp = strrchr(c, ' '); const double secs = sp > c + 6 ? atof(sp + 1) : 2; if (sp > c + 6) *sp = 0; strncpy_s(track.name, c + 6, _TRUNCATE); track.at.clear(); track.from = now; track.until = now + secs * 1000; }
                 else if (!strncmp(c, "key ", 4)) {   // test: "key VK" (hexadecimal): that key pressed for 60 ms in the game's window, for going through menus in an unattended run
                     static WORD vk; vk = (WORD)strtoul(c + 4, nullptr, 16);
                     CreateThread(nullptr, 0, [](void*) -> DWORD { INPUT i = {}; i.type = INPUT_KEYBOARD; i.ki.wVk = vk; i.ki.wScan = (WORD)MapVirtualKeyA(vk, 0); if (vk >= 0x21 && vk <= 0x2e) i.ki.dwFlags = KEYEVENTF_EXTENDEDKEY; SendInput(1, &i, sizeof i); Sleep(60); i.ki.dwFlags |= KEYEVENTF_KEYUP; SendInput(1, &i, sizeof i); return 0; }, nullptr, 0, nullptr);
@@ -4271,7 +4312,7 @@ __declspec(dllexport) void __stdcall F4RHI_Frame(void* rendererData, void* rende
                 else if (!strncmp(c, "reflex", 6)) ReflexConsole(c);
         else if (!strncmp(c, "fgshot ", 7)) FgShotAsk(c + 7);   // a generated picture and its two neighbours (F4RHI_FG)
                 else if (!strncmp(c, "hdrdebug ", 9)) HdrOutConsole(c + 9);   // F4RHI_HDR hunk 3 of 6
-                else if (!strncmp(c, "frametime ", 10)) { g_frameTimeFlags = (unsigned)strtoul(c + 10, nullptr, 0) & 0xff7fu; Log("console: frame time flags 0x%x", g_frameTimeFlags.load()); }
+                else if (!strncmp(c, "frametime ", 10)) { g_frameTimeFlags = (unsigned)strtoul(c + 10, nullptr, 0) & 0xffffu; Log("console: frame time flags 0x%x", g_frameTimeFlags.load()); }
                 else if (!strncmp(c, "suncascades ", 12)) { g_sunPlan = atoi(c + 12) & 0x5f; if (!(g_sunPlan & 1)) g_sunPlan = 0; Log("console: sun cascades plan %d", g_sunPlan); }
                 // A7 tests of the window, done from a thread of their own so that the window's messages reach the game where it
                 // reads its messages (not in the middle of this call):
@@ -7974,7 +8015,7 @@ BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID)
         const bool defaults = f4opt::StartDefaults(); g_frameTimeFlags.store(FrameTimeEnv());
         Log("f4rhi loaded"); Log(defaults ? "defaults: the play configuration is built in (a switch set in the environment or in f4rhi.ini wins; F4RHI_DEFAULTS=0: everything off unless set)"
                                           : "defaults: none (F4RHI_DEFAULTS=0, or F4RHI_MODE names a mode other than native): only what is set is on");
-        AddVectoredExceptionHandler(1, LogFault); BackgroundHooks(); IntroSkip("at the DLL's load");
+        AddVectoredExceptionHandler(1, LogFault); BackgroundHooks(); JumpHook(); IntroSkip("at the DLL's load");
     }
     return TRUE;
 }
