@@ -34,7 +34,9 @@ At 2560x1440 from 1707x960 (Quality), Sanctuary, before the ray tracing changes 
 | FSR 4.1.1 | 10.4 ms | 1.08 ms |
 | FSR 3.1.6 | 9.5 ms | 0.34 ms |
 
-Not run: HDR output, `F4RHI_DLSS_HDR=1`, RDNA 4, NVIDIA cards, the modes other than Quality.
+Balanced (1507x847) and Performance (1280x720) each ran once in the game without errors.
+
+Not run: HDR output, `F4RHI_DLSS_HDR=1`, RDNA 4, NVIDIA cards, the other modes.
 
 ## Ray Regeneration (`F4RHI_RTDENOISE=fsr`)
 
