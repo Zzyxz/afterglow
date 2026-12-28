@@ -236,6 +236,78 @@ void rg_sample(uint3 id : SV_DispatchThreadID)
     StoreReservoir(hp, r);
 }
 
+// rg_sample with one new sample a pixel, its shadow rays gathered into one list for each 8 x 8 group before they are
+// traced (as rt_gi.hlsl's tracePacked, whose slots and list it shares): the same rays, random numbers and reservoirs.
+// Used when RestirSettings::packed is set, g_giSpp is 1 and RT_FLAG_ALL_LIGHTS is off.
+[numthreads(GG, GG, 1)]
+void rg_sample_packed(uint3 id : SV_DispatchThreadID, uint me : SV_GroupIndex)
+{
+    uint2 hp = id.xy; uint at;
+    if (me == 0) { gs_front = 0; gs_back = 0; }
+    gs_slot[me].sun = 0; gs_slot[me].lamp = 0;
+    GroupMemoryBarrierWithGroupSync();
+    GSurf s = (GSurf)0; Reservoir prev = Empty(); RtHit h = (RtHit)0;
+    bool inside = all(hp < r_traceSize), surface = false, have = false, traces = false, validate = false, hit = false, same = false;
+    uint seed = Seed(hp, 1), sd = 0; float3 from = 0, d = 0, base = 0;
+    if (inside) surface = GBuffer(hp * r_ratio, s);
+    if (surface) {
+        from = s.pos + s.n * Bias(s.dist);
+        if ((r_flags & RG_TEMPORAL) && !(r_flags & RG_RESET)) have = History(hp, s, seed, prev);
+        if (!have) prev = Empty();
+        uint rate = max(r_rate, 1u), slot = r_frame + Stagger(hp), turn = slot / rate;
+        traces = !have || slot % rate == 0;
+        validate = traces && have && (r_flags & RG_VALIDATE) && r_validateEvery && (turn + Hash(hp.x + hp.y * 65536u)) % r_validateEvery == 0;
+    }
+    if (traces) {
+        float lenv = 0;
+        if (validate) ToSample(prev, from, d, lenv); else d = CosineSample(s.n, float2(Rand(hp, g_frame, 0), Rand(hp, g_frame, 1)));
+        hit = Closest(from, d, 0, g_giRayLength, h);
+        same = validate && (prev.sky ? !hit : (hit && abs(h.t - lenv) < r_validateTol * lenv + 2 * g_rayBias));
+        sd = same ? prev.seed : MakeSeed(hp, g_frame);
+        if (!hit) base = Sky(d);
+        else {
+            float3 p = from + d * h.t; uint2 sp = uint2(sd & 63, (sd >> 6) & 63); uint k = sd >> 12; bool lit;
+            base = ShadeUnlit(sp, k, p, h, lit);
+            if (lit) {
+                gs_slot[me].from = p + h.normal * g_rayBias; gs_slot[me].body = g_rtBody; gs_slot[me].seed = sd;
+                float nl = (g_flags & RT_FLAG_SUN) ? dot(h.normal, g_toSun) : 0;
+                if (nl > 0) { gs_slot[me].sun = PackC(h.albedo * g_sunColor * nl); InterlockedAdd(gs_front, 1, at); gs_list[at] = me; }
+                uint first, lights; bool grid;
+                if (LightList(p, first, lights, grid)) {
+                    float3 to; float tMax; float3 c = h.albedo * LocalLightPick(p, h.normal, Rand(sp, k, 4), Rand(sp, k, 5), first, lights, grid, to, tMax);
+                    if (tMax < 0) base += c;
+                    else if (any(c > 0)) { gs_slot[me].lamp = PackC(c); gs_slot[me].to = to; gs_slot[me].tMax = tMax; InterlockedAdd(gs_back, 1, at); gs_list[2 * GN - 1 - at] = me; }
+                }
+            }
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint suns = gs_front, rays = suns + gs_back;
+    for (uint i = me; i < rays; i += GN) {
+        bool sun = i < suns; uint o = sun ? gs_list[i] : gs_list[2 * GN - 1 - (i - suns)], os = gs_slot[o].seed; uint2 op = uint2(os & 63, (os >> 6) & 63);
+        float3 to = sun ? SunSample(float2(Rand(op, os >> 12, 2), Rand(op, os >> 12, 3))) : gs_slot[o].to; g_rtBody = gs_slot[o].body;
+        float3 v = Visibility(gs_slot[o].from, to, 0, sun ? g_shadowRayLength : gs_slot[o].tMax);
+        if (sun) gs_slot[o].sun = PackC(UnpackC(gs_slot[o].sun) * v); else gs_slot[o].lamp = PackC(UnpackC(gs_slot[o].lamp) * v);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (!inside) return;
+    if (!surface) { StoreReservoir(hp, Empty()); return; }
+    if (!traces) { StoreReservoir(hp, prev); return; }
+    // from here as rg_sample
+    float3 lo = ClampLuma(base + UnpackC(gs_slot[me].sun) + UnpackC(gs_slot[me].lamp));
+    if (validate) { if (!same) { prev.seed = sd; prev.sky = !hit; prev.pos = hit ? from + d * h.t : d; prev.n = h.normal; } prev.Lo = lo; prev.age = 0; StoreReservoir(hp, prev); return; }
+    Reservoir r = Empty(); float wSum = Luma(lo) * 3.14159265;
+    r.seed = sd; r.sky = !hit; r.pos = hit ? from + d * h.t : d; r.n = h.normal; r.Lo = lo; r.M = 1;
+    if (have) {
+        float w = Target(prev, s.pos, s.n) * prev.W * prev.M; wSum += w;
+        if (Next(seed) * wSum < w) { float m = r.M; r = prev; r.M = m; }
+        r.M += prev.M;
+    }
+    float p1 = Target(r, s.pos, s.n);
+    r.W = p1 > 0 ? wSum / (r.M * p1) : 0;
+    StoreReservoir(hp, r);
+}
+
 // ---- neighbours, the visibility check, the pixel's light ---------------------------------------------------------------
 // t_geo: this frame's trace-grid geometry; t_r0..2: this frame's reservoirs (rg_sample's). u_0: the light.
 float3 DebugRamp(float v) { v = saturate(v); return float3(v, 1 - abs(v * 2 - 1), 1 - v) * 0.5; }   // blue (0) through green to red (1)

@@ -225,6 +225,18 @@ static void RestirTests(const Camera& cam, const std::string& out)
         if (keepOld) *keepOld = eOld[3]; if (keepNew) *keepNew = eNew[3];
     };
 
+    // ---- packed shadow rays (RestirSettings::packed): the plain pass's reservoirs and picture, over frames that reuse and validate ----
+    for (int k = 0; k < 2; ++k) {
+        const Camera& c = k ? in : cam; Opt o; o.scene = k; o.lights = k ? 64 : 1; o.flags |= rtp::FLAG_FEEDBACK;
+        if (k) SetLights(ManyLights(64), centre); else SetLights({ roofLamp }, { 0, 0, 0 });
+        Img im[2]; double ms[2];
+        for (int p = 0; p < 2; ++p) { restir.settings = base; restir.settings.packed = p != 0; restir.ResetHistory(); restir.SetFrameCounter(5000); frameIndex = 5000; for (int i = 0; i < 12; ++i) RFrame(c, c, o, true); im[p] = ReadBack(restir.Raw()); RTime(c, o, true, 40, &ms[p]); }
+        restir.settings = base; double sum = 0; for (int y = 0; y < im[0].h; ++y) for (int x = 0; x < im[0].w; ++x) sum += Lum(im[0].at(x, y));
+        const double rel = RelError(im[1], im[0]);
+        Expect(sum > 0 && rel < 5e-3, "packed ReSTIR, %s: the plain pass's light after 12 frames (relative difference %.6f); rays %.3f ms plain, %.3f ms packed", k ? "the interior with 64 lamps" : "the open box", rel, ms[0], ms[1]);
+    }
+    if (getenv("RT_RESTIR_PACKED")) return;
+
     // ---- still views ----
     printf("still camera, one bounce:\n");
     SetLights({ roofLamp }, { 0, 0, 0 });

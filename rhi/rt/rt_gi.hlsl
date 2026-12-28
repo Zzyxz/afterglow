@@ -104,7 +104,7 @@ void trace(uint3 id : SV_DispatchThreadID)
 // (Tracing the first rays in order of their direction as well was measured, and cost more than it gave: docs\port\amd_rt.md.)
 #define GG 8
 #define GN (GG * GG)
-struct GiSlot { float3 from; float3 to; float tMax; uint2 sun, lamp; };   // colours as three halves
+struct GiSlot { float3 from; float3 to; float tMax; uint2 sun, lamp; uint body, seed; };   // colours as three halves
 groupshared GiSlot gs_slot[GN];
 groupshared uint gs_list[2 * GN], gs_front, gs_back;   // gs_list: sun rays from the front, lamp rays from the back
 uint2 PackC(float3 c) { c = min(c, 65000); return uint2(f32tof16(c.x) | f32tof16(c.y) << 16, f32tof16(c.z)); }
@@ -129,7 +129,7 @@ void tracePacked(uint3 group : SV_GroupID, uint3 at2 : SV_GroupThreadID, uint s 
         if (Closest(from, d, 0, g_giRayLength, h)) {
             float3 p = from + d * h.t; bool lit; base = ShadeUnlit(hp, k, p, h, lit); t = h.t;
             if (lit) {
-                float3 off = p + h.normal * g_rayBias; gs_slot[s].from = off;
+                float3 off = p + h.normal * g_rayBias; gs_slot[s].from = off; gs_slot[s].body = g_rtBody;   // (the ray may be traced by another pixel's lane)
                 float nl = (g_flags & RT_FLAG_SUN) ? dot(h.normal, g_toSun) : 0;
                 if (nl > 0) { gs_slot[s].sun = PackC(h.albedo * g_sunColor * nl); InterlockedAdd(gs_front, 1, at); gs_list[at] = s; }
                 uint first, lights; bool grid;
@@ -145,7 +145,7 @@ void tracePacked(uint3 group : SV_GroupID, uint3 at2 : SV_GroupThreadID, uint s 
     uint suns = gs_front, rays = suns + gs_back;
     for (uint r = s; r < rays; r += GN) {
         bool sun = r < suns; uint o = sun ? gs_list[r] : gs_list[2 * GN - 1 - (r - suns)]; uint2 op = corner + uint2(o % GG, o / GG);
-        float3 to = sun ? SunSample(float2(Rand(op, k, 2), Rand(op, k, 3))) : gs_slot[o].to;
+        float3 to = sun ? SunSample(float2(Rand(op, k, 2), Rand(op, k, 3))) : gs_slot[o].to; g_rtBody = gs_slot[o].body;
         float3 v = Visibility(gs_slot[o].from, to, 0, sun ? g_shadowRayLength : gs_slot[o].tMax);
         if (sun) gs_slot[o].sun = PackC(UnpackC(gs_slot[o].sun) * v); else gs_slot[o].lamp = PackC(UnpackC(gs_slot[o].lamp) * v);
     }

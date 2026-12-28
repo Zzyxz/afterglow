@@ -6,6 +6,7 @@
 #include <algorithm>
 #include "rt_restir_prep_cs.h"
 #include "rt_restir_sample_cs.h"
+#include "rt_restir_sample_packed_cs.h"
 #include "rt_restir_spatial_cs.h"
 #include "rt_restir_upsample_cs.h"
 #include "rt_temporal_cs.h"
@@ -25,7 +26,7 @@ struct RestirCb {                  // rt_restir_gi.hlsl: RestirCb
 };
 static_assert(sizeof(RestirCb) == 96, "RestirCb must match rt_restir_gi.hlsl");
 enum : UINT { RG_TEMPORAL = 1, RG_SPATIAL = 2, RG_VALIDATE = 4, RG_VISIBILITY = 8, RG_RESET = 16, RG_NO_JACOBIAN = 32, RG_NO_ZFIX = 64, RG_FALLBACK = 128, RG_MOTION_TEX_UV = 256 };
-enum { P_PREP, P_SAMPLE, P_SPATIAL, P_UPSAMPLE, P_TEMPORAL, P_ATROUS, P_COUNT };
+enum { P_PREP, P_SAMPLE, P_SPATIAL, P_UPSAMPLE, P_TEMPORAL, P_ATROUS, P_SAMPLE_PACKED, P_COUNT };
 // one dispatch's descriptors: t4..t13 (blue noise, depth, normal, motion, t_geo, t_geoPrev, t_a..t_d), u0..u3, t15..t17
 enum { kSrvs = 10, kUavs = 4, kRes = 3, kSlots = kSrvs + kUavs + kRes, kPasses = 16, kFrameSets = 4, kCbSlots = 96, kCbSize = 768 };
 static_assert(sizeof(Constants) <= kCbSize && sizeof(RestirCb) <= kCbSize, "a constant slot holds rtp::Constants (576 bytes since the merge with w3-rtscale and w3-lights; the slot was 512)");
@@ -90,7 +91,8 @@ bool RestirGi::Init(ID3D12Device5* device, UINT width, UINT height, UINT maxMate
 
     static const struct { const unsigned char* code; size_t size; } shaders[P_COUNT] = {
         { kRtRestirPrepCs, sizeof kRtRestirPrepCs }, { kRtRestirSampleCs, sizeof kRtRestirSampleCs }, { kRtRestirSpatialCs, sizeof kRtRestirSpatialCs },
-        { kRtRestirUpsampleCs, sizeof kRtRestirUpsampleCs }, { kRtTemporalCs, sizeof kRtTemporalCs }, { kRtAtrousCs, sizeof kRtAtrousCs } };
+        { kRtRestirUpsampleCs, sizeof kRtRestirUpsampleCs }, { kRtTemporalCs, sizeof kRtTemporalCs }, { kRtAtrousCs, sizeof kRtAtrousCs },
+        { kRtRestirSamplePackedCs, sizeof kRtRestirSamplePackedCs } };
     for (int i = 0; i < P_COUNT; ++i) {
         D3D12_COMPUTE_PIPELINE_STATE_DESC d = {}; d.pRootSignature = root_.Get(); d.CS.pShaderBytecode = shaders[i].code; d.CS.BytecodeLength = shaders[i].size;
         if (FAILED(device->CreateComputePipelineState(&d, IID_PPV_ARGS(&pso_[i])))) { error_ = "pipeline state"; return false; }
@@ -274,7 +276,7 @@ void RestirGi::Render(ID3D12GraphicsCommandList4* list, const Frame& frame, cons
     { Bind b; b.uav[0] = &geo_[cu]; b.uav[1] = &motion_; Dispatch(list, P_PREP, "gi restir prep", tw_, th_, b, 0, 0, 0, reset); }
     { Bind b; b.srv[0] = &geo_[cu]; b.srv[1] = &geo_[pr]; b.srv[2] = &prevGi_; b.srv[4] = &motion_; b.extB = (c.flags & FLAG_LIT) ? frame_.lit : nullptr;
       b.res[0] = &res0_[pr]; b.res[1] = &res1_[pr]; b.res[2] = &res2_[pr]; b.uav[0] = &res0_[cu]; b.uav[1] = &res1_[cu]; b.uav[3] = &res2_[cu];
-      Dispatch(list, P_SAMPLE, "gi restir sample", tw_, th_, b, 2, 0, 0, reset); }
+      Dispatch(list, st.packed && c.giSpp <= 1 && !(c.flags & FLAG_ALL_LIGHTS) ? P_SAMPLE_PACKED : P_SAMPLE, "gi restir sample", tw_, th_, b, 2, 0, 0, reset); }
     { Bind b; b.srv[0] = &geo_[cu]; b.res[0] = &res0_[cu]; b.res[1] = &res1_[cu]; b.res[2] = &res2_[cu]; b.uav[0] = &raw_;
       Dispatch(list, P_SPATIAL, "gi restir spatial", tw_, th_, b, 0, 0, 0, reset); }
 

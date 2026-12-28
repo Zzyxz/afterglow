@@ -38,6 +38,7 @@ struct RestirSettings {
     float normalMin = 0.8f;        // least cosine between two pixels' normals for one to reuse the other's sample
     float jacobianMax = 10;        // neighbours whose sample's solid angle changes by more than this factor are skipped
     float validateTol = 0.05f;     // a validated hit may be this share of the distance off (plus twice the ray bias)
+    bool packed = false;           // shadow rays gathered into one list a group before they are traced (rg_sample_packed): the same picture, faster on AMD's cards
     UINT debug = 0;                // 0, or what Result() shows instead of light: 1 the reservoir's weight W / pi (grey), 2 the sample's age (blue new, red 32 frames), 3 the sample count M (blue 0, red maxHistory), 4 neighbour sample used (green) / blocked (red)
     // the own denoiser (rt_denoise.hlsl on the trace grid); not used when `denoiser` is set
     UINT history = 12, atrous = 3; float clampK = 4.0f, sigma = 4.0f;
@@ -65,6 +66,7 @@ public:
     const char* Error() const { return error_; }
     void SetMaterialTexture(UINT index, ID3D12Resource* texture, DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN);
     void ResetHistory() { reset_ = true; }
+    void SetFrameCounter(UINT n) { frames_ = n; }   // (tests: the same random numbers in two runs)
     RestirSettings settings;
     std::function<void(ID3D12GraphicsCommandList4*, const char*)> mark;   // after each dispatch, with its name (timing)
     // Another denoiser (NRD through rt_nrd.h): called between the reservoir passes and the upsample. It may set its
