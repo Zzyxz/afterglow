@@ -12,6 +12,8 @@ static bool OptionApply(int, const char* name, const char* value)
     if (!strcmp(n, "LIGHTFILL_SCALE")) { if (lcls.wanted >= 0) lcls.fillScale = f; return true; }
     if (!strcmp(n, "LIGHTSHADOWS_SHADE")) { if (lcls.wanted < 0) return true; if (lcls.wanted == 0 || !(f > 0) || !(lcls.shade > 0)) return false; lcls.shade = f; return true; }   // (0 and "classification off" are start-up decisions, f4rhi.cpp LightClassWanted)
     if (!strcmp(n, "CASTER_RANGE")) { if (cf.read) { if (cf.skinRange == cf.range) cf.skinRange = f; cf.range = f; } return true; }
+    if (!strcmp(n, "FG")) return FgSwitch(value);
+    if (!strcmp(n, "LOWLATENCY")) return LowLatencySwitch(value);
     if (!strcmp(n, "PLAYERSHADOW")) { g_playerShadowAsk.store(-1, std::memory_order_relaxed); return true; }
     if (!strcmp(n, "PIPBOYLIGHT_MODE")) { pip.modeAt = 0; return true; }   // (PipboySettings reads it again within half a second, through f4opt::Env)
     if (!strcmp(n, "GI_INDOORS")) return true;   // (GiIndoors reads it again within half a second)
@@ -88,13 +90,13 @@ static const IngameLook kIngameLook[] = {
     { "F4RHI_POSTSCALE",          "Full-size VATS and screen effects",   0, 0, 0, nullptr, nullptr },
     { "F4RHI_FLARESCALE",         "Sun glare hidden by buildings",       0, 0, 0, nullptr, nullptr },
     { "F4RHI_DLSS",               "Upscaling",                           0, 0, 0, nullptr, "Off|Quality|Balanced|Performance|Native" },
-    { "F4RHI_FG",                 "DLSS frame generation",               0, 0, 0, nullptr, "Off|2x" },
-    { "F4RHI_REFLEX",             "NVIDIA Reflex",                       0, 0, 0, nullptr, "Off|On|On + Boost" },
+    { "F4RHI_FG",                 "Frame generation",                    0, 0, 0, nullptr, nullptr },
+    { "F4RHI_LOWLATENCY",         "Low latency",                         0, 0, 0, nullptr, nullptr },
     { "F4RHI_SHADOWS",            "Ray-traced sun shadows",              0, 0, 0, nullptr, nullptr },
     { "F4RHI_AO",                 "Ray-traced ambient occlusion",        0, 0, 0, nullptr, nullptr },
     { "F4RHI_CONTACTSHADOWS",     "Contact shadows",                     0, 0, 0, nullptr, nullptr },
 };
-static const char* const kIngameRestart[] = { "F4RHI_DLSS", "F4RHI_UPSCALER", "F4RHI_DLSS_RR", "F4RHI_FG", "F4RHI_REFLEX", "F4RHI_SHADOWS", "F4RHI_SOFTSHADOWS", "F4RHI_GI", "F4RHI_CONTACTSHADOWS", "F4RHI_AO", "F4RHI_LIGHTSHADOWS", "F4RHI_RTREFLECT", "F4RHI_GODRAYS" };
+static const char* const kIngameRestart[] = { "F4RHI_DLSS", "F4RHI_UPSCALER", "F4RHI_DLSS_RR", "F4RHI_SHADOWS", "F4RHI_SOFTSHADOWS", "F4RHI_GI", "F4RHI_CONTACTSHADOWS", "F4RHI_AO", "F4RHI_LIGHTSHADOWS", "F4RHI_RTREFLECT", "F4RHI_GODRAYS" };
 static bool IngameAsked() { static int v = -1; if (v < 0) v = EnvIs("F4RHI_OPTIONS_INGAME", "1") ? 1 : 0; return v == 1; }
 
 // The option of menu row `row` (-1 past the end): the live ones in table order, then kIngameRestart's that are not live.
@@ -112,8 +114,8 @@ struct IngameShape { int movieType; const char* label; double lo, hi, step; cons
 static IngameShape IngameShapeOf(int index, const F4RhiOptionInfo& in)
 {
     IngameShape s = { in.type == f4opt::TOGGLE ? 2 : in.type == f4opt::CHOICE ? 1 : 0, in.label, in.min, in.max, in.step > 0 ? in.step : 1, in.choices, in.choiceLabels };
-    if (in.type == f4opt::CHOICE && in.offered && in.offered[0]) {   // only some of the values are offered: "0|1" is a checkbox, anything else a shorter stepper named by its values
-        if (!strcmp(in.offered, "0|1")) s.movieType = 2; else { s.values = in.offered; s.names = in.offered; }
+    if (in.type == f4opt::CHOICE && in.offered && in.offered[0]) {   // only some of the values are offered: two of them with 0 first ("0|1", "0|auto") are a checkbox, anything else a shorter stepper named by its values
+        const char* bar = strchr(in.offered, '|'); if (!strncmp(in.offered, "0|", 2) && bar && !strchr(bar + 1, '|')) { s.movieType = 2; s.values = in.offered; } else { s.values = in.offered; s.names = in.offered; }
     }
     for (const IngameLook& k : kIngameLook) if (!strcmp(k.name, f4opt::T().o[index].name)) {
         if (k.label) s.label = k.label;
@@ -137,7 +139,7 @@ extern "C" __declspec(dllexport) int __cdecl F4RHI_OptionsMenuRow(int row, F4Rhi
     if (index < 0 || !f4opt::Info(index, &in) || !f4opt::Get(index, v, sizeof v)) return 0;
     static char texts[f4opt::Table::MAX][96]; static char labels[f4opt::Table::MAX][8][40];   // (the movie copies them; one thread, the game's)
     const IngameShape s = IngameShapeOf(index, in); fovopt::Shown(in.name, v, sizeof v);
-    sprintf_s(texts[index], "%s%s", s.label, in.cls == f4opt::RESTART ? " (restart)" : "");
+    sprintf_s(texts[index], "%s%s", !strcmp(in.name, "F4RHI_FG") ? FgRowName() : !strcmp(in.name, "F4RHI_LOWLATENCY") ? LatencyRowName() : s.label, in.cls == f4opt::RESTART ? " (restart)" : "");
     out->id = kIngameIdBase + (unsigned)index; out->text = texts[index]; out->choiceCount = 0; out->value = 0; out->movieType = s.movieType;
     if (s.movieType == 2) out->value = in.type == f4opt::CHOICE ? (v[0] && strcmp(v, "0") ? 1.0 : 0.0) : !strcmp(v, "1") ? 1.0 : 0.0;   // (a choice shown as a checkbox: any value but 0 reads as on)
     else if (s.movieType == 1) {
@@ -157,6 +159,7 @@ extern "C" __declspec(dllexport) int __cdecl F4RHI_OptionsMenuRow(int row, F4Rhi
 static std::atomic<ULONGLONG> g_optionsSaveAt{ 0 };
 static void OptionsTick()   // every present (FrameCap); presents go on while the menu is open
 {
+    FgLateStart();
     ULONGLONG at = g_optionsSaveAt.load(std::memory_order_relaxed);
     if (at && GetTickCount64() >= at && g_optionsSaveAt.compare_exchange_strong(at, 0)) { if (!f4opt::Flush()) Log("options: f4rhi.ini could not be written"); }
 }
@@ -170,11 +173,11 @@ extern "C" __declspec(dllexport) int __cdecl F4RHI_OptionsMenuChange(unsigned id
     if (!IngameAsked() || id < kIngameIdBase || !f4opt::Info(index, &in) || !f4opt::Get(index, now, sizeof now) || !(value == value) || (in.offered && !in.offered[0])) return 0;
     f4opt::Apply() = OptionApply;
     const IngameShape s = IngameShapeOf(index, in);
-    if (s.movieType == 2) strcpy_s(to, value >= 0.5 ? "1" : "0");
+    if (s.movieType == 2) { size_t n = 0; const char* on = in.type == f4opt::CHOICE ? IngamePart(s.values, 1, &n) : nullptr; if (value < 0.5) strcpy_s(to, "0"); else if (on && n < sizeof to) strncpy_s(to, on, n); else strcpy_s(to, "1"); }
     else if (s.movieType == 1) { size_t n = 0; const char* c = value >= 0 && value < 8 ? IngamePart(s.values, (int)(value + 0.5), &n) : nullptr; if (c && n < sizeof to) strncpy_s(to, c, n); }
     else { const double x = value < 0 ? 0 : value > 1 ? 1 : value; double v = s.lo + floor(x * (s.hi - s.lo) / s.step + 0.5) * s.step; if (v > s.hi) v = s.hi; sprintf_s(to, "%.6g", v); }
     if (!to[0]) return 0;
-    if (s.movieType == 2 && in.type == f4opt::CHOICE && to[0] == '1' && now[0] && strcmp(now, "0")) return 1;   // (already on, by a value the menu does not offer: left as it is)
+    if (s.movieType == 2 && in.type == f4opt::CHOICE && value >= 0.5 && now[0] && strcmp(now, "0")) return 1;   // (already on, by a value the menu does not offer: left as it is)
     if (!_stricmp(to, now) || (in.type == f4opt::SLIDER && atof(to) == atof(now))) return 1;   // (a slider reports while it is dragged: nothing new)
     const int r = f4opt::Set(index, to, false);
     if (r) g_optionsSaveAt.store(GetTickCount64() + 1000, std::memory_order_relaxed);

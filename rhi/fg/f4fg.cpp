@@ -317,6 +317,19 @@ void PresentThread()
 
 }   // namespace
 
+bool ByFsr() { return s.fsr; }
+#ifndef F4DLSS_OFF
+static void NgxRelease()
+{
+    if (s.feature) { NVSDK_NGX_D3D12_ReleaseFeature(s.feature); s.feature = nullptr; }
+    if (s.params) { NVSDK_NGX_D3D12_DestroyParameters(s.params); s.params = nullptr; }
+    if (s.caps) { NVSDK_NGX_D3D12_DestroyParameters(s.caps); s.caps = nullptr; }
+    if (s.ownNgx) { NVSDK_NGX_D3D12_Shutdown1(s.device.Get()); s.ownNgx = false; }
+    s.maxMultiplier = 0;
+}
+#endif
+static int InitNgx(const InitDesc& desc);
+
 int Init(const InitDesc& desc)
 {
     if (s.up) return s.maxMultiplier;
@@ -327,10 +340,11 @@ int Init(const InitDesc& desc)
     s.timer = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
     if (!s.timer) s.timer = CreateWaitableTimerW(nullptr, TRUE, nullptr);
     s.hostTimer = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002, TIMER_ALL_ACCESS); if (!s.hostTimer) s.hostTimer = CreateWaitableTimerW(nullptr, TRUE, nullptr);
-#ifdef F4FG_FSR
+    // NVIDIA's own where the card has it (RTX 40 and later), else AMD's FSR, which runs on every maker's cards.
 #ifndef F4DLSS_OFF
-    if (desc.ngxMissing)
+    if (!desc.ngxMissing) { if (const int most = InitNgx(desc)) return most; NgxRelease(); Log("fg: no DLSS frame generation on this card; FSR is tried"); }
 #endif
+#ifdef F4FG_FSR
     {
         if (!FfxAvailable()) return 0;
         s.fsr = true; s.maxMultiplier = 2;   // one picture between two rendered ones
@@ -339,8 +353,14 @@ int Init(const InitDesc& desc)
         s.quit = false; s.thread = std::thread(PresentThread); s.up = true; return s.maxMultiplier;
     }
 #endif
-#ifndef F4DLSS_OFF
-    if (desc.ngxMissing) { Log("fg: no NGX here, and this build has no FSR frame generation"); return 0; }
+    Log("fg: this build has no FSR frame generation"); return 0;
+}
+
+static int InitNgx(const InitDesc& desc)
+{
+#ifdef F4DLSS_OFF
+    return 0;
+#else
     NVSDK_NGX_Result r;
     if (!desc.ngxReady) {
         NVSDK_NGX_FeatureCommonInfo info = {}; const wchar_t* paths[1] = { desc.ngxDllPath };
@@ -385,10 +405,7 @@ void Shutdown()
     FfxRelease(); s.fsr = false;
 #endif
 #ifndef F4DLSS_OFF
-    if (s.feature) { NVSDK_NGX_D3D12_ReleaseFeature(s.feature); s.feature = nullptr; }
-    if (s.params) { NVSDK_NGX_D3D12_DestroyParameters(s.params); s.params = nullptr; }
-    if (s.caps) { NVSDK_NGX_D3D12_DestroyParameters(s.caps); s.caps = nullptr; }
-    if (s.ownNgx) { NVSDK_NGX_D3D12_Shutdown1(s.device.Get()); s.ownNgx = false; }
+    NgxRelease();
 #endif
     for (auto& set : s.interp) for (auto& t : set) t.Reset(); for (auto& t : s.real) t.Reset(); s.buffers.clear();
     s.hostList.Reset(); s.presentList.Reset(); s.hostRing = Ring(); s.presentRing = Ring();

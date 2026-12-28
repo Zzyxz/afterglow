@@ -80,6 +80,7 @@ struct Stats {
 // 0 when frame generation cannot run here (the reason is logged), else the largest multiplier (2: one generated frame
 // for each rendered one; 4 on cards with multi frame generation).
 int Init(const InitDesc& desc);
+bool ByFsr();                                     // the pictures come from AMD's FSR (else NVIDIA's DLSS)
 void Shutdown();
 
 // multiplier 1 switches generation off (frames still go through the presenting thread), 2..Init()'s result switches it on.

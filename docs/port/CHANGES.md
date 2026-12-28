@@ -111,7 +111,7 @@ game's shadow cascades out altogether.
 | Light through thin surfaces; glass in the ray scene; ray-traced ambient occlusion | built, switched off | `F4RHI_RTTRANSMIT`, `_RTGLASS`, `_AO` |
 | Forward-lit surfaces (effects, water) under the traced sun | built, switched off | `F4RHI_DXIL_RT` |
 | DLSS before post-processing; motion-vector corrections | built, switched off | `F4RHI_DLSS_HDR`, `_MV` |
-| Frame generation | built, switched off; a row in the menu | `F4RHI_FG` |
+| Frame generation, low latency | on; two rows in the menu, live | `F4RHI_FG`, `F4RHI_LOWLATENCY` |
 | Feedback occlusion culling | built, switched off | `F4RHI_CULL` |
 | Worker-thread command recording | built, switched off | `F4RHI_GEO_WORKERS` |
 | Pipeline precompile from a data scan; speculative and asynchronous pipelines | built, switched off | `F4RHI_PSOPLAN`, `_PSOSPEC`, `_PSOASYNC` |
@@ -1543,9 +1543,10 @@ are missing from it.
 | `F4RHI_HDR_PAPERWHITE` | 40..1000 | 200 | — | restart | Nits of scene white |
 | `F4RHI_HDR_PEAK` | nits | 0: as the display reports | — | restart | Brightest value sent |
 | `F4RHI_HDR_UI`, `_HDR_SHOULDER`, `_HDR_GAMUT`, `_HDR_GAMMA`, `_HDR_TONEMAP`, `_HDR_UICLAMP` | various | paper white, 0.5, 0, 2.2, on, on | — | — | Interface level and tone-curve tuning |
-| `F4RHI_FG` | `auto` / 2.. | 0 | — | restart (Off / 2x) | DLSS frame generation |
+| `F4RHI_FG` | `auto` / 2.. | 0 | 2 | live (Off / On) | Frame generation: DLSS on RTX 40 and later, else FSR |
+| `F4RHI_LOWLATENCY` | 0 / `auto` / 1 / 2 | 0 | `auto` | live (Off / On) | Anti-Lag 2, Reflex or XeLL, by the card |
 | `F4RHI_FGCEILING`, `_FGHUD`, `_FGMATRIX`, `_FGSLACK` | fps, 0, 1, fraction | unset, 1, 0, 0.5 (per the document) | — | — | Frame-generation pacing and inputs |
-| `F4RHI_REFLEX` | 0 / 1 / 2 | 0 | 1 (ini) | restart | NVIDIA Reflex (2: with boost) |
+| `F4RHI_REFLEX` | 0 / 1 / 2 | 0 | — | restart (no row) | NVIDIA Reflex by itself, for tests (2: with boost) |
 | `F4RHI_REFLEXFPS` | fps | just under the display's refresh | — | restart | Frame limit held by Reflex |
 | `F4RHI_REFLEXMARKERS` | 1 | 0 | — | — | Driver may optimise from the markers |
 | `F4RHI_FPSCAP` | fps | 0 | — | live | Own frame cap before the present |

@@ -75,7 +75,7 @@ inline const PlayValue* PlayOptions(int* count)
         { "F4RHI_GI", "1" }, { "F4RHI_GODRAYS", "1" }, { "F4RHI_GODRAYS_SCALE", "20" }, { "F4RHI_GGX", "1" },   // (F4RHI_RTREFLECT stays at the code's 0: reflections are a choice in the Display menu, Off / On / Lite)
         { "F4RHI_LIGHTSHADOWS", "1" }, { "F4RHI_LIGHTFILL", "2" }, { "F4RHI_LIGHTFILL_SCALE", "0.5" }, { "F4RHI_LIGHTSHADOWS_SHADE", "40" },
         { "F4RHI_PIPBOYLIGHT_MODE", "1" },   // the player's own light casts shadows; the Display row offers Game's own / Shadows / Flashlight
-        { "F4RHI_REFLEX", "1" }, { "F4RHI_WAVES", "1" }, { "F4RHI_FOG_BRIGHT", "0.6" }, { "F4RHI_FOG_FAR", "0.12" },
+        { "F4RHI_FG", "2" }, { "F4RHI_LOWLATENCY", "auto" }, { "F4RHI_WAVES", "1" }, { "F4RHI_FOG_BRIGHT", "0.6" }, { "F4RHI_FOG_FAR", "0.12" },
         { "F4RHI_SMOOTH", "1" }, { "F4RHI_RELEASEMS", "1" }, { "F4RHI_PLACED", "2" }, { "F4RHI_LOADHOLD", "5" },
         { "F4RHI_LOADSCALE", "1" }, { "F4RHI_PIPBOYSCALE", "1" }, { "F4RHI_POSTSCALE", "1" }, { "F4RHI_FLARESCALE", "1" },
     };
@@ -137,7 +137,8 @@ struct Table
         F4OPT("F4RHI_CASTER_RANGE", "Caster range (units)", "Ray tracing", SLIDER, LIVE, 1000, 40000, 500, "", "", "10000", "How far from the camera objects are kept as shadow casters."),
         F4OPT("F4RHI_PLAYERSHADOW", "First-person body shadow", "Ray tracing", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "The player's body casts a shadow in first person."),
         F4OPT("F4RHI_PIPBOYLIGHT_MODE", "Pip-Boy light", "Ray tracing", CHOICE, LIVE, 0, 0, 0, "0|1|2", "Game's own|Shadows|Flashlight", "0", "The Pip-Boy light (and a helmet's lamp) casts ray-traced shadows, or shines ahead as a flashlight. Needs lamp shadows."),
-        F4OPT("F4RHI_FG", "Frame generation", "Upscaling", CHOICE, RESTART, 0, 0, 0, "0|2|3|4|auto", "Off|2x|3x|4x|Automatic", "0", "DLSS frame generation: made-up pictures between the rendered ones. Smoother motion, more input delay. Needs an RTX 40 or newer card and nvngx_dlssg.dll; best with Reflex on."),
+        F4OPT("F4RHI_FG", "Frame generation", "Upscaling", CHOICE, LIVE, 0, 0, 0, "0|2|3|4|auto", "Off|2x|3x|4x|Automatic", "0", "Made-up pictures between the rendered ones: smoother motion, a little more input delay. NVIDIA DLSS on RTX 40 and newer, AMD FSR on every other card. Best with low latency on."),
+        F4OPT("F4RHI_LOWLATENCY", "Low latency", "Latency", CHOICE, LIVE, 0, 0, 0, "0|auto|1|2", "Off|On|Own method|AMD Anti-Lag 2", "0", "Less delay between mouse and picture: AMD Anti-Lag 2, NVIDIA Reflex or Intel XeLL, whichever the card has."),
         F4OPT("F4RHI_REFLEX", "Reflex", "Latency", CHOICE, RESTART, 0, 0, 0, "0|1|2", "Off|On|On + boost", "0", "NVIDIA Reflex low latency."),
         F4OPT("F4RHI_REFLEXFPS", "Reflex frame cap (0 = none)", "Latency", SLIDER, RESTART, 0, 1000, 1, "", "", "", "Frames a second held by Reflex. Not set: just under the display's refresh rate."),
         F4OPT("F4RHI_FPSCAP", "Frame cap (0 = none)", "Latency", SLIDER, LIVE, 0, 1000, 1, "", "", "0", "Frames a second held by our own wait before the present."),
@@ -162,6 +163,8 @@ struct Table
         while (count < MAX && o[count].name) ++count;
         // Not offered in menus (decided 2026-12-25); still in the store, the file and the environment, for tests:
         if (Option* p = Find("F4RHI_PLAYERSHADOW")) p->offer = "";   // the body shadow in first person: withdrawn after play
+        if (Option* p = Find("F4RHI_LOWLATENCY")) p->offer = "0|auto";
+        if (Option* p = Find("F4RHI_REFLEX")) p->offer = "";         // "Low latency" switches Reflex on NVIDIA cards; the switch stays for tests (2: boost)
         if (Option* p = Find("F4RHI_FG")) p->offer = "0|2";          // more pictures than 2x would hold the renderer to a third or a quarter of the display's rate
         if (Option* p = Find("F4RHI_GI")) p->offer = "0|1";          // ReSTIR is not a choice in menus: off / on
         if (Option* p = Find("F4RHI_GGX")) p->offer = "0|1";         // 2 is the comparison mode (lighting\ggx_hook.cpp), a developer's tool
