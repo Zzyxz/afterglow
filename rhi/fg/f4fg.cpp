@@ -3,13 +3,20 @@
 // Threads: the host's rendering thread calls Present (records one list: the NGX evaluates, or a plain copy when no
 // frame is generated). The presenting thread owns IDXGISwapChain::Present: per job it copies each picture into the
 // current back buffer and presents it, generated pictures first, then the rendered one, spaced over the host's frame
-// interval. Two sets of output textures alternate, and the host is held back while two jobs are unfinished, so a set
+// interval. What makes the in-between picture is NGX (GeForce RTX) or, where there is no NGX, FSR frame generation
+// (any card; the kit's own swap chain is not used, the presenting thread below stays the only caller of Present).
+// Two sets of output textures alternate, and the host is held back while two jobs are unfinished, so a set
 // is never written while it is still being shown.
 #include "f4fg.h"
-#ifdef F4DLSS_OFF   // built without the DLSS SDK: frame generation reports itself unavailable, and a host that calls Init first never gets further
+#if !defined(F4FSR_OFF) && defined(__has_include)
+#if __has_include(<ffx_framegeneration.h>)
+#define F4FG_FSR 1
+#endif
+#endif
+#if defined(F4DLSS_OFF) && !defined(F4FG_FSR)   // built with neither SDK: frame generation reports itself unavailable, and a host that calls Init first never gets further
 #include <cstring>
 namespace f4fg {
-int Init(const InitDesc& desc) { if (desc.log) desc.log("fg: this build has no frame generation (made without the DLSS SDK)"); return 0; }
+int Init(const InitDesc& desc) { if (desc.log) desc.log("fg: this build has no frame generation (made without the DLSS SDK and without the frame generation part of the FSR SDK)"); return 0; }
 void Shutdown() {}
 void SetMultiplier(int) {}
 void SetPresentCeiling(double) {}
@@ -36,8 +43,15 @@ void DebugLast(ID3D12Resource** generated, ID3D12Resource** rendered) { if (gene
 #include <thread>
 #include <vector>
 #include "../submit_thread.h"
+#ifndef F4DLSS_OFF
 #include "nvsdk_ngx.h"
 #include "nvsdk_ngx_helpers_dlssg_d3d.h"
+#endif
+#ifdef F4FG_FSR
+#include <ffx_api.h>
+#include <dx12/ffx_api_dx12.h>
+#include <ffx_framegeneration.h>
+#endif
 
 using Microsoft::WRL::ComPtr;
 
@@ -58,7 +72,14 @@ struct Ring {   // command allocators picked by fence value, so a reset never wa
 struct State {
     InitDesc d; bool up = false, ownNgx = false;
     ComPtr<ID3D12Device> device; ComPtr<ID3D12CommandQueue> queue; ComPtr<IDXGISwapChain3> swap;
+    bool fsr = false;   // FSR makes the pictures, not NGX
+#ifndef F4DLSS_OFF
     NVSDK_NGX_Parameter* caps = nullptr; NVSDK_NGX_Parameter* params = nullptr; NVSDK_NGX_Handle* feature = nullptr;
+#endif
+#ifdef F4FG_FSR
+    ffxContext ffx = nullptr; UINT64 ffxFrame = 0;
+    struct { PfnFfxCreateContext create; PfnFfxDestroyContext destroy; PfnFfxConfigure configure; PfnFfxQuery query; PfnFfxDispatch dispatch; } api = {};
+#endif
     int maxMultiplier = 0; std::atomic<int> multiplier{ 1 }; std::atomic<double> ceiling{ 0 }, slack{ 0.5 }; int chosen = 1;
     UINT renderW = 0, renderH = 0;
     ComPtr<ID3D12Resource> interp[kSets][kMaxGenerated], real[kSets]; std::vector<ComPtr<ID3D12Resource>> buffers;
@@ -142,8 +163,87 @@ bool MakeTextures()
     for (UINT i = 0; i < sd.BufferCount; ++i) if (FAILED(s.swap->GetBuffer(i, IID_PPV_ARGS(&s.buffers[i])))) return false;
     return true;
 }
+#ifdef F4FG_FSR
+void FfxMessage(uint32_t type, const wchar_t* text) { static int said = 0; if (said++ < 20) Log("fg: FSR %s: %ls", type == FFX_API_MESSAGE_TYPE_ERROR ? "error" : "warning", text ? text : L""); }
+bool FfxLoad()
+{
+    if (s.api.dispatch) return true;
+    wchar_t path[MAX_PATH]; HMODULE self = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&FfxLoad), &self);
+    DWORD n = GetModuleFileNameW(self, path, MAX_PATH); while (n && path[n - 1] != L'\\') --n; path[n] = 0;
+    if (n + 40 >= MAX_PATH) return false;
+    wcscat_s(path, L"amd_fidelityfx_loader_dx12.dll");   // a full path, as rhi\fsr\f4fsr.cpp has it
+    HMODULE m = LoadLibraryW(path); if (!m) { Log("fg: amd_fidelityfx_loader_dx12.dll is not beside f4rhi.dll"); return false; }
+    s.api.create = reinterpret_cast<PfnFfxCreateContext>(GetProcAddress(m, "ffxCreateContext")); s.api.destroy = reinterpret_cast<PfnFfxDestroyContext>(GetProcAddress(m, "ffxDestroyContext"));
+    s.api.configure = reinterpret_cast<PfnFfxConfigure>(GetProcAddress(m, "ffxConfigure")); s.api.query = reinterpret_cast<PfnFfxQuery>(GetProcAddress(m, "ffxQuery"));
+    s.api.dispatch = reinterpret_cast<PfnFfxDispatch>(GetProcAddress(m, "ffxDispatch"));
+    if (!s.api.create || !s.api.destroy || !s.api.configure || !s.api.query || !s.api.dispatch) { s.api = {}; Log("fg: amd_fidelityfx_loader_dx12.dll lacks an entry point"); return false; }
+    return true;
+}
+bool FfxAvailable()   // names the versions there are for this card
+{
+    if (!FfxLoad()) return false;
+    uint64_t n = 8, ids[8] = {}; const char* names[8] = {}; ffxQueryDescGetVersions q = {}; q.header.type = FFX_API_QUERY_DESC_TYPE_GET_VERSIONS; q.createDescType = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION;
+    q.device = s.device.Get(); q.outputCount = &n; q.versionIds = ids; q.versionNames = names;
+    const ffxReturnCode_t r = s.api.query(nullptr, &q.header);
+    if (r != FFX_API_RETURN_OK || !n) { Log("fg: FSR frame generation is not available (%u): amd_fidelityfx_framegeneration_dx12.dll must be beside f4rhi.dll", (unsigned)r); return false; }
+    for (uint64_t i = 0; i < n && i < 8; ++i) Log("fg: FSR frame generation %s%s", names[i] ? names[i] : "?", i ? "" : " (in use)");
+    return true;
+}
+void FfxRelease() { if (s.ffx) { WaitFence(s.lastEval); s.api.destroy(&s.ffx, nullptr); s.ffx = nullptr; } }
+bool FfxMake()
+{
+    FfxRelease(); char e[4]; const bool check = GetEnvironmentVariableA("F4RHI_FSR_CHECK", e, sizeof e) && e[0] == '1';
+    ffxCreateContextDescFrameGenerationVersion ver = {}; ver.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION_VERSION; ver.version = FFX_FRAMEGENERATION_VERSION;
+    ffxCreateBackendDX12Desc dx = {}; dx.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_DX12; dx.header.pNext = &ver.header; dx.device = s.device.Get();
+    ffxCreateContextDescFrameGenerationHudless hud = {}; hud.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION_HUDLESS; hud.header.pNext = &dx.header; hud.hudlessBackBufferFormat = ffxApiGetSurfaceFormatDX12(s.d.format);
+    ffxCreateContextDescFrameGeneration c = {}; c.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION; c.header.pNext = &hud.header;
+    c.flags = (s.d.hdr ? FFX_FRAMEGENERATION_ENABLE_HIGH_DYNAMIC_RANGE : 0) | (check ? FFX_FRAMEGENERATION_ENABLE_DEBUG_CHECKING : 0);
+    c.displaySize = { s.d.width, s.d.height }; c.maxRenderSize = { s.renderW, s.renderH }; c.backBufferFormat = ffxApiGetSurfaceFormatDX12(s.d.format);
+    const ffxReturnCode_t r = s.api.create(&s.ffx, &c.header, nullptr);
+    Log("fg: FSR frame generation context %ux%u (render %ux%u), format %d: %u", s.d.width, s.d.height, s.renderW, s.renderH, (int)s.d.format, (unsigned)r);
+    if (r != FFX_API_RETURN_OK) { s.ffx = nullptr; return false; }
+    if (check) { ffxConfigureDescGlobalDebug1 g = {}; g.header.type = FFX_API_CONFIGURE_DESC_TYPE_GLOBALDEBUG1; g.fpMessage = FfxMessage; g.debugLevel = 0; s.api.configure(&s.ffx, &g.header); }
+    s.needReset = true; return true;
+}
+// Records the picture between the last frame and this one into `out`; on a reset frame only the history is taken.
+bool FfxRecord(ID3D12GraphicsCommandList* l, const Frame& f, ID3D12Resource* out, bool reset)
+{
+    const Constants& c = f.constants; const UINT64 id = ++s.ffxFrame; const uint32_t read = FFX_API_RESOURCE_STATE_COMPUTE_READ;
+    FfxApiRect2D all = {}; all.width = (int)s.d.width; all.height = (int)s.d.height;
+    ffxConfigureDescFrameGeneration g = {}; g.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATION; g.frameGenerationEnabled = true; g.flags = FFX_FRAMEGENERATION_FLAG_NO_SWAPCHAIN_CONTEXT_NOTIFY;
+    if (f.hudless.texture) g.HUDLessColor = ffxApiGetResourceDX12(f.hudless.texture, read); g.generationRect = all; g.frameID = id;
+    ffxReturnCode_t r = s.api.configure(&s.ffx, &g.header); if (r != FFX_API_RETURN_OK) { if (s.evaluateFailed < 5) Log("fg: FSR configure failed, %u", (unsigned)r); return false; }
+    ffxDispatchDescFrameGenerationPrepareV2 p = {}; p.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION_PREPARE_V2; p.frameID = id; p.commandList = l;
+    p.renderSize = { f.renderWidth ? f.renderWidth : s.renderW, f.renderHeight ? f.renderHeight : s.renderH }; p.jitterOffset = { c.jitter[0], c.jitter[1] }; p.motionVectorScale = { c.mvecScale[0], c.mvecScale[1] };
+    p.frameTimeDelta = s.interval > 0 ? (float)(s.interval * 1000.0) : 16.7f; p.reset = reset; p.cameraNear = c.cameraNear; p.cameraFar = c.cameraFar; p.cameraFovAngleVertical = c.cameraFov; p.viewSpaceToMetersFactor = 1 / 70.0f;   // 70 of the game's units are a metre
+    p.depth = ffxApiGetResourceDX12(f.depth.texture, read); p.motionVectors = ffxApiGetResourceDX12(f.motion.texture, read);
+    memcpy(p.cameraPosition, c.cameraPos, 12); memcpy(p.cameraUp, c.cameraUp, 12); memcpy(p.cameraRight, c.cameraRight, 12); memcpy(p.cameraForward, c.cameraFwd, 12);
+    r = s.api.dispatch(&s.ffx, &p.header); if (r != FFX_API_RETURN_OK) { if (s.evaluateFailed < 5) Log("fg: FSR prepare failed, %u", (unsigned)r); return false; }
+    ffxDispatchDescFrameGeneration d = {}; d.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION; d.commandList = l; d.presentColor = ffxApiGetResourceDX12(f.final.texture, read);
+    d.outputs[0] = ffxApiGetResourceDX12(out, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS); d.numGeneratedFrames = 1; d.reset = reset; d.minMaxLuminance[0] = 0; d.minMaxLuminance[1] = 1000; d.generationRect = all; d.frameID = id;
+    d.backbufferTransferFunction = !s.d.hdr ? FFX_API_BACKBUFFER_TRANSFER_FUNCTION_SRGB : s.d.format == DXGI_FORMAT_R16G16B16A16_FLOAT ? FFX_API_BACKBUFFER_TRANSFER_FUNCTION_SCRGB : FFX_API_BACKBUFFER_TRANSFER_FUNCTION_PQ;
+    r = s.api.dispatch(&s.ffx, &d.header); if (r != FFX_API_RETURN_OK) { if (s.evaluateFailed < 5) Log("fg: FSR frame generation failed, %u", (unsigned)r); return false; }
+    return true;
+}
+#endif
+bool HaveFeature()
+{
+#ifdef F4FG_FSR
+    if (s.fsr) return s.ffx != nullptr;
+#endif
+#ifndef F4DLSS_OFF
+    return s.feature != nullptr;
+#else
+    return false;
+#endif
+}
 bool MakeFeature()
 {
+#ifdef F4FG_FSR
+    if (s.fsr) return FfxMake();
+#endif
+#ifndef F4DLSS_OFF
     if (s.feature) { WaitFence(s.lastEval); NVSDK_NGX_D3D12_ReleaseFeature(s.feature); s.feature = nullptr; }
     if (s.maxMultiplier < 2) return false;
     NVSDK_NGX_DLSSG_Create_Params c = {}; c.Width = s.d.width; c.Height = s.d.height; c.NativeBackbufferFormat = (unsigned)s.d.format;
@@ -155,6 +255,9 @@ bool MakeFeature()
     Log("fg: DLSS-FG feature %ux%u (render %ux%u), format %d, UI recomposition %d: 0x%08x", s.d.width, s.d.height, s.renderW, s.renderH, (int)s.d.format, s.d.uiRecomposition ? 1 : 0, (unsigned)r);
     if (NVSDK_NGX_FAILED(r)) { s.feature = nullptr; return false; }
     s.needReset = true; return true;
+#else
+    return false;
+#endif
 }
 
 void PresentOne(ID3D12Resource* picture, UINT sync, bool generatedFrame, unsigned long long tag)
@@ -224,6 +327,20 @@ int Init(const InitDesc& desc)
     s.timer = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
     if (!s.timer) s.timer = CreateWaitableTimerW(nullptr, TRUE, nullptr);
     s.hostTimer = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002, TIMER_ALL_ACCESS); if (!s.hostTimer) s.hostTimer = CreateWaitableTimerW(nullptr, TRUE, nullptr);
+#ifdef F4FG_FSR
+#ifndef F4DLSS_OFF
+    if (desc.ngxMissing)
+#endif
+    {
+        if (!FfxAvailable()) return 0;
+        s.fsr = true; s.maxMultiplier = 2;   // one picture between two rendered ones
+        if (!MakeTextures()) { Log("fg: textures not created"); s.maxMultiplier = 0; return 0; }
+        if (!MakeFeature()) { s.maxMultiplier = 0; return 0; }
+        s.quit = false; s.thread = std::thread(PresentThread); s.up = true; return s.maxMultiplier;
+    }
+#endif
+#ifndef F4DLSS_OFF
+    if (desc.ngxMissing) { Log("fg: no NGX here, and this build has no FSR frame generation"); return 0; }
     NVSDK_NGX_Result r;
     if (!desc.ngxReady) {
         NVSDK_NGX_FeatureCommonInfo info = {}; const wchar_t* paths[1] = { desc.ngxDllPath };
@@ -248,6 +365,7 @@ int Init(const InitDesc& desc)
     if (!MakeFeature()) { s.maxMultiplier = 0; return 0; }
     s.quit = false; s.thread = std::thread(PresentThread); s.up = true;
     return s.maxMultiplier;
+#endif
 }
 
 void Flush()
@@ -263,10 +381,15 @@ void Shutdown()
         Flush();
         { std::lock_guard<std::mutex> hold(s.lock); s.quit = true; } s.wake.notify_all(); if (s.thread.joinable()) s.thread.join();
     }
+#ifdef F4FG_FSR
+    FfxRelease(); s.fsr = false;
+#endif
+#ifndef F4DLSS_OFF
     if (s.feature) { NVSDK_NGX_D3D12_ReleaseFeature(s.feature); s.feature = nullptr; }
     if (s.params) { NVSDK_NGX_D3D12_DestroyParameters(s.params); s.params = nullptr; }
     if (s.caps) { NVSDK_NGX_D3D12_DestroyParameters(s.caps); s.caps = nullptr; }
     if (s.ownNgx) { NVSDK_NGX_D3D12_Shutdown1(s.device.Get()); s.ownNgx = false; }
+#endif
     for (auto& set : s.interp) for (auto& t : set) t.Reset(); for (auto& t : s.real) t.Reset(); s.buffers.clear();
     s.hostList.Reset(); s.presentList.Reset(); s.hostRing = Ring(); s.presentRing = Ring();
     if (s.timer) { CloseHandle(s.timer); s.timer = nullptr; } if (s.hostTimer) { CloseHandle(s.hostTimer); s.hostTimer = nullptr; }
@@ -318,7 +441,7 @@ HRESULT Present(const Frame& f, UINT syncInterval)
         if (now != s.chosen) { static int said = 0; if (said++ < 40) Log("fg: %d picture(s) a rendered frame (frame interval %.2f ms, ceiling %.0f a second)", now, pace * 1000.0, ceiling); s.chosen = now; }
         multiplier = now;
     } else s.chosen = multiplier;
-    bool evaluate = multiplier > 1 && s.feature && f.gameFrame && f.depth.texture && f.motion.texture;
+    bool evaluate = multiplier > 1 && HaveFeature() && f.gameFrame && f.depth.texture && f.motion.texture;
     bool reset = f.reset || s.needReset;
     int generatedCount = evaluate && !reset ? multiplier - 1 : 0;
     if (!Begin(s.hostRing, s.hostList)) return E_FAIL;
@@ -327,6 +450,12 @@ HRESULT Present(const Frame& f, UINT syncInterval)
     if (evaluate) {
         Move(l, f.final.texture, f.final.state, kRead); Move(l, f.depth.texture, f.depth.state, kRead); Move(l, f.motion.texture, f.motion.state, kRead);
         Move(l, f.hudless.texture, f.hudless.state, kRead); Move(l, f.ui.texture, f.ui.state, kRead);
+        const int calls = generatedCount ? generatedCount : 1;   // a reset frame is still evaluated once: it becomes the history of the next one
+#ifdef F4FG_FSR
+        if (s.fsr) { if (FfxRecord(l, f, s.interp[set][0].Get(), reset)) made = 1; else ++s.evaluateFailed; }
+#endif
+#ifndef F4DLSS_OFF
+        if (!s.fsr) {
         NVSDK_NGX_DLSSG_Opt_Eval_Params o = {}; const Constants& c = f.constants;
         memcpy(o.cameraViewToClip, c.viewToClip, 64); memcpy(o.clipToCameraView, c.clipToView, 64); memcpy(o.clipToPrevClip, c.clipToPrevClip, 64); memcpy(o.prevClipToClip, c.prevClipToClip, 64);
         for (int i = 0; i < 4; ++i) o.clipToLensClip[i][i] = 1.0f;
@@ -336,7 +465,6 @@ HRESULT Present(const Frame& f, UINT syncInterval)
         o.colorBuffersHDR = s.d.hdr; o.depthInverted = c.depthInverted; o.cameraMotionIncluded = c.cameraMotionIncluded; o.reset = reset;
         o.notRenderingGameFrames = false; o.orthoProjection = false; o.motionVectorsInvalidValue = 0; o.motionVectorsDilated = false; o.menuDetectionEnabled = false;
         if (f.renderWidth && f.renderHeight) { o.mvecsSubrectSize.Width = f.renderWidth; o.mvecsSubrectSize.Height = f.renderHeight; o.depthSubrectSize.Width = f.renderWidth; o.depthSubrectSize.Height = f.renderHeight; }
-        int calls = generatedCount ? generatedCount : 1;   // a reset frame is still evaluated once: it becomes the history of the next one
         o.multiFrameCount = (unsigned)calls;
         for (int i = 0; i < calls; ++i) {
             NVSDK_NGX_D3D12_DLSSG_Eval_Params e = {}; e.pBackbuffer = f.final.texture; e.pDepth = f.depth.texture; e.pMVecs = f.motion.texture;
@@ -347,6 +475,8 @@ HRESULT Present(const Frame& f, UINT syncInterval)
             if (NVSDK_NGX_FAILED(r)) { if (s.evaluateFailed++ < 5) Log("fg: evaluate %d of %d failed, 0x%08x", i + 1, calls, (unsigned)r); break; }
             ++made; if (e.pOutputRealFrame) realWritten = true;
         }
+        }
+#endif
         if (made < calls) { generatedCount = 0; s.needReset = true; } else s.needReset = false;
         Move(l, f.final.texture, kRead, f.final.state); Move(l, f.depth.texture, kRead, f.depth.state); Move(l, f.motion.texture, kRead, f.motion.state);
         Move(l, f.hudless.texture, kRead, f.hudless.state); Move(l, f.ui.texture, kRead, f.ui.state);
@@ -397,4 +527,4 @@ void DebugLast(ID3D12Resource** generated, ID3D12Resource** rendered)
 }
 
 }   // namespace f4fg
-#endif   // F4DLSS_OFF
+#endif   // neither SDK

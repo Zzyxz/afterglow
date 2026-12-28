@@ -22,6 +22,7 @@ struct InitDesc {
     DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM;   // of the buffers (not an sRGB or FP16 format)
     UINT renderWidth = 0, renderHeight = 0;       // of depth and motion vectors (the DLSS input size); 0: same as width, height
     bool ngxReady = false;                        // true: the host has initialised NGX on this device (as f4rhi.cpp does for DLSS)
+    bool ngxMissing = false;                      // true: there is no NGX here (another maker's card, or a build without it): FSR makes the pictures
     const wchar_t* ngxDataPath = L".";            // used when ngxReady is false: where NGX may write its logs
     const wchar_t* ngxDllPath = nullptr;          // used when ngxReady is false: folder holding nvngx_dlssg.dll (null: beside the executable)
     bool tearing = false;                         // the swap chain was created with DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING

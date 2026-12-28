@@ -16,7 +16,7 @@ if (-not $ngx) { Write-Host 'DLSS left out of this build (F4DLSS_OFF)' }
 $ffx = Join-Path $Fsr 'Kits\FidelityFX'; $fsrOn = (-not $NoFsr) -and (Test-Path (Join-Path $ffx 'upscalers\include\ffx_upscale.h')) -and (Test-Path (Join-Path $ffx 'denoisers\include\ffx_denoiser.h'))
 if (-not $fsrOn -and -not $NoFsr -and $PSBoundParameters.ContainsKey('Fsr')) { throw "no FSR SDK at $Fsr (Kits\FidelityFX\upscalers\include\ffx_upscale.h is not there); -NoFsr builds without it" }
 if (-not $fsrOn) { Write-Host 'FSR left out of this build (F4FSR_OFF)' }
-$fsrInc = if ($fsrOn) { ' /I"' + $ffx + '\api\include" /I"' + $ffx + '\upscalers\include" /I"' + $ffx + '\denoisers\include"' } else { ' /DF4FSR_OFF' }
+$fsrInc = if ($fsrOn) { ' /I"' + $ffx + '\api\include" /I"' + $ffx + '\upscalers\include" /I"' + $ffx + '\denoisers\include" /I"' + $ffx + '\framegeneration\include" /I"' + $ffx + '\framegeneration\fsr3\dx12"' } else { ' /DF4FSR_OFF' }
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 $vs = & $vswhere -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1

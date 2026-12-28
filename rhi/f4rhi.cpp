@@ -209,6 +209,7 @@ static unsigned FrameTimeEnv() { char e[16]; return GetEnvironmentVariableA("F4R
 static std::atomic<unsigned> g_frameTimeFlags{ FrameTimeEnv() };
 extern "C" __declspec(dllexport) unsigned int __cdecl F4RHI_FrameTimeFlags(void) { return g_frameTimeFlags.load(std::memory_order_relaxed); }
 // F4RHI_REFLEX (the block "Latency" further down): markers around the game's Present, the frame start when the game does not tell it, the end of it all.
+static bool g_reflNow = true, g_cacheNow = true; static void RtSetConsole(const char* what);   // "rtset" in the console list
 extern "C" { static bool ReflexPresentBegin(); static void ReflexPresentEnd(bool marked); static void ReflexGone(); static void ReflexConsole(const char* command); static void FgShotAsk(const char* name); }   // defined inside the file's extern "C" part
 class ProxySwapChain final : public IDXGISwapChain {
 public:
@@ -4255,6 +4256,7 @@ __declspec(dllexport) void __stdcall F4RHI_Frame(void* rendererData, void* rende
                 else if (!strncmp(c, "geo ", 4)) { g_geoHold = atoi(c + 4) == 0; Log("console: draw packets %s", g_geoHold ? "refused from here on" : "taken again"); }
                 else if (!strncmp(c, "split ", 6)) { g_geoSplit = atoi(c + 6); Log("console: draw packets split after %d textures or views", g_geoSplit); }
                 else if (!strncmp(c, "rttune ", 7)) { g_rtTune = (UINT)strtoul(c + 7, nullptr, 0); g_gpuTime.Clear(); g_gpuWindow = g_presentIndex; }
+                else if (!strncmp(c, "rtset ", 6)) RtSetConsole(c + 6);
                 else if (!strncmp(c, "gputime ", 8)) { char t[1200]; double total = 0; const long frames = (long)(g_presentIndex - g_gpuWindow); g_gpuTime.Report(t, sizeof t, frames, &total); Log("gputime %s: rttune 0x%x, %ld frames, total %.3f (%s)", c + 8, g_rtTune, frames, total, t); g_gpuWindow = 0; }
                 else if (!strncmp(c, "turn ", 5)) holdUntil = now + cullglue::TurnStart(c + 5) * 1000;   // turn FROM TO SECONDS: player.setangle z every frame (culling tests)
                 else if (!strncmp(c, "loadprof ", 9)) loadprof::Mark(c + 9);
@@ -5710,6 +5712,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
         if (!dv.extraUsable[i]) { static int said = 0; if (said++ < 3) Log("rt passes: no shared copy of the %s target; not run", i ? "motion vector" : "normal"); return 0; }
         g.context11->CopyResource(dv.extra11[i].Get(), extraSrc[i]);
     }
+    if (!g_reflNow) want &= ~16;   // "rtset refl 0"
     if ((want & 16) && !ReflectInputs11(rd, rtIds)) want &= ~16;
     AtlasService(); TableService();
     if (LodAlphaService()) g_lodAlpha.bind = true;   // F4RHI_LODCASTERS_TREES
@@ -5832,7 +5835,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
           rn.passes.settings.denoise = denoiseAsked && !rr; rn.restir.settings.denoise = denoiseAsked && !rr; rn.passes.settings.giFull = rr && !giHalf; rn.passes.settings.giHalfSplit = rr && giSplit ? 4u : 0u; if (rr) f.c.flags |= rtp::FLAG_WHITE_NOISE; }
         // <<< F4RHI_DLSS_RR
         const bool own = (RtNextFlags() & (3 | 8)) != 0;   // rn.passes exists (with reflections alone it was never made)
-        const int indoorsAsked = rn.indoorCache ? GiIndoors() : 0; const bool cacheNow = rn.useCache && (want & 2) && (!rn.indoorCache || (indoorsAsked && lr.interior));
+        const int indoorsAsked = rn.indoorCache ? GiIndoors() : 0; const bool cacheNow = rn.useCache && g_cacheNow && (want & 2) && (!rn.indoorCache || (indoorsAsked && lr.interior));
         if (rn.indoorCache) { rn.cache.settings.scale = rn.cacheLook * (indoorsAsked == 2 ? GiIndoorsBright() : 1.0f); rn.cache.settings.addToAmbient = true;   // (the level designers' ambient stays: a room no lamp reaches would go black under true bounces alone, Monsignor Plaza 2026-12-25)
             if (cacheNow && indoorsAsked == 2 && rn.floorIn < 0) c.offscreenBounce = 1.0f; }
         if (cacheNow && rn.cacheSpace != g_spaceFrame + 1) { rn.cacheSpace = g_spaceFrame + 1; rn.cache.Reset(); }   // another interior: its cells lie in the same numbers as the last one's
@@ -6908,6 +6911,7 @@ static struct FgState {
     f4fg::Constants constants; bool reset = true, haveCamera = false;
     bool havePrev = false; double prevClip[16] = {}; float prevPos[3] = {};   // last evaluated frame: view-projection with the depth range (clip = M x position), camera position
     unsigned long long worldFrames = 0, otherFrames = 0, hudFrames = 0, hostFrames = 0; bool keyWas = false;
+    double startedAt = 0, buildSum = 0; int buildCount = 0;   // the host's frame start (after its waits), and the time from there to the hand-over
 } fg;
 static void FgLogLine(const char* line) { Log("%s", line); }
 // 0 when off, else the multiplier asked for (99: "auto"). Read once.
@@ -7032,8 +7036,8 @@ static void FgTake(ID3D11Texture2D* depth, ID3D11Texture2D* motion, UINT renderW
 // after that are written to f4rhi_shots as NAME_prev / _gen / _cur.raw: width, height, DXGI format, row bytes (four
 // 32-bit numbers), then the rows as the swap chain holds them (HDR10 under F4RHI_HDR). Nothing else shows a generated
 // picture: every other capture is of rendered frames.
-static struct FgShot { char name[48] = ""; int step = 0; ComPtr<ID3D12Resource> buffer[3]; D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp[3] = {}; ComPtr<ID3D12CommandAllocator> alloc[3]; ComPtr<ID3D12GraphicsCommandList> list[3]; } fgShot;
-static void FgShotAsk(const char* name) { if (!fgShot.step) { strncpy_s(fgShot.name, name, _TRUNCATE); fgShot.step = 1; } }
+static struct FgShot { char name[48] = ""; int step = 0, delay = 0; ComPtr<ID3D12Resource> buffer[3]; D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp[3] = {}; ComPtr<ID3D12CommandAllocator> alloc[3]; ComPtr<ID3D12GraphicsCommandList> list[3]; } fgShot;
+static void FgShotAsk(const char* name) { if (!fgShot.step) { strncpy_s(fgShot.name, name, _TRUNCATE); if (char* sp = strchr(fgShot.name, ' ')) { fgShot.delay = atoi(sp + 1); *sp = 0; } fgShot.step = 1; } }   // "NAME N": N world frames later (in the middle of a turn)
 static bool FgShotCopy(int k, ID3D12Resource* from, D3D12_RESOURCE_STATES state)
 {
     if (!from) return false; ID3D12Device* dev = g.device12.Get(); D3D12_RESOURCE_DESC td = from->GetDesc(); UINT64 total = 0; dev->GetCopyableFootprints(&td, 0, 1, 0, &fgShot.fp[k], nullptr, nullptr, &total);
@@ -7063,6 +7067,7 @@ static void FgShotBefore(ID3D12Resource* picture, bool world)   // before the ha
 {
     if (!fgShot.step) return;
     if (!world || fg.reset) { fgShot.step = 1; return; }
+    if (fgShot.delay > 0) { --fgShot.delay; return; }
     if (fgShot.step == 1) { fgShot.step = FgShotCopy(0, picture, D3D12_RESOURCE_STATE_COMMON) ? 2 : 0; }
     else if (fgShot.step == 2) { fgShot.step = FgShotCopy(2, picture, D3D12_RESOURCE_STATE_COMMON) ? 3 : 0; }
 }
@@ -7092,12 +7097,19 @@ static HRESULT FgPresentHook(ID3D12Resource* picture, UINT sync)
     } else ++fg.otherFrames;
     FgShotBefore(picture, world);
     fg.reset = !world;   // the frame after one without the world starts afresh
+    if (fg.startedAt > 0) { fg.buildSum += NowMs() - fg.startedAt; ++fg.buildCount; fg.startedAt = 0; }
+#ifdef F4_ANTILAG2
+    if (lowLat.driver) AMD::AntiLag2DX12::MarkEndOfFrameRendering(&g_antiLag);
+#endif
     const HRESULT hr = f4fg::Present(f, sync);
     FgShotAfter();
     if (++fg.hostFrames % 600 == 60) {
         f4fg::Stats s = {}; f4fg::GetStats(&s);
         Log("frame generation: %llu rendered frames (%llu in the world, %llu with the picture without the HUD, %llu menus, loading or paused), %llu presents of which %llu generated, %llu failed evaluates, %llu failed presents; %d picture(s) a frame now, rendered interval %.2f ms, %.2f ms in Present on this thread, held back %.2f ms",
             s.hostFrames, fg.worldFrames, fg.hudFrames, fg.otherFrames, s.presents, s.generated, s.evaluateFailed, s.presentFailed, s.multiplierNow, s.hostIntervalMs, s.evalCpuMs, s.heldMs);
+        if (fg.buildCount) Log("frame generation: delay, average ms: %.2f from the frame's start to its hand-over, then %.2f to the first picture and %.2f to the rendered one being presented (the card done after %.2f): %.2f from start to rendered picture; %.2f waited before the start; the card's own time %.2f",
+            fg.buildSum / fg.buildCount, s.firstAfterMs, s.shownAfterMs, s.readyAfterMs, fg.buildSum / fg.buildCount + s.shownAfterMs, s.startWaitMs, s.gpuFrameMs);
+        fg.buildSum = 0; fg.buildCount = 0;
         // pacing of the last presents (F5): intervals between presents, generated pictures included
         static double times[1024]; static unsigned char gen[1024]; const unsigned n = f4fg::PresentTimes(times, gen, 1024);
         if (n > 100) {
@@ -7138,18 +7150,55 @@ static double FgCeiling(HWND window, bool fromDisplay)
 }
 // Once, from F4RHI_CreateDeviceAndSwapChain in native mode, after ProbeDlss (NGX is then initialised on the Direct3D 12
 // device) and before the layer's swap chain is wrapped.
+// F4RHI_LOWLATENCY (native mode): 1: frame generation's just-in-time frame start (f4fg::FrameStart) without a driver's sleep
+// point; 2: AMD Anti-Lag 2, the driver's own wait before input is read (under Proton vkd3d-proton's, on VK_AMD_anti_lag),
+// with or without frame generation; 1 stands in when the driver has none.
+#if !defined(F4FSR_OFF) && defined(__has_include)
+#if __has_include(<antilag2/ffx_antilag2_dx12.h>)
+#include <antilag2/ffx_antilag2_dx12.h>
+#define F4_ANTILAG2 1
+#endif
+#endif
+static struct LowLatency { bool early = false, driver = false; } lowLat;
+#ifdef F4_ANTILAG2
+static AMD::AntiLag2DX12::Context g_antiLag;
+static void AntiLagPresent(int phase, unsigned long long, unsigned long long, bool generated) { if (phase == 0) AMD::AntiLag2DX12::SetFrameGenFrameType(&g_antiLag, generated); }
+#endif
+static void LowLatencyInit()
+{
+    char e[8]; const int v = f4opt::Env("F4RHI_LOWLATENCY", e, sizeof e) ? atoi(e) : 0; if (v < 1 || g.mode != 3) return;
+#ifdef F4_ANTILAG2
+    if (v == 2) {
+        HRESULT hr = g.device12->QueryInterface(__uuidof(AMD::AntiLag2DX12::IAmdExtAntiLagApi), reinterpret_cast<void**>(&g_antiLag.m_pAntiLagAPI));   // vkd3d-proton's device has it itself
+        if (FAILED(hr) || !g_antiLag.m_pAntiLagAPI) { g_antiLag.m_pAntiLagAPI = nullptr; LoadLibraryA("amdxc64.dll"); hr = AMD::AntiLag2DX12::Initialize(&g_antiLag, g.device12.Get()); }
+        lowLat.driver = hr == S_OK && g_antiLag.m_pAntiLagAPI; Log("low latency: AMD Anti-Lag 2 %s (0x%08lx)", lowLat.driver ? "on" : "not offered by the driver", hr);
+        if (lowLat.driver) return;
+    }
+#endif
+    lowLat.early = true; Log("low latency: frames start just in time for the card (with frame generation on)");
+}
+static void LowLatencyStart()
+{
+#ifdef F4_ANTILAG2
+    if (lowLat.driver) AMD::AntiLag2DX12::Update(&g_antiLag, true, 0);
+#endif
+}
 static void FgInit(IDXGISwapChain* layerChain, HWND window)
 {
+    LowLatencyInit();
     const int asked = FgAsked(); if (!asked) return;
     if (g.mode != 3 || !layerChain) { Log("frame generation: F4RHI_FG needs native mode (F4RHI_MODE=native); off"); return; }
     if (EnvIs("F4RHI_NOPRESENT", "1")) { Log("frame generation: off, since frames are not presented (F4RHI_NOPRESENT)"); return; }
-    if (!g_ngx) { Log("frame generation: NGX is not initialised (see the DLSS lines above); off"); return; }
     IDXGISwapChain3* real = N11_SwapChain12(layerChain); DXGI_SWAP_CHAIN_DESC1 sd = {};
     if (!real || FAILED(real->GetDesc1(&sd))) { Log("frame generation: no Direct3D 12 swap chain; off"); return; }
     f4fg::InitDesc d; d.device = g.device12.Get(); d.queue = g.queue.Get(); d.swapChain = real; d.width = sd.Width; d.height = sd.Height; d.format = sd.Format;
-    d.ngxReady = true; d.tearing = N11_Tearing(layerChain) != 0; d.log = FgLogLine; d.hdr = HdrOutOn();
+    d.ngxReady = g_ngx != nullptr; d.ngxMissing = !g_ngx;
+#ifdef F4_ANTILAG2
+    if (lowLat.driver) d.presentMarker = AntiLagPresent;
+#endif
+    d.tearing = N11_Tearing(layerChain) != 0; d.log = FgLogLine; d.hdr = HdrOutOn();
     const int most = f4fg::Init(d);
-    if (!most) { Log("frame generation: not available here (the lines above say why; nvngx_dlssg.dll must be beside the executable); frames are presented as without F4RHI_FG"); f4fg::Shutdown(); return; }
+    if (!most) { Log("frame generation: not available here (the lines above say why; beside the executable: nvngx_dlssg.dll, or amd_fidelityfx_framegeneration_dx12.dll and its loader); frames are presented as without F4RHI_FG"); f4fg::Shutdown(); return; }
     fg.width = fg.renderW = sd.Width; fg.height = fg.renderH = sd.Height; fg.layerChain = layerChain; fg.useHud = !EnvIs("F4RHI_FGHUD", "0"); fg.plainMatrices = EnvIs("F4RHI_FGMATRIX", "1");
     fg.asked = asked > most ? most : asked; f4fg::SetMultiplier(fg.asked);
     fg.ceiling = FgCeiling(window, asked == 99); f4fg::SetPresentCeiling(fg.ceiling);
@@ -7182,10 +7231,26 @@ static struct ReflexState {
     bool on = false; int mode = 0; std::atomic<int> wantMode{ 0 }; std::atomic<double> shown{ 0 };   // shown: pictures a second on the display (0: no limit)
     std::atomic<unsigned long long> gameCalls{ 0 }; unsigned long long callsAtPresent = 0, frames = 0, presents = 0; bool drawingMarked = false; double hostLimit = 0;
 } rx;
+// "rtset NAME VALUE" in the F4RHI_CONSOLE list (test aid): a setting of the ray traced passes changed while the game runs,
+// so that one run compares many of them from the same spot.
+static void RtSetConsole(const char* what)
+{
+    char n[24] = ""; float v = 0; if (sscanf_s(what, "%23s %f", n, (unsigned)sizeof n, &v) != 2) { Log("console: rtset %s: a name and a number are needed", what); return; }
+    rtp::ReflectSettings& f = rfl.pass.settings; rtp::RestirSettings& q = rn.restir.settings; rtp::Settings& p = rn.passes.settings;
+    struct Item { const char* name; bool* b; UINT* u; float* f; } const items[] = {
+        { "refl", &g_reflNow, nullptr, nullptr }, { "cache", &g_cacheNow, nullptr, nullptr },
+        { "rsteady", &f.steady, nullptr, nullptr }, { "rsoft", &f.softGate, nullptr, nullptr }, { "rhist", nullptr, &f.history, nullptr }, { "rclamp", nullptr, nullptr, &f.clampK }, { "rsteps", nullptr, &f.atrous, nullptr },
+        { "rluma", nullptr, nullptr, &f.clampLuma }, { "rblur", nullptr, nullptr, &f.blurPixels }, { "rlobe", nullptr, nullptr, &f.lobeBlur }, { "rsigma", nullptr, nullptr, &f.sigma }, { "rvirt", nullptr, nullptr, &f.virtualAlpha },
+        { "ghist", nullptr, &q.history, nullptr }, { "gsteps", nullptr, &q.atrous, nullptr }, { "gclamp", nullptr, nullptr, &q.clampK }, { "gsigma", nullptr, nullptr, &q.sigma }, { "gmax", nullptr, &q.maxHistory, nullptr }, { "gnear", nullptr, &q.spatialCount, nullptr },
+        { "lhist", nullptr, &p.lightsHistory, nullptr }, { "lsteps", nullptr, &p.lightsAtrous, nullptr }, { "lclamp", nullptr, nullptr, &p.lightsClamp }, { "lsigma", nullptr, nullptr, &p.lightsSigma }, { "lhalf", &p.lightsHalf, nullptr, nullptr } };
+    for (const Item& i : items) if (!strcmp(i.name, n)) { const float was = i.b ? *i.b : i.u ? (float)*i.u : *i.f; if (i.b) *i.b = v != 0; else if (i.u) *i.u = (UINT)v; else *i.f = v; Log("console: rtset %s %g (was %g)", n, v, was); return; }
+    Log("console: rtset: no setting '%s'", n);
+}
 // The start of a frame on the game's main thread: frame generation's wait for the card, then the driver's sleep point.
 static void ReflexFrameStart()
 {
-    if (fg.most) f4fg::FrameStart(rx.on && rx.mode >= 1);
+    if (fg.most) { f4fg::FrameStart(lowLat.early || (rx.on && rx.mode >= 1)); }
+    LowLatencyStart(); fg.startedAt = NowMs();
     if (!rx.on) return;
     if (rx.frames++ % 30 == 0) {
         const int want = rx.wantMode.load(); if (want != rx.mode) { rx.mode = want; f4reflex::SetMode(want); }
@@ -7207,7 +7272,7 @@ static bool ReflexPresentBegin()
 static void ReflexPresentEnd(bool marked)
 {
     if (marked) f4reflex::Mark(f4reflex::PresentEnd);
-    if ((!rx.on && !fg.most) || !OnMainThread()) return;
+    if ((!rx.on && !fg.most && !lowLat.driver) || !OnMainThread()) return;
     const unsigned long long calls = rx.gameCalls.load(); const bool untold = calls == rx.callsAtPresent; rx.callsAtPresent = calls;   // no F4RHI_ReflexMark(0) since the last Present: this game does not call in
     if (rx.on && ++rx.presents % 600 == 100) {
         f4reflex::Poll(); f4reflex::Latency l; f4reflex::Status st; const bool have = f4reflex::GetLatency(&l, true); f4reflex::GetStatus(&st); const double slept = f4reflex::SleepMs(true);
@@ -7249,7 +7314,7 @@ static void ReflexInit(HWND window)
 // be read, 2 where the simulation is done and drawing begins. Nothing unless F4RHI_REFLEX or F4RHI_FG is on.
 extern "C" __declspec(dllexport) void __cdecl F4RHI_ReflexMark(int point)
 {
-    if (!rx.on && !fg.most) return;
+    if (!rx.on && !fg.most && !lowLat.driver) return;
     if (point == 0) { rx.gameCalls.fetch_add(1, std::memory_order_relaxed); ReflexFrameStart(); }
     else if (!rx.on) return;
     else if (point == 1) f4reflex::Mark(f4reflex::InputSample);
