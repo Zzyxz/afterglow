@@ -56,8 +56,8 @@
 //   F4RHI_RTREFLECT_CUBE     1: the game's cube-map term is left in as well (to tell the two apart)
 //   F4RHI_RTREFLECT_RAYLEN   ray length in game units (default 16384) [4096]
 //   F4RHI_RTREFLECT_HISTORY  most frames accumulated (default 24; up to 128)
-//   F4RHI_RTREFLECT_STEADY   1: a one-ray sample is at most twice its brightest neighbour, and while nothing moves the history is not cut by the colour clamp (default 0)
-//   F4RHI_RTREFLECT_SOFTGATE 1: the resolve gates by the gloss filtered over the surface around a pixel (default 0)
+//   F4RHI_RTREFLECT_STEADY   1: a one-ray sample is at most twice its brightest neighbour, and while nothing moves the history is not cut by the colour clamp (default 1, with =lite 0)
+//   F4RHI_RTREFLECT_SOFTGATE 1: the resolve gates by the gloss filtered over the surface around a pixel (default 1, with =lite 0)
 //   F4RHI_RTREFLECT_JITTER   multiplies the projection jitter handed to the pass (default 1; 0 or -1 to diagnose a shimmer in reused colour)
 //   F4RHI_RTREFLECT_DEBUG    1: the traced radiance unweighted; 2: where each ray's colour came from (green last frame's
 //                            picture, red lit by the pass, cyan sky from the picture, blue ambient); 3 lobe width;
@@ -87,8 +87,8 @@ static void ReflectRead()
     if (EnvIs("F4RHI_RTREFLECT_RES", "1")) rfl.ratio = 1; else if (EnvIs("F4RHI_RTREFLECT_RES", "2")) rfl.ratio = 2; else if (EnvIs("F4RHI_RTREFLECT_RES", "4")) rfl.ratio = 4;
     if (GetEnvironmentVariableA("F4RHI_RTREFLECT_MISSKEEP", e, sizeof e)) s.missKeep = e[0] == '1';
     if (GetEnvironmentVariableA("F4RHI_RTREFLECT_GROUND", e, sizeof e)) s.ground = e[0] != '0';
-    s.steady = EnvIs("F4RHI_RTREFLECT_STEADY", "1");   // default off: fewer soft dots and less boil on dark metal while standing (rt_reflect.hlsl REFL_STEADY)
-    s.softGate = EnvIs("F4RHI_RTREFLECT_SOFTGATE", "1");   // default off: a chipped gloss mask gets one smooth weight instead of flipping chip by chip (dark flecks in Mass Fusion's wall trim)
+    s.steady = lite ? EnvIs("F4RHI_RTREFLECT_STEADY", "1") : !EnvIs("F4RHI_RTREFLECT_STEADY", "0");   // default on with =1, off with =lite: fewer soft dots and less boil on dark metal while standing (rt_reflect.hlsl REFL_STEADY)
+    s.softGate = lite ? EnvIs("F4RHI_RTREFLECT_SOFTGATE", "1") : !EnvIs("F4RHI_RTREFLECT_SOFTGATE", "0");   // default on with =1, off with =lite: a chipped gloss mask gets one smooth weight instead of flipping chip by chip (dark flecks in Mass Fusion's wall trim)
     if (GetEnvironmentVariableA("F4RHI_RTREFLECT_SHADED", e, sizeof e)) { const float k = (float)atof(e); if (k >= 0 && k <= 1) s.shadedKeep = k; }
     if (GetEnvironmentVariableA("F4RHI_RTREFLECT_MAXDIST", e, sizeof e)) { s.maxDist = (float)atof(e); if (!(s.maxDist >= 0 && s.maxDist <= 1e6f)) s.maxDist = 0; }
     if (GetEnvironmentVariableA("F4RHI_RTREFLECT_RRRAW", e, sizeof e)) rfl.rrRaw = e[0] != '0';
