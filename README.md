@@ -1,20 +1,28 @@
-# Fallout 4 (PC 1.10.163) on Direct3D 12 with ray tracing
+# Afterglow
 
-[![Fallout 4: original vs ray traced, side by side](https://img.youtube.com/vi/HeRGV1puz4U/maxresdefault.jpg)](https://youtu.be/HeRGV1puz4U)
+Afterglow is an ongoing modernisation of Fallout 4 (PC, 1.10.163): ray-traced lighting, frame generation, low latency
+and fixes for running at high frame rates. **Work in progress, source only:** there are no game files or finished
+downloads here, and you need your own copy of the game.
 
+> **Built on the work of others.** Afterglow continues
+> [theSchizz92/Fallout4-RT](https://github.com/theSchizz92/Fallout4-RT), which made the Direct3D 12 renderer and the ray
+> tracing, on top of [momusdigital/f4_decomp](https://github.com/momusdigital/f4_decomp), the decompilation of the game.
+> Neither project is responsible for the changes made here. See [Credits](#credits) and [Licence](#licence).
 
-*Original (left) and ray traced with DLSS Quality (right), same walk, 4K. Click to watch. The video comes
-from the original project's page.*
+## What Afterglow adds so far
 
-> **This is a modified version of [theSchizz92/Fallout4-RT](https://github.com/theSchizz92/Fallout4-RT)** that adds support for
-> AMD Radeon cards. That project made the Direct3D 12 renderer and the ray tracing; it in turn stands on
-> [momusdigital/f4_decomp](https://github.com/momusdigital/f4_decomp), the decompilation of the game. Neither project is
-> responsible for the changes made here.
->
-> Added here: a build without NVIDIA's SDKs, FSR upscaling with an Auto / DLSS / FSR setting, faster ray tracing on RDNA 3,
-> an optional hook for FSR Ray Regeneration on RDNA 4 (**never run yet**), and a Linux build.
-> See `docs\port\fsr.md`, `docs\port\amd_rt.md` and `devtools\linux\README.md`.
-> Tested on one Radeon RX 7900 XTX under Linux with Proton. Not tested: RDNA 4, NVIDIA and Intel cards, Windows, HDR output.
+- **Lighting:** ReSTIR indirect light, extra light bounces and ray-traced reflections with much less noise.
+- **Frame generation:** AMD FSR, or NVIDIA DLSS on RTX 40 and newer when the build includes NVIDIA's SDK. Output is held
+  just under the display's refresh rate.
+- **Low latency:** AMD Anti-Lag 2, NVIDIA Reflex (needs NVIDIA's SDK in the build) or Intel XeLL, by graphics card.
+- **Settings:** both are toggles in the game's own Settings > Display and switch while playing.
+- **High frame rates:** game speed and jump height no longer change with the frame rate.
+- **`tools/get-gpu-files.sh`:** finds the graphics card (Linux) and fetches the files its maker publishes for it.
+
+Planned: volumetric smoke and explosions, better water, fewer loading screens, 4K textures.
+
+**Tested on one machine only:** Radeon RX 7900 XTX, Linux with Proton. The NVIDIA and Intel paths have not been run on
+those cards. The rest of this page comes from the base project; its frame rates were measured before Afterglow's changes.
 
 ## Ray tracing off and on, with frame rates
 

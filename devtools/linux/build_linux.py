@@ -46,8 +46,10 @@ T_={'f4rhi.dll':(dll,['d3d11','d3d12','dxgi','user32','advapi32','d3dcompiler'],
  'native_test.exe':(['native_test.cpp'],['d3d12','dxgi','d3d11','d3dcompiler','dbghelp','user32'],[]),
  'f4rhi_test.exe':(['test_harness.cpp'],['d3d11','dxgi','user32','gdi32'],[])}
 FX=T+'/fsrsdk/Kits/FidelityFX'
-D=lambda t:['/DF4DLSS_OFF','/DF4RR_OFF',f'/I{FX}/api/include',f'/I{FX}/upscalers/include',f'/I{FX}/denoisers/include'] if t=='f4rhi.dll' else []
+D=lambda t:['/DF4DLSS_OFF','/DF4RR_OFF',f'/I{FX}/api/include',f'/I{FX}/upscalers/include',f'/I{FX}/denoisers/include',f'/I{FX}/framegeneration/include',f'/I{FX}/framegeneration/fsr3/dx12'] if t=='f4rhi.dll' else []
+# clang drops a __try around plain memory reads unless /EHa is given: a bad read of game memory then ends the game instead of being caught
+EH=lambda s:['/EHa'] if '__try' in open(f'{rhi}/{s}',errors='replace').read() else []
 obj=lambda t,s:f"{out}/obj/{t.replace('/','_')}__{s.replace('/','_')}.obj"
-batch(((obj(t,s),['clang-cl',*CF,*D(t),f'/Fo{obj(t,s)}','--',f'{rhi}/{s}']) for t,(ss,_,_) in T_.items() for s in ss),'C++ files',12)
+batch(((obj(t,s),['clang-cl',*CF,*EH(s),*D(t),f'/Fo{obj(t,s)}','--',f'{rhi}/{s}']) for t,(ss,_,_) in T_.items() for s in ss),'C++ files',12)
 batch(((t,['lld-link','/nologo',*x,*L,f'/out:{out}/{t}',*[obj(t,s) for s in ss],*[l+'.lib' for l in ls]]) for t,(ss,ls,x) in T_.items()),'links',6)
 sys.exit(bad>0)
