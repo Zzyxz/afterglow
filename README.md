@@ -61,7 +61,7 @@ What Afterglow adds so far:
 | **Low latency** | AMD Anti-Lag 2, NVIDIA Reflex (needs NVIDIA's SDK in the build) or Intel XeLL, by graphics card. |
 | **Settings** | Frame generation and low latency are both toggles in the game's own Settings > Display and switch while playing. |
 | **High frame rates** | Game speed and jump height no longer change with the frame rate. |
-| **[`tools/get-gpu-files.sh`](tools/get-gpu-files.sh)** | Finds the graphics card (Linux) and fetches the files its maker publishes for it. |
+| **Card setup** | [`tools/get-gpu-files.sh`](tools/get-gpu-files.sh) finds the graphics card (Linux) and fetches the files its maker publishes for it. |
 
 ### Roadmap
 
@@ -263,17 +263,17 @@ parent of the one commit that added our work). The scratch folder is reset and c
 never point it at a folder with work in it. The result is `f4_decomp_exe-main\.local\Fallout4_custom.exe`. 
 
 > [!CAUTION]
-> It contains the game's code: **never share it.**
+> The result contains the game's code: **never share it.**
 
 #### 3. Optional: the DXIL shader package
 
-(the game's shaders rebuilt with `dxc`; without it the game's own shaders are
-used and nothing else changes): [`devtools\shaders\README.md`](devtools/shaders/README.md). Its output is made from your game data and stays on
+The game's shaders rebuilt with `dxc`; without it the game's own shaders are used and nothing else changes. How to make
+it: [`devtools\shaders\README.md`](devtools/shaders/README.md). Its output is made from your game data and stays on
 your machine.
 
 #### 4. Optional, after installing: the grass file
 
-for the Display row "Grass distance" (without it the grass keeps the
+This file is for the Display row "Grass distance" (without it the grass keeps the
 game's own distance and nothing else changes). Close the game and run, once:
 
 ```powershell
