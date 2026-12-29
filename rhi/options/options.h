@@ -78,7 +78,7 @@ inline const PlayValue* PlayOptions(int* count)
         { "F4RHI_LIGHTSHADOWS", "1" }, { "F4RHI_LIGHTFILL", "2" }, { "F4RHI_LIGHTFILL_SCALE", "0.5" }, { "F4RHI_LIGHTSHADOWS_SHADE", "40" },
         { "F4RHI_RTREFLECT_WATER", "1" },   // water mirrors the shore, the far land and the sky; nothing where no water is in view
         { "F4RHI_PIPBOYLIGHT_MODE", "1" },   // the player's own light casts shadows; the Display row offers Game's own / Shadows / Flashlight
-        { "F4RHI_SMOKE", "1" }, { "F4RHI_FG", "2" }, { "F4RHI_LOWLATENCY", "auto" }, { "F4RHI_WAVES", "1" }, { "F4RHI_FOG_BRIGHT", "0.6" }, { "F4RHI_FOG_FAR", "0.12" },
+        { "F4RHI_SMOKE", "1" }, { "F4RHI_FIRE", "1" }, { "F4RHI_FIRE_LIGHT", "1" }, { "F4RHI_FG", "2" }, { "F4RHI_LOWLATENCY", "auto" }, { "F4RHI_WAVES", "1" }, { "F4RHI_FOG_BRIGHT", "0.6" }, { "F4RHI_FOG_FAR", "0.12" },
         { "F4RHI_SMOOTH", "1" }, { "F4RHI_RELEASEMS", "1" }, { "F4RHI_PLACED", "2" }, { "F4RHI_LOADHOLD", "5" },
         { "F4RHI_LOADSCALE", "1" }, { "F4RHI_PIPBOYSCALE", "0" }, { "F4RHI_POSTSCALE", "1" }, { "F4RHI_FLARESCALE", "1" },
     };
@@ -124,7 +124,7 @@ inline const MenuPlace* MenuOrder(int* count)
         { "F4RHI_GI", "" }, { "F4RHI_GI_SUNSCALE", "F4RHI_GI" }, { "F4RHI_GI_SHADE", "F4RHI_GI" }, { "F4RHI_GI_SKY", "F4RHI_GI" }, { "F4RHI_GLASS_LIGHT", "F4RHI_GI" }, { "F4RHI_GI_INDOORS", "F4RHI_GI" }, { "F4RHI_GI_COLOUR", "F4RHI_GI" },
         { "F4RHI_LIGHTSHADOWS", "" }, { "F4RHI_LIGHTFILL_SCALE", "F4RHI_LIGHTSHADOWS" }, { "F4RHI_PIPBOYLIGHT_MODE", "F4RHI_LIGHTSHADOWS" }, { "F4RHI_LIGHTSHADOWS_SHADE", "F4RHI_LIGHTSHADOWS" },
         { "F4RHI_AO", "" },
-        { "F4RHI_SMOKE", "" }, { "F4RHI_GODRAYS", "" }, { "F4RHI_GODRAYS_SCALE", "F4RHI_GODRAYS" }, { "F4RHI_FOG_STYLE", "F4RHI_GODRAYS" }, { "F4RHI_AIR", "F4RHI_GODRAYS" }, { "F4RHI_AIR_WARM", "F4RHI_AIR" },
+        { "F4RHI_SMOKE", "" }, { "F4RHI_FIRE", "" }, { "F4RHI_FIRE_LIGHT", "" }, { "F4RHI_GODRAYS", "" }, { "F4RHI_GODRAYS_SCALE", "F4RHI_GODRAYS" }, { "F4RHI_FOG_STYLE", "F4RHI_GODRAYS" }, { "F4RHI_AIR", "F4RHI_GODRAYS" }, { "F4RHI_AIR_WARM", "F4RHI_AIR" },
         { "F4RHI_FOV_FIRST", "" }, { "F4RHI_FOV_THIRD", "" }, { "F4RHI_FOV_HANDS", "" },
         { "F4RHI_METAL", "" }, { "F4RHI_RTREFLECT", "" }, { "F4RHI_RTREFLECT_RAYS", "F4RHI_RTREFLECT" }, { "F4RHI_RTREFLECT_WATER", "" }, { "F4RHI_FOG_FAR", "" }, { "F4RHI_FOG_BRIGHT", "" }, { "F4RHI_WAVES", "" }, { "F4RHI_GRASS_FAR", "" }, { "F4RHI_CONTACTSHADOWS", "" },
         { "F4RHI_FAR_COLOUR", "" }, { "F4RHI_HDR", "" }, { "F4RHI_HDR_COLOUR", "F4RHI_HDR" },
@@ -191,6 +191,8 @@ struct Table
         F4OPT("F4RHI_GRASS_FAR", "Grass distance", "Water and fog", CHOICE, LIVE, 0, 0, 0, "0|3|4", "Game's own|Far|Farthest", "0", "Grass beyond the cells the game has loaded. Needs f4rhi_grass.bin beside the game; loads nothing else there."),
         F4OPT("F4RHI_FOG_STYLE", "Fog and sunbeams", "Water and fog", CHOICE, LIVE, 0, 0, 0, "0|1", "Soft beams|Clear air", "0", "Soft beams: sunbeams in a thin ground fog, as the rows Ground fog, Fog amount and Sunbeam colour set them. Clear air: the look of version 1.0, no ground fog; those three rows then rest."),
         F4OPT("F4RHI_SMOKE", "Volumetric smoke", "Water and fog", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "Smoke and steam as a volume with ray-traced sunlight and firelight in it, instead of flat pictures. Needs ray-traced indirect light."),
+        F4OPT("F4RHI_FIRE", "Hot flames", "Water and fog", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "Flames coloured by their heat, from dark red to pale yellow, instead of flat orange pictures laid over each other."),
+        F4OPT("F4RHI_FIRE_LIGHT", "Firelight", "Water and fog", SLIDER, LIVE, 0, 2, 0.1, "", "", "0", "Fires without a lamp of their own light their surroundings, with ray-traced shadows. 0 is off."),
         F4OPT("F4RHI_AIR", "Ground fog", "Water and fog", SLIDER, LIVE, 0, 3, 0.25, "", "", "0", "Fog that lies near the ground, drifts, and is lit by the sun only where the sun reaches it. 0 is off; 1 is about the street haze of the original game. Below 1 the sunbeams in it stay as strong. Needs God rays."),
         F4OPT("F4RHI_AIR_WARM", "Sunbeam colour", "Water and fog", CHOICE, LIVE, 0, 0, 0, "0|0.5|1", "White|Half amber|Amber", "0", "Colour of the sunbeams in the ground fog when you look toward the sun. Amber is close to the original game's; just as bright. Needs Ground fog."),
         F4OPT("F4RHI_CLASSIC", "Classic view", "Camera", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "The game seen from above, as in the first two Fallouts: hold the middle mouse button to turn the view, the wheel goes nearer and further. What hides the player is cut away. Needs the shader package made for it."),

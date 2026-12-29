@@ -40,6 +40,7 @@
 #include "n11_createstat.h"   // what creating resources costs, by step and caller (docs/port/resource_creation.md)
 
 namespace n11 {
+inline thread_local ID3D11RenderTargetView* t_drawInto = nullptr; inline std::atomic<long> g_drawnInto{ 0 };   // N11_DrawInto
 using Microsoft::WRL::ComPtr;
 
 // ---- logging (set by the host) --------------------------------------------------------------------------------------

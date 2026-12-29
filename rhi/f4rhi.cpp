@@ -116,6 +116,7 @@ extern "C" void N11_Trace(int on);
 #include "classic/view.h"       // the classic mode's camera and hexes as numbers (docs/classic/DESIGN.md)
 #include "hitch.h"              // hitch: where a long frame of the main thread went (F4RHI_HITCH; docs/port/hitches.md)
 #include "rt/rt_gputime.h"      // GPU time of the ray tracing passes from timestamp queries, never waited for (the "gpu time:" log line; docs/port/rt_scale.md)
+extern "C" void N11_DrawInto(ID3D11RenderTargetView* view); extern "C" long N11_DrawnInto();   // the next indexed draw of this thread goes into this target alone (fire/flames.inl)
 extern "C" int N11_GeoBegin(const F4GeoRun* run); extern "C" void N11_GeoDraw(const F4GeoDraw* draw); extern "C" void N11_GeoEnd(); extern "C" void N11_GeoStats(unsigned long long* out); extern "C" void N11_GeoWorkerStats(unsigned long long* out);   // draw packets (native/n11_geo.h)
 // [gpu4k] GPU time per pass (F4RHI_GPUPROF; native\n11_gpuprof.h, docs/port/gpu_cost_4k.md): whether it is on, the stage the passes drawn from now on are listed under, a texture's name in the table
 extern "C" int N11_GpuProf(); extern "C" void N11_GpuProfStage(const char* name); extern "C" void N11_GpuProfLabel(ID3D11Resource* r, const char* name);
@@ -5453,6 +5454,7 @@ static bool ReadCameraMore(int entry, CameraMore* o)   // the same cache entry R
 // +0x144: docs/port/rt_next.md 4.3), the game's directional ambient (NiTransform at 0x146721c30: three rows and the
 // translation) and whether the cell is an interior (byte 0x146721bc4). From the source; to be checked in the game.
 struct LightRead2 { float sun[3]; float amb[4][3]; bool interior; };
+static UINT FireLightsAppend(rtp::Light* lights, UINT n, UINT room, const float* posAdjust, const float* eyeWorld, std::vector<const void*>* keys);   // fire/firelight.inl
 struct SmokeLight { float sun[3], amb[4][3]; UINT64 at; }; static SmokeLight g_smokeLight = {};   // for the smoke (smoke/volume.inl), noted where the indirect light reads it
 static bool ReadSunAndAmbient(LightRead2* o)
 {
@@ -6123,6 +6125,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
             if (read >= 0 && EmissiveLightsOn()) {   // glowing shapes without a lamp light the hits too (and are found here: this list has every light of the game, in view or not)
                 EmissiveNote(em.gameAll, lights, nullptr, (UINT)read, cam.posAdjust); const float ew[3] = { eye[0] + cam.posAdjust[0], eye[1] + cam.posAdjust[1], eye[2] + cam.posAdjust[2] };
                 EmissiveLightsBuild(ew, g_presentIndex + 1); if (em.gi) read = (int)EmissiveAppend(lights, (UINT)read, kRtMaxLights, cam.posAdjust, nullptr); }
+            if (read >= 0) { const float ew[3] = { eye[0] + cam.posAdjust[0], eye[1] + cam.posAdjust[1], eye[2] + cam.posAdjust[2] }; read = (int)FireLightsAppend(lights, (UINT)read, kRtMaxLights, cam.posAdjust, ew, nullptr); }   // F4RHI_FIRE_LIGHT
             if (read >= 0) read = (int)armlight::Append(lights, (UINT)read, kRtMaxLights, cam.posAdjust, nullptr);   // classic/armlight.inl: the light the character carries indoors
             if (read >= 0) {
                 LightSetsTake(rn.lightSets, (UINT64)kRtMaxLights * sizeof(rtp::Light), (UINT64)kRtGridUints * 4, rn.lightBuf, rn.lightAt, rn.gridBuf, rn.gridAt);   // hitch-s1d: a set no list in flight reads
@@ -6592,6 +6595,7 @@ __declspec(dllexport) int __cdecl F4RHI_LightShadows(int stage, void* light, uns
     if (EmissiveLightsOn()) {   // glowing shapes without a lamp: lights of the pass as any other (their key: the shape, so the reservoirs follow them)
         const float ew[3] = { rn.eyeNow[0] + rn.posAdjustNow[0], rn.eyeNow[1] + rn.posAdjustNow[1], rn.eyeNow[2] + rn.posAdjustNow[2] };
         EmissiveLightsBuild(ew, g_presentIndex + 1); n = EmissiveAppend(lights, n, kLsMaxLights, rn.posAdjustNow, &keys); }
+    { const float ew[3] = { rn.eyeNow[0] + rn.posAdjustNow[0], rn.eyeNow[1] + rn.posAdjustNow[1], rn.eyeNow[2] + rn.posAdjustNow[2] }; n = FireLightsAppend(lights, n, kLsMaxLights, rn.posAdjustNow, ew, &keys); }
     n = armlight::Append(lights, n, kLsMaxLights, rn.posAdjustNow, &keys);   // classic/armlight.inl
     if (meter::logging) { float sum = 0, most = 0; for (UINT i = 0; i < n; ++i) { const float* const k = lights[i].color; const float l = 0.2125f * k[0] + 0.7154f * k[1] + 0.0721f * k[2]; sum += l; most = (std::max)(most, l); } meter::lights = (int)n; meter::lightSum = sum; meter::lightMost = most; }   // "classic meter" (tests)
     const UINT span = n > ls.prevCount ? n : ls.prevCount;
@@ -6869,8 +6873,10 @@ __declspec(dllexport) int __cdecl F4RHI_Ambient(int stage, void* rendererData, v
 #include "classic/world.inl"     // ... the floors, ceilings and hexes round the player, and what is cut away
 #include "grass/far_grass.inl"   // grass beyond the loaded cells (F4RHI_GRASS_FAR, F4RHI_GRASS_BUILD)
 #include "smoke/particles.inl"   // the game's particles as they are drawn (F4RHI_SMOKE): ParticlesHook, ParticlesList
+#include "fire/firelight.inl"       // flames as lights (F4RHI_FIRE_LIGHT)
 #include "sun/godrays.inl"   // sun shafts without the cascades (F4RHI_GODRAYS): F4RHI_SunGodrays, GodraysOn
 #include "smoke/volume.inl"        // F4RHI_SMOKE: the smoke puffs as a volume
+#include "fire/flames.inl"           // F4RHI_FIRE: the flames coloured by their heat
 
 // ---------------------------------------------------------------------------------------------------------------------
 // DLSS (checks D1 to D3): one evaluate on the game's Direct3D 11 device, in place of the game's temporal anti-aliasing.

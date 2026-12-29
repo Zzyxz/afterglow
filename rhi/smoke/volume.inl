@@ -48,12 +48,12 @@ static void SmokeDraw(void* a, void* b)
     double m44[16], w2c[16]; for (int i = 0; i < 16; ++i) m44[i] = ray.clipToWorld[i]; if (!Invert4(m44, w2c)) return;
     struct Fire { float at[3], size, colour[3], far_; } fire[SmokeVolume::kFires + 1]; int fires = 0; smk.order.clear(); smk.seen.clear(); float low[2] = { 1, 1 }, high[2] = { -1, -1 };
     for (UINT i = 0; i < n; ++i) {
-        const PuffSystem& s = ptc->system[side][i]; if (!s.count || (!s.taken && ((s.alphaFlags >> 5) & 15) != 0)) continue;
+        const PuffSystem& s = ptc->system[side][i]; if (!s.count || (!s.taken && (((s.alphaFlags >> 5) & 15) != 0 || !s.flame))) continue;
         if (std::find(smk.seen.begin(), smk.seen.end(), s.geo) != smk.seen.end()) continue; smk.seen.push_back(s.geo);   // drawn twice (another view): one volume
         if (!s.taken) {   // additive and large: a fire
             Fire f = {}; float w = 0; for (UINT k = 0; k < s.count; ++k) { const Puff& p = ptc->puff[side][s.first + k]; if (p.radius < 12) continue; const float q = p.rgba[3]; w += q; f.size += p.radius * q; for (int c = 0; c < 3; ++c) { f.at[c] += p.at[c] * q; f.colour[c] += p.rgba[c] * q; } }
             if (w < 0.2f) continue; f.size = f.size / w * 2; float d2 = 0; for (int c = 0; c < 3; ++c) { f.at[c] = f.at[c] / w - cam.posAdjust[c]; f.colour[c] /= w; d2 += f.at[c] * f.at[c]; } f.far_ = d2;
-            if (d2 > 6000.0f * 6000.0f) continue; const float red[3] = { 9.0f, 3.3f, 0.8f }; for (int c = 0; c < 3; ++c) f.colour[c] *= red[c];
+            if (d2 > 6000.0f * 6000.0f) continue; const float red[3] = { 3.2f, 1.15f, 0.27f }; for (int c = 0; c < 3; ++c) f.colour[c] *= red[c];
             int at = fires; while (at > 0 && fire[at - 1].far_ > f.far_) { fire[at] = fire[at - 1]; --at; } fire[at] = f; if (fires < SmokeVolume::kFires) ++fires; continue;
         }
         for (UINT k = 0; k < s.count; ++k) {
@@ -89,7 +89,7 @@ static void SmokeDraw(void* a, void* b)
     for (int i = 0; i < fires; ++i) { float* q = v + i * 8; memcpy(q, fire[i].at, 12); q[3] = fire[i].size; memcpy(q + 4, fire[i].colour, 12); q[7] = 0; }
     { const SmokeLight& l = g_smokeLight; float* q = v + SmokeVolume::kFires * 8; for (int i = 0; i < 3; ++i) { const float mid = l.amb[3][i], z = l.amb[2][i]; q[i] = powf((std::max)(0.0f, mid + z), 2.2f); q[4 + i] = powf((std::max)(0.0f, mid - z), 2.2f); } q[3] = q[7] = 0;
       for (int k = 0; k < 8; k += 4) { const float grey = 0.3f * q[k] + 0.59f * q[k + 1] + 0.11f * q[k + 2]; for (int i = 0; i < 3; ++i) q[k + i] = grey + (q[k + i] - grey) * 0.35f; } }   // soot is grey: under the plain blue of the sky it looked like steam lit by a lamp
-    for (UINT i = 0; i < count; ++i) { const Puff& p = *smk.order[i].second; float* q = v + (SmokeVolume::kHead + i * 2) * 4; for (int c = 0; c < 3; ++c) { q[c] = p.at[c] - cam.posAdjust[c]; q[4 + c] = 0.04f + 0.36f * (std::min)(1.0f, (std::max)(0.0f, p.rgba[c])); } q[3] = p.radius; q[7] = -logf(1 - (std::min)(0.95f, p.rgba[3] * 0.7f)) * strength; }
+    for (UINT i = 0; i < count; ++i) { const Puff& p = *smk.order[i].second; float* q = v + (SmokeVolume::kHead + i * 2) * 4; for (int c = 0; c < 3; ++c) { q[c] = p.at[c] - cam.posAdjust[c]; q[4 + c] = 0.04f + 0.36f * (std::min)(1.0f, (std::max)(0.0f, p.rgba[c])); } q[3] = p.radius; float born = 1; for (int f = 0; f < fires; ++f) { float d2 = 0; for (int c = 0; c < 3; ++c) d2 += (q[c] - fire[f].at[c]) * (q[c] - fire[f].at[c]); born = (std::min)(born, sqrtf(d2) / (fire[f].size * 2.2f + 1)); } q[7] = -logf(1 - (std::min)(0.95f, p.rgba[3] * 0.7f)) * strength * (0.08f + 0.92f * born * born); }   // (a flame burns its smoke: it thickens above it)
     float c[32] = {}; memcpy(c, ray.clipToWorld, 64); const UINT size = (RenderW() & 0xffff) | (RenderH() << 16), counts = count | ((UINT)fires << 16); memcpy(&c[16], &size, 4); memcpy(&c[17], &counts, 4);
     c[18] = (float)fmod(NowMs() * 0.001 * 45, 1e5); c[19] = ray.depthMin; memcpy(&c[20], ray.toSun, 12); c[23] = (float)(g_presentIndex % 64); memcpy(&c[24], cam.posAdjust, 12); c[27] = 44; memcpy(&c[28], g_smokeLight.sun, 12);
     if (!TracePass(depth, ray, smk.pso.Get(), smk.tex12.Get(), smk.rtvHeap->GetCPUDescriptorHandleForHeapStart(), c, "smoke", &rect, 32, address)) return;

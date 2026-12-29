@@ -65,7 +65,7 @@ float4 main(float4 pos : SV_Position) : SV_Target
         if (sunny && since > 4) { lit = SunReaches(p); since = 0; }
         float up = Density(p + float3(0, 0, reach), false, unused) * reach * 2;
         float3 got = sunLight * lit * (exp(-own) * 0.8 + exp(-own * 0.25) * 0.2) + lerp(below, above, 0.35 + 0.5 * exp(-up));
-        for (uint f = 0; f < fires; ++f) { float4 a = puffs[f * 2]; float3 o = a.xyz - p; got += puffs[f * 2 + 1].rgb * (a.w * a.w / (dot(o, o) + a.w * a.w)); }
+        for (uint f = 0; f < fires; ++f) { float4 a = puffs[f * 2]; float3 o = a.xyz - p; float r2 = dot(o, o) + a.w * a.w; got += puffs[f * 2 + 1].rgb * (a.w * a.w / r2) * exp(-d * sqrt(r2) * 0.35); }   // (smoke hides the fire from itself)
         float kept = exp(-d * dt); light += through * (1 - kept) * colour * got; through *= kept;
     }
     return float4(light, 1 - through);

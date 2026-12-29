@@ -489,7 +489,13 @@ struct Context final : ID3D11DeviceContext {
 
     // ---- draws -------------------------------------------------------------------------------------------------------------
     void STDMETHODCALLTYPE Draw(UINT count, UINT start) override { if (prof) ProfDraw(count); if (PrepareDraw(false) && !(dev->objects && ObjDirect(false, count, start, 0))) rec->list->DrawInstanced(count, 1, start, 0); }
-    void STDMETHODCALLTYPE DrawIndexed(UINT count, UINT start, INT base) override { if (prof) ProfDraw(count); drawStart = start; if (PrepareDraw(true)) { if (!(dev->objects && ObjDirect(true, count, start, base))) rec->list->DrawIndexedInstanced(count, 1, start, base, 0); if (const auto f = g_cutDirect.load(std::memory_order_relaxed)) if (CutHere()) f(count, start); if (dev->maskOn.load(std::memory_order_relaxed)) MaskDraw(count, start, base, nullptr, nullptr); } }
+    void DrawIndexedInto(ID3D11RenderTargetView* to, UINT count, UINT start, INT base)   // N11_DrawInto: one draw into another target, the depth as it is
+    {
+        ID3D11RenderTargetView* was[kRtSlots] = {}; const UINT n = rtCount; for (UINT i = 0; i < n; ++i) if ((was[i] = rtv[i])) was[i]->AddRef(); ID3D11DepthStencilView* d = dsv; if (d) d->AddRef();
+        ++g_drawnInto; SetTargets(1, &to, d); DrawIndexed(count, start, base); SetTargets(n, was, d);
+        for (UINT i = 0; i < n; ++i) if (was[i]) was[i]->Release(); if (d) d->Release();
+    }
+    void STDMETHODCALLTYPE DrawIndexed(UINT count, UINT start, INT base) override { if (t_drawInto) { ID3D11RenderTargetView* const to = t_drawInto; t_drawInto = nullptr; if (rtCount) { DrawIndexedInto(to, count, start, base); return; } } if (prof) ProfDraw(count); drawStart = start; if (PrepareDraw(true)) { if (!(dev->objects && ObjDirect(true, count, start, base))) rec->list->DrawIndexedInstanced(count, 1, start, base, 0); if (const auto f = g_cutDirect.load(std::memory_order_relaxed)) if (CutHere()) f(count, start); if (dev->maskOn.load(std::memory_order_relaxed)) MaskDraw(count, start, base, nullptr, nullptr); } }
     void STDMETHODCALLTYPE DrawInstanced(UINT count, UINT instances, UINT start, UINT startInstance) override { if (prof) ProfDraw(count); if (PrepareDraw(false)) { ObjState(0, rec->list.Get()); rec->list->DrawInstanced(count, instances, start, startInstance); } }
     void STDMETHODCALLTYPE DrawIndexedInstanced(UINT count, UINT instances, UINT start, INT base, UINT startInstance) override { if (prof) ProfDraw(count); drawStart = start; if (PrepareDraw(true)) { ObjState(0, rec->list.Get()); if (const auto f = dev->objMiss.load(std::memory_order_relaxed)) if (ObjOn()) { const UINT all = count * instances; f(nullptr, static_cast<ID3D11Buffer*>(ib), 5, 1, &start, &all); } rec->list->DrawIndexedInstanced(count, instances, start, base, startInstance); } }
     void STDMETHODCALLTYPE DrawAuto() override { N11_TODO("DrawAuto"); }

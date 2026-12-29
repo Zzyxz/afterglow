@@ -10,7 +10,7 @@
 // A puff is kept with its place in the world, so the volume can be filled where the smoke is. It is called on whichever thread
 // records the draw: slots are taken with an atomic counter.
 struct Puff { float at[3], radius, rgba[4]; };
-struct PuffSystem { const void* geo; UINT first, count; unsigned short alphaFlags; bool taken; char texture[96]; };   // taken: drawn as a volume (volume.inl), its cards left out
+struct PuffSystem { const void* geo; UINT first, count; unsigned short alphaFlags; bool taken, flame; char texture[96]; };   // taken: drawn as a volume (volume.inl), its cards left out
 struct Particles {
     enum { kPuffs = 32768, kSystems = 1024 };
     Puff puff[2][kPuffs]; PuffSystem system[2][kSystems]; std::atomic<UINT> puffs[2] = {}, systems[2] = {}; UINT64 frame[2] = {}; std::mutex turn;
@@ -21,6 +21,9 @@ static Particles* ptc = nullptr;
 static std::atomic<int> g_smokeMode{ 0 }; static std::atomic<UINT64> g_smokeDrawnAt{ 0 }; static std::atomic<float> g_smokeEye[3];
 typedef void (*PackParticles_t)(unsigned count, char* geo, void* dest);
 static PackParticles_t g_packParticles = nullptr;
+static bool FireTexture(const char* texture, float* tint);   // fire/firelight.inl
+static std::atomic<ID3D11RenderTargetView*> g_fireHeat{ nullptr };   // fire/flames.inl: where the flames are drawn instead, while it colours them
+static std::atomic<long> g_fireDraws{ 0 };
 
 // The puffs of the frame being recorded; the side of the frame before is kept until the next but one starts.
 static int ParticlesSide()
@@ -63,11 +66,12 @@ static void ParticlesPacked(unsigned count, char* geo, void* dest)
     if (!ptc || !count || count > 4096) return;
     const int side = ParticlesSide(); const UINT first = ptc->puffs[side].fetch_add(count), n = ptc->systems[side].fetch_add(1);
     if (first + count > Particles::kPuffs || n >= Particles::kSystems) return;
-    PuffSystem& s = ptc->system[side][n]; s.geo = geo; s.first = first; s.count = 0; s.alphaFlags = 0; s.taken = false;
+    PuffSystem& s = ptc->system[side][n]; s.geo = geo; s.first = first; s.count = 0; s.alphaFlags = 0; s.taken = s.flame = false;
     if (!ParticlesRead(count, geo, &ptc->puff[side][first])) return;
     const char* alpha = *(const char* const*)(geo + 0x130); s.alphaFlags = alpha ? *(const unsigned short*)(alpha + 0x28) : 0;
-    ParticleTexture(geo, s.texture, sizeof s.texture); s.count = count;
+    ParticleTexture(geo, s.texture, sizeof s.texture); s.flame = FireTexture(s.texture, nullptr); s.count = count;
     if (SmokeTakes(s, &ptc->puff[side][first])) { s.taken = true; memset(dest, 0, (size_t)count * 64); }   // corners all in one place: nothing is drawn
+    else if (((s.alphaFlags >> 5) & 15) == 0 && s.flame) { if (ID3D11RenderTargetView* v = g_fireHeat.load(std::memory_order_acquire)) { N11_DrawInto(v); ++g_fireDraws; } }   // the draw of this system follows on this thread
 }
 static void ParticlesHook()   // by DllMain, before the game runs
 {

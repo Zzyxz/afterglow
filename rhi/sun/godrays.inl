@@ -202,12 +202,12 @@ static float WorldWaterLevel()   // TES::pWorldSpace->fLODWaterHeight (src\f4sta
         return z > -200000 && z < 200000 ? z : 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
-static void SmokeDraw(void* a, void* b);
+static void SmokeDraw(void* a, void* b); static void FlamesDraw(void* a, void* b);
 extern "C" __declspec(dllexport) int __cdecl F4RHI_SunGodrays(int stage, void* a, void* b)
 {
     if (stage == 1) N11_GpuProfStage("post");   // [gpu4k] F4RHI_GPUPROF: the scene is drawn, the image-space effects follow (nothing unless that switch is on)
     if (stage == 1) ReflectKeepScene(a, b);   // ray-traced reflections (rt\rt_reflect_game.inl): this is the one call the game makes after the scene is lit and before the interface
-    if (stage == 1) SmokeDraw(a, b);   // F4RHI_SMOKE (smoke\volume.inl)
+    if (stage == 1) { SmokeDraw(a, b); FlamesDraw(a, b); }   // F4RHI_SMOKE (smoke\volume.inl), F4RHI_FIRE (fire\flames.inl)
     if (!Bridged() || dv.failed || !GodraysOn()) return 0;
     if (stage == 0) {
         if (!a || !scene.ok) return 0;

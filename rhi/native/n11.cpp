@@ -230,3 +230,7 @@ extern "C" void N11_SetConstantsHook(unsigned bytes, void (*hook)(void*)) { n11:
 extern "C" void N11_SetTuning(int index, float value) { n11::Device* d = n11::g_device ? &n11::g_device->core : nullptr; if (d && d->tune.cpu && index >= 0 && index < 16) static_cast<volatile float*>(static_cast<void*>(d->tune.cpu))[index] = value; }
 extern "C" int N11_LoadStatCount() { return n11::kLsCount; }
 extern "C" void N11_SetPresentBegin(void (*begin)()) { n11::g_presentBegin = begin; }
+
+// The next indexed draw of this thread goes into this target instead of the one bound (which is bound again after it); null: takes that back.
+extern "C" void N11_DrawInto(ID3D11RenderTargetView* view) { n11::t_drawInto = view; }
+extern "C" long N11_DrawnInto() { return n11::g_drawnInto.exchange(0); }

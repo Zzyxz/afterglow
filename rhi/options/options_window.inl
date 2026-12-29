@@ -48,6 +48,8 @@ static const Place kPlaces[] = {
     { "F4RHI_AIR",                3, "Sunbeams", "F4RHI_GODRAYS&F4RHI_FOG_STYLE=0", "0.02 to 0.04 ms a frame." },
     { "F4RHI_AIR_WARM",           3, "Sunbeams", "F4RHI_GODRAYS&F4RHI_FOG_STYLE=0&F4RHI_AIR", "Free." },
     { "F4RHI_SMOKE",              3, "Smoke", "", "0.4 to 0.5 ms a frame in front of a large fire (Radeon RX 7900 XTX, 1440p)." },
+    { "F4RHI_FIRE",               3, "Fire", "", "Free." },
+    { "F4RHI_FIRE_LIGHT",         3, "Fire", "", "About as much as as many lamps." },
     { "F4RHI_FOG_FAR",            3, "Distance", "F4RHI_FOG_STYLE=0", "Free." },
     { "F4RHI_FOG_BRIGHT",         3, "Distance", "", "Free." },
     { "F4RHI_WAVES",              3, "Water and grass", "", "Not measured." },
