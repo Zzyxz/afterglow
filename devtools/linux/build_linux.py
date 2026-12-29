@@ -56,7 +56,7 @@ obj=lambda t,s:f"{out}/obj/{t.replace('/','_')}__{s.replace('/','_')}.obj"
 batch(((obj(t,s),['clang-cl',*CF,*EH(s),*D(t),f'/Fo{obj(t,s)}','--',f'{rhi}/{s}']) for t,(ss,_,_) in T_.items() for s in ss),'C++ files',12)
 # the plugin: the module's objects, its hooks into the game and F4SE's entry points
 batch([(f'{out}/obj/plugin_{f}.obj',['clang-cl',*CF,f'/Fo{out}/obj/plugin_{f}.obj','--',f'{R}/plugin/{f}.cpp']) for f in ('main','hooks','patches')],'plugin files',3)
-batch(((t,['lld-link','/nologo',*x,*L,f'/out:{out}/{t}',*[obj('f4rhi.dll' if t=='Afterglow.dll' else t,s) for s in ss],*([f'{out}/obj/plugin_{f}.obj' for f in ('main','hooks','patches')] if t=='Afterglow.dll' else []),*[l+'.lib' for l in ls]]) for t,(ss,ls,x) in list(T_.items())+[('Afterglow.dll',(T_['f4rhi.dll'][0],T_['f4rhi.dll'][1]+['gdi32'],['/dll','/errorlimit:60']))]),'links',6)
+batch(((t,['lld-link','/nologo',*x,*L,f'/out:{out}/{t}',*[obj('f4rhi.dll' if t=='Afterglow.dll' else t,s) for s in ss],*([f'{out}/obj/plugin_{f}.obj' for f in ('main','hooks','patches')] if t=='Afterglow.dll' else []),*[l+'.lib' for l in ls]]) for t,(ss,ls,x) in list(T_.items())+[('Afterglow.dll',(T_['f4rhi.dll'][0],T_['f4rhi.dll'][1]+['gdi32'],['/dll','/errorlimit:60','/map:'+out+'/Afterglow.map']))]),'links',6)
 # a pointer to the start of the module among its constants is an import that was never filled in: the call through it would crash
 import struct
 p=out+'/Afterglow.dll'

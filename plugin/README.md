@@ -26,18 +26,19 @@ Settings > Display), `Afterglow.log`, and the caches. The optional `f4rhi_grass.
 
 Mods made of game files (textures, meshes, `.esp`, `.esl`, `.esm`) are not touched by any of this. For other F4SE plugins:
 
-- Afterglow replaces the 59 game functions listed in [`functions.txt`](functions.txt). None of them is an address F4SE itself uses.
-- A plugin that hooks the start of one of them *after* Afterglow works: it is called first, then Afterglow.
-- A plugin that hooked one *before* Afterglow, or that changes code inside one, loses that change. `Afterglow.log` names the
-  address in both cases (`already changed`, `compatibility:`). Please report those.
-- Calls out of the replaced functions go to the game's own functions, so hooks on those keep working.
+- Afterglow hooks the game at the 109 places listed in [`sites.txt`](sites.txt): some at the start of a function, some at one call or
+  instruction inside. The game's own functions keep running, so other plugins' hooks on them and on what they call keep working.
+- Before a place is touched, the game's code there is compared with a checksum. If another plugin changed it first, a hook at the start of a
+  function or on a call is chained (both run); any other place is left alone together with the rest of its group, and that one feature is off.
+- `Afterglow.log` names every such place (`plugin:`, `compatibility:`). Please report those.
+- To find out whether Afterglow is at fault, single groups can be left out: the environment variable `AFTERGLOW_HOOKS_OFF=lights,packets`.
 - ENB and ReShade replace the game's Direct3D 11, which Afterglow draws through Direct3D 12. They are untested and are not expected to work.
   Other mods that change the renderer (upscalers, frame generation, ray tracing) do the same job: use one of them.
 
 ## How it is made
 
-`game_code.py` takes our versions of those functions from `src/`, compiles each with clang, and turns every name of the game they use into an
-entry of a table of offsets. `main.cpp` fills the table in when F4SE loads the plugin and writes a five-byte jump at the start of each
-function. The renderer (`rhi/`) is linked into the same DLL. Build: [`devtools/linux/README.md`](../devtools/linux/README.md).
+`sites.txt` lists the places; `sites.py <your Fallout4.exe>` measures them (length, checksum) into `sites.inc`, which holds no bytes of the
+game. `hooks.cpp` puts a jump there when F4SE loads the plugin, and `patches*.cpp/.inl` is what runs. The renderer (`rhi/`) is linked into the
+same DLL. Build: [`devtools/linux/README.md`](../devtools/linux/README.md).
 
-The built DLL contains code compiled from the decompiled game. Treat it like the rebuilt program before it: for your own machine only.
+Nothing under `src/` (the decompiled game) is compiled into the DLL.

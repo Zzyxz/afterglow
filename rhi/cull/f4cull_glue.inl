@@ -175,6 +175,7 @@ __declspec(dllexport) unsigned __cdecl F4RHI_CullBatch(const F4CullBatch* b)
 __declspec(dllexport) void __cdecl F4RHI_CullEnd(void) { if (cullglue::inited) f4cull::Restore(); }
 __declspec(dllexport) void __cdecl F4RHI_CullMark(unsigned what)
 {
+    if (what == 1) g_worldLitAt = g_presentIndex;
     if (what == 1) N11_GpuProfStage("lights");   // [gpu4k] F4RHI_GPUPROF: the deferred lights start here (nothing unless that switch is on)
     if (what != 1 || !cullglue::inited || cullglue::at != 0) return;
     cullglue::ResolveNow(g_presentIndex, true);

@@ -1,7 +1,7 @@
 #!/bin/bash
 # package.sh [SDK]: rhi/out/Afterglow.dll as an archive a mod manager installs (its top folder is the game's Data) -> rhi/out/Afterglow.zip
 # SDK: the folder of AMD's FSR SDK; its signed FSR files are then put in with AMD's licence, which allows that.
-# For your own machine: the DLL holds compiled game code (plugin/README.md).
+# What the DLL holds: plugin/README.md, LICENSE-f4rhi.md
 cd "$(dirname "$(realpath "$0")")/.." || exit 1
 [ -f rhi/out/Afterglow.dll ] || { echo "build it first: devtools/linux/README.md"; exit 1; }
 rm -rf rhi/out/pack rhi/out/Afterglow.zip; P=rhi/out/pack/F4SE/Plugins; mkdir -p $P/Afterglow

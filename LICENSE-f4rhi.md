@@ -50,12 +50,13 @@ Read this before relying on the licence above. It says what that licence does no
    where they are meant to. The tables `rhi\lighting\ggx_originals.tsv`, `variants.tsv`, `composite_variants.tsv` and
    `devtools\shaders\names\*.json` hold identifiers, hashes, sizes and constant names of the game's shaders. None of
    these files contains the game's shader bytecode or decompiler output. To the extent they describe the game's
-   shaders, paragraph 2 applies to them as it does to `src\`.
+   shaders, paragraph 2 applies to them as it does to `src\`. Of these, only the two shaders of `hdr_shaders.h` are in the
+   plugin `Afterglow.dll`; nothing of `src\` is compiled into it.
 
 4. **Nothing of the game is included, and nothing third-party.** This tree holds no game file, no executable, no
    shader bytecode, and no file of any SDK. To build or run anything, the reader must obtain under their own
    licences: a legally owned copy of Fallout 4; Microsoft's compilers and Windows SDK; NVIDIA's DLSS SDK (including
-   `nvngx_dlss.dll` and `nvngx_dlssd.dll`) and, optionally, NvAPI, NRD and MathLib; AMD's FSR SDK and its DLLs. The executable a builder makes
+   `nvngx_dlss.dll` and `nvngx_dlssd.dll`) and, optionally, NvAPI, NRD and MathLib; AMD's FSR SDK and its DLLs. A rebuilt executable (upstream's way)
    contains the game's code and must never be shared. The f4_decomp_exe tools are a separate project under their own
    terms and are not part of this tree.
 

@@ -249,8 +249,9 @@ lists every path).
 On Linux, in a container: [`devtools/linux/README.md`](devtools/linux/README.md). It needs Microsoft's C++ and Windows SDK headers and libraries, dxc and
 AMD's FSR SDK, each from its owner, and no game file. The result is `rhi/out/Afterglow.dll`. A Windows build of the plugin does not exist yet.
 
-> [!CAUTION]
-> The built plugin contains code compiled from the decompiled game: **keep it to yourself.**
+> [!NOTE]
+> The plugin hooks the game's own functions in memory; nothing of the decompiled game is compiled into it any more. Two small HDR shaders in it
+> were written after the game's tone mapping ([`LICENSE-f4rhi.md`](LICENSE-f4rhi.md), paragraph 3).
 
 ### Install
 

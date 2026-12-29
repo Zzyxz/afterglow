@@ -1433,6 +1433,7 @@ struct Scene {
 };
 static Scene scene;
 static double g_worldInViewMs = 0;      // when the draw count (over 1200 a frame) or the ray tracing scene (300 objects) first said the world is on screen (0: not yet); tests only
+static std::atomic<UINT64> g_worldLitAt{ ~0ull / 2 };   // the present before which the game last lit its world (F4RHI_CullMark(1))
 static UINT64 g_presentIndex = 0;        // counts the game's Present calls
 static int g_viewOn = 0;                 // the debug view shown at Present (0 none)
 
@@ -7573,7 +7574,8 @@ static void LowLatencyInit()
 static void LowLatencyStart()
 {
 #ifdef F4_ANTILAG2
-    if (lowLat.Driver()) { const bool on = lowLat.on; if (on || lowLat.told) AMD::AntiLag2DX12::Update(&g_antiLag, on, 0); lowLat.told = on; }
+    // Only while the world is drawn: in the menus, at some 2,000 frames a second, vkd3d-proton's Present waited for ever in about one start of eight (never without).
+    if (lowLat.Driver()) { const bool on = lowLat.on && g_presentIndex - g_worldLitAt.load() <= 2; if (on || lowLat.told) AMD::AntiLag2DX12::Update(&g_antiLag, on, 0); lowLat.told = on; }
 #endif
     if (lowLat.kind == LowLatency::XELL) { const bool on = lowLat.on; if (on != lowLat.told) { f4xell::SetMode(on); lowLat.told = on; } f4xell::FrameStart(); }
 }
