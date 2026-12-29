@@ -312,7 +312,7 @@ __declspec(noinline) inline void Context::BindTables(Stage s, UINT rootBase)
         for (UINT i = 0; i < in.srvCount; ++i) {
             ShaderResourceView* v = (in.srvMask >> i & 1) ? st.srv[i] : nullptr; bool use = v != nullptr;
             if (use && !compute && HazardWithOutputs(v)) use = false;
-            if (use && compute) for (UnorderedAccessView* u : csUav) if (u && u->core == v->core) { use = false; break; }
+            if (use && compute) for (UnorderedAccessView* u : csUav) if (u && u->core == v->core && Overlap(u->range, v->range)) { use = false; break; }   // the same mip, not the same texture: the game builds a depth pyramid by reading one level and writing the next
             src[i] = use ? v->handle : dev->nullSrv[in.srvDim[i] < 12 ? in.srvDim[i] : D3D12_SRV_DIMENSION_TEXTURE2D];
         }
         dev->d12->CopyDescriptors(1, &cpu, &in.srvCount, in.srvCount, src, nullptr, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
@@ -448,7 +448,7 @@ inline void Context::PrepareCompute()
     for (UINT i = 0; i < in.uavCount && i < kUavSlots; ++i) if (UnorderedAccessView* u = csUav[i]) { Require(&u->core->r, u->range, u->core, D3D12_RESOURCE_STATE_UNORDERED_ACCESS); if (u->counter.res) RequireAll(&u->counter, D3D12_RESOURCE_STATE_UNORDERED_ACCESS); writes = true; }
     if (writes) { D3D12_RESOURCE_BARRIER b = {}; b.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV; list->ResourceBarrier(1, &b); }   // Direct3D 11 runs dispatches in order: this one sees what the last one wrote
     UINT64 m = in.srvMask;
-    for (UINT i = 0; m; ++i, m >>= 1) if ((m & 1) && st.srv[i]) { bool written = false; for (UnorderedAccessView* u : csUav) if (u && u->core == st.srv[i]->core) written = true; if (!written) Require(&st.srv[i]->core->r, st.srv[i]->range, st.srv[i]->core, ReadStateOf(st.srv[i]->core)); }
+    for (UINT i = 0; m; ++i, m >>= 1) if ((m & 1) && st.srv[i]) { bool written = false; for (UnorderedAccessView* u : csUav) if (u && u->core == st.srv[i]->core && Overlap(u->range, st.srv[i]->range)) written = true; if (!written) Require(&st.srv[i]->core->r, st.srv[i]->range, st.srv[i]->core, ReadStateOf(st.srv[i]->core)); }
     for (UINT i = 0; i < in.cbCount; ++i) if (st.cb[i] && st.cb[i]->kind == Buffer::kGpu) RequireAll(&st.cb[i]->core.r, kBufferRead);
     ComputeShader* cs = static_cast<ComputeShader*>(static_cast<ID3D11ComputeShader*>(st.shaderObject));
     ID3D12PipelineState* p;

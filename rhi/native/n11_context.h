@@ -375,7 +375,7 @@ struct Context final : ID3D11DeviceContext {
 
     void SetCounter(UnorderedAccessView* u, UINT value);   // the hidden count of an append / consume / counter view
     void STDMETHODCALLTYPE CSSetUnorderedAccessViews(UINT start, UINT n, ID3D11UnorderedAccessView* const* v, const UINT* counts) override
-    { for (UINT i = 0; i < n && start + i < kUavSlots; ++i) { auto* x = v ? static_cast<UnorderedAccessView*>(v[i]) : nullptr; if (csUav[start + i] != x) { Assign(csUav[start + i], x); dirtyUav = true; } if (x && counts && counts[i] != ~0u) SetCounter(x, counts[i]); } }
+    { for (UINT i = 0; i < n && start + i < kUavSlots; ++i) { auto* x = v ? static_cast<UnorderedAccessView*>(v[i]) : nullptr; if (csUav[start + i] != x) { Assign(csUav[start + i], x); dirtyUav = true; stage[kCS].dirtySrv = true;   /* a view this one kept from being read may be read now, and the other way round */ } if (x && counts && counts[i] != ~0u) SetCounter(x, counts[i]); } }
     void STDMETHODCALLTYPE CSGetUnorderedAccessViews(UINT start, UINT n, ID3D11UnorderedAccessView** o) override { for (UINT i = 0; i < n; ++i) { o[i] = start + i < kUavSlots ? csUav[start + i] : nullptr; if (o[i]) o[i]->AddRef(); } }
 
     void STDMETHODCALLTYPE IASetInputLayout(ID3D11InputLayout* l) override { auto* x = static_cast<InputLayout*>(l); if (layout != x) { Assign(layout, x); dirtyPipeline = true; } }
