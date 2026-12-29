@@ -66,12 +66,14 @@ What Afterglow adds so far:
 | Area | What it does |
 |---|---|
 | **Lighting** | ReSTIR indirect light, extra light bounces and ray-traced reflections with much less noise. |
-| **Volumetric smoke** | Smoke from fires has depth and is lit by ray-traced sunlight and by the fire. Its own toggle in Settings > Display. [How it works](docs/port/smoke.md) |
+| **Volumetric smoke** | Smoke from fires has depth and is lit by ray-traced sunlight and by the fire. Its own toggle in the options window. [How it works](docs/port/smoke.md) |
 | **Shade sliders** | "Bounced light strength" and "Shade brightness" set how dark shaded streets are, while playing. |
 | **Smoother frames** | Scene building off the main thread, steadier shadows and a video memory limit, from Fallout4-RT 1.2. |
+| **Metal** | Bare metal can reflect like metal, told apart from paint, rust and wood by the game's own material files. Off at first. From Fallout4-RT 1.3. [How it works](docs/port/materials.md) |
+| **Upscale before effects** | FSR or DLSS can work on the scene's own light, before bloom and tone map. Off at first. From Fallout4-RT 1.3. |
 | **Frame generation** | AMD FSR, or NVIDIA DLSS on RTX 40 and newer when the build includes NVIDIA's SDK. Output is held just under the display's refresh rate. |
 | **Low latency** | AMD Anti-Lag 2, NVIDIA Reflex (needs NVIDIA's SDK in the build) or Intel XeLL, by graphics card. |
-| **Settings** | Frame generation and low latency are both toggles in the game's own Settings > Display and switch while playing. |
+| **Settings** | A window of its own with six pages: Settings > Display > Afterglow options, or F10 while playing. It says what each setting does and costs. |
 | **High frame rates** | Game speed and jump height no longer change with the frame rate. |
 | **Script extender** | An F4SE plugin: the game's program file stays as it is, and other F4SE plugins load beside it. [With other mods](plugin/README.md#with-other-mods) |
 | **Card setup** | [`tools/get-gpu-files.sh`](tools/get-gpu-files.sh) finds the graphics card (Linux) and fetches the files its maker publishes for it. |
@@ -190,7 +192,7 @@ unchanged game together with our versions of 59 game functions. On top of that:
   cache, shorter loads;
 - fixes for running above 60 frames a second and under a render scale (timer, loading screens, Pip-Boy, pause menu,
   VATS, sun glare);
-- our settings as rows in the game's own Settings > Display menu.
+- three rows of ours in the game's own Settings > Display menu; the third opens the options window.
 
 ### Documentation
 
@@ -274,7 +276,7 @@ Start the game with `f4se_loader.exe` (or from your mod manager). Nothing has to
 configuration (native Direct3D 12, ray-traced shadows and lights, DLSS quality with Ray Reconstruction or, without DLSS, FSR quality, HDR where the
 display has it on, Reflex). Ray-traced reflections are off; the Display row "Reflections" switches them on.
 
-- **Settings > Display** in the game shows our rows. Rows marked "(restart)" take effect at the next start. Choices
+- **Settings > Display** in the game shows three rows of ours; "Afterglow options" (or F10 while playing) opens the window with all of them. Rows marked "(restart)" take effect at the next start. Choices
   are saved in `Data\F4SE\Plugins\Afterglow\Afterglow.ini`; delete the file to return to the defaults.
 - Every setting is also an environment variable of the same name (`F4RHI_DLSS=balanced`), which wins over the file.
   [`docs\port\release_defaults.md`](docs/port/release_defaults.md) lists the defaults; [`docs\port\integration_switches.md`](docs/port/integration_switches.md) and section 4 of
@@ -312,7 +314,7 @@ need an NVIDIA card; some need files made from your game data in `.local\`.
 ## Credits
 
 - [theSchizz92/Fallout4-RT](https://github.com/theSchizz92/Fallout4-RT), by theSchizz92 and the f4rhi contributors: the
-  Direct3D 12 renderer, the ray tracing and everything else this version starts from, up to version 1.2.
+  Direct3D 12 renderer, the ray tracing and everything else this version starts from, up to version 1.3.
 - [momusdigital/f4_decomp](https://github.com/momusdigital/f4_decomp), by momusdigital and the contributors named in
   [`CREDITS.md`](CREDITS.md): the decompiled source.
 - StarMrGamer: the idea of one shared ray query for all rays of a shader (Fallout4-RT 1.3), used here in our own form.

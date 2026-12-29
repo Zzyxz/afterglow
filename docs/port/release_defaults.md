@@ -1,10 +1,10 @@
 # Release defaults: the play configuration without a batch file
 
-> **Afterglow** (after the merge of Fallout4-RT 1.2) keeps its own look where the tables below give 1.2's: `F4RHI_GI_SUNSCALE` 1, `F4RHI_GI_SHADE` 0,
+> **Afterglow** (after the merge of Fallout4-RT 1.3) keeps its own look where the tables below give Fallout4-RT's: `F4RHI_GI_SUNSCALE` 1, `F4RHI_GI_SHADE` 0,
 > `F4RHI_GI_COLOUR` 100, `F4RHI_FAR_COLOUR` 1, `F4RHI_AIR` 0 (no ground fog), `F4RHI_FOG_FAR` 0.12. `F4RHI_SMOKE` is 1 ([smoke.md](smoke.md)).
-> The upscalers are DLSS and FSR ([fsr.md](fsr.md)); XeSS and `rhi/upscale` of 1.2 are not taken over.
+> The upscalers are DLSS and FSR ([fsr.md](fsr.md)); XeSS and `rhi/upscale` of Fallout4-RT are not taken over. Fallout Classic's rows are not offered in menus.
 
-State: version 1.2.
+State: version 1.3.
 
 ## 1. What it is
 
@@ -93,7 +93,7 @@ All read through `f4opt::Env` (directly or by `EnvIs`).
 | `F4RHI_UPSCALER` | `auto` | `auto` (DLSS where it runs, else FSR: `fsr.md`) |
 | `F4RHI_DLSS` | 0 | `quality` |
 | `F4RHI_DLSS_RR` | 0 | 1 |
-| `F4RHI_HDR` | 0 | 1 |
+| `F4RHI_HDR` | 0 | 1 (menu: "HDR output") |
 | `F4RHI_SHADOWS` | 0 | 1 |
 | `F4RHI_SOFTSHADOWS` | 0 | 1 |
 | `F4RHI_SUNCASCADES` | 0 | 95 |
@@ -127,9 +127,12 @@ All read through `f4opt::Env` (directly or by `EnvIs`).
 | `F4RHI_PLACED` | 0 | 2 |
 | `F4RHI_LOADHOLD` | 0 | 5 |
 | `F4RHI_LOADSCALE`, `F4RHI_PIPBOYSCALE`, `F4RHI_POSTSCALE`, `F4RHI_FLARESCALE` | 0 | 1 |
+| `F4RHI_COUNTER` | 0 | 0; 1 for a start in Fallout Classic (menu: "Frame counter") |
 
-Left at the code's defaults: `F4RHI_RTREFLECT` (0: reflections are shelved, `CHANGES.md` 3.7; the Display menu
-still offers Off / On / Lite (metal), and no companion switch of the lite profile is or was in either list),
+Left at the code's defaults: `F4RHI_METAL` (0) and `F4RHI_RTREFLECT` (0; the menu offers Off / On / Lite / Metal), so metal and its
+reflections are off until they are switched on (`CHANGES.md` 3.2 and 3.7), `F4RHI_RTREFLECT_RAYS` (1: a ray for every pixel),
+`F4RHI_DLSS_HDR` (0; the row "Upscale before effects"),
+`F4RHI_CLASSIC` (0: Fallout Classic is off) and the options that belong to it,
 `F4RHI_CASTER_RANGE` (10000), `F4RHI_PLAYERSHADOW`, `F4RHI_AO`, `F4RHI_RTTRANSMIT`, `F4RHI_FPSCAP`, `F4RHI_REFLEXFPS`, the HDR paper-white and peak
 sliders.
 
@@ -140,11 +143,12 @@ Also off and in neither list: `F4RHI_DLSS_RR_FIREFLY`, `F4RHI_DLSS_RR_KNEE`, `F4
 
 On without being in either list, because the code's own default is on: `F4RHI_SCENEEARLY`, `F4RHI_SCENEDEFER`, `F4RHI_FEEDLATE`, `F4RHI_SCENEHOLD`,
 `F4RHI_SKINFEED`, `F4RHI_GODRAYS_JITTER`, `F4RHI_GODRAYS_KEEP` (16), `F4RHI_GODRAYS_LONE`, `F4RHI_GODRAYS_EDGES`, `F4RHI_DITHER`, `F4RHI_READMS` (1),
-`F4RHI_UPSCALER` (`dlss`). Each is set to 0 (the upscaler: to another name) to change it.
+`F4RHI_UPSCALER` (`dlss`), `F4RHI_OPTIONS_WINDOW` (since 1.3). Each is set to 0 (the upscaler: to another name) to change it.
 
-The table has 53 rows; 39 of them are handed to the game's Settings > Display menu, in the order of `f4opt::MenuOrder`. The row "Ambient occlusion
-(ray-traced)" is `F4RHI_AO`; "Contact shadows" is `F4RHI_CONTACTSHADOWS`. The GGX row offers Off and On in the menu;
-its third value (`F4RHI_GGX=2`, a comparison mode for development) can only be set by hand.
+The table has 63 rows. 43 of them stand in the options window, on the pages that `rhi\options\options_window.inl` lists; with
+`F4RHI_OPTIONS_WINDOW=0`, an environment variable, the same 43 are rows of the game's Settings > Display, in the order of `f4opt::MenuOrder`. Five more, for
+Fallout Classic, are rows of Settings > Gameplay. The others have no row and are lines of `f4rhi.ini`. The row "Ray-traced ambient occlusion" is `F4RHI_AO`;
+"Contact shadows" is `F4RHI_CONTACTSHADOWS`. The third value of `F4RHI_GGX` (2, a comparison mode for development) can only be set by hand.
 
 ### 2.3 Diagnostics: all off
 
