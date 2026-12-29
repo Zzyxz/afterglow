@@ -34,9 +34,9 @@ An ongoing modernisation of Fallout 4 (PC, 1.10.163): ray-traced lighting, frame
 
 ## Side by side
 
-<p align="center"><a href="https://github.com/local-ai-demon/afterglow/releases/download/comparison-video-1/afterglow-comparison.mp4"><img src="docs/images/comparison_preview.webp" alt="The same walk through Boston: vanilla on the left, Afterglow on the right" width="100%"></a></p>
+<p align="center"><a href="https://www.youtube.com/watch?v=wFfktHabR2Q"><img src="docs/images/comparison_preview.webp" alt="The same walk through Boston: vanilla on the left, Afterglow on the right" width="100%"></a></p>
 
-<p align="center"><b><a href="https://github.com/local-ai-demon/afterglow/releases/download/comparison-video-1/afterglow-comparison.mp4">Watch the full video</a></b><br><sub>81 seconds, 1440p, 79 MB. Vanilla on the left, Afterglow on the right. <a href="docs/images/afterglow_comparison.jpg">Still picture</a></sub></p>
+<p align="center"><b><a href="https://www.youtube.com/watch?v=wFfktHabR2Q">Watch the full video on YouTube</a></b><br><sub>In 4K at 60 fps. Vanilla on the left, Afterglow on the right. <a href="docs/images/afterglow_comparison.jpg">Still picture</a></sub></p>
 
 The same 70-second walk through Boston. Averages:
 
@@ -53,8 +53,8 @@ The same 70-second walk through Boston. Averages:
 <sub>Radeon RX 7900 XTX, Core i9-13900KF, Linux with Proton. Afterglow uses FSR 4 upscaling (Quality), FSR frame generation and
 Anti-Lag 2 here. Latency is the time from the start of a frame, when input is read, to the finished picture, without mouse and
 monitor: ray tracing and frame generation both add to it. The vanilla side also has the game speed and loading fixes, so that the
-two walks match. One run each, characters frozen, nothing recorded: recording costs frame rate, so the numbers in the 1440p video
-above, measured while it was recorded, are 7 to 15% lower. Measured before volumetric smoke was added.</sub>
+two walks match. One run each, characters frozen, nothing recorded; the live numbers in the video
+come from these 4K runs. Measured before volumetric smoke was added.</sub>
 
 ## Features
 
