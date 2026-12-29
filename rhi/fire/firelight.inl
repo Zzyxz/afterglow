@@ -9,7 +9,9 @@
 // wall: a large fire that vanishes from one frame to the next is kept for a while, one that shrank first is not).
 struct FireLights {
     enum { kMost = 24 };
-    struct Fire { float at[3], area, now, tint[3], level; UINT64 seen, lampAt, first; UINT id; bool out; };
+    struct Fire { float at[3], area, now, tint[3], level; UINT64 seen, lampAt, first; UINT id; bool out; double born, last; float most; };   // born, last: when it was first and last drawn, ms; most: its largest area
+    // An explosion: large and only just there. It flashes at once, reaches far, does not wait for the game's lamp to go, and is over when its fire is.
+    static bool Blast(const Fire& f) { return f.most > 9000 && f.last - f.born < 2500; }
     std::vector<Fire> fires; UINT64 built = 0, said = 0; UINT nextId = 1; float strength = 1; UINT64 readAt = 0; double last = 0; int shown = 0;
 };
 static FireLights firel;
@@ -41,8 +43,8 @@ static void FireLightsBuild(const float* eyeWorld)
     for (FireLights::Fire& f : firel.fires) f.now = 0;
     for (const Group& g : groups) {
         FireLights::Fire* best = nullptr; float near2 = 160.0f * 160.0f; for (FireLights::Fire& f : firel.fires) { if (f.seen == now) continue; float d2 = 0; for (int c = 0; c < 3; ++c) d2 += (f.at[c] - g.at[c]) * (f.at[c] - g.at[c]); if (d2 < near2) { near2 = d2; best = &f; } }
-        if (!best) { FireLights::Fire f = {}; memcpy(f.at, g.at, 12); f.area = g.area; f.first = now; f.id = firel.nextId++; f.tint[0] = 1; f.tint[1] = 0.40f; f.tint[2] = 0.11f; firel.fires.push_back(f); best = &firel.fires.back(); }
-        best->seen = now; best->out = false; best->now = g.area; for (int c = 0; c < 3; ++c) best->at[c] += (g.at[c] - best->at[c]) * Toward(0.12f); best->area += (g.area - best->area) * Toward(g.area > best->area ? 0.05f : 0.6f);
+        if (!best) { FireLights::Fire f = {}; memcpy(f.at, g.at, 12); f.area = g.area; f.first = now; f.born = t; f.level = g.area > 9000 ? 1.0f : 0.0f; f.id = firel.nextId++; f.tint[0] = 1; f.tint[1] = 0.40f; f.tint[2] = 0.11f; firel.fires.push_back(f); best = &firel.fires.back(); }
+        best->seen = now; best->last = t; best->most = (std::max)(best->most, g.area); best->out = false; best->now = g.area; for (int c = 0; c < 3; ++c) best->at[c] += (g.at[c] - best->at[c]) * Toward(0.12f); best->area += (g.area - best->area) * Toward(g.area > best->area ? 0.05f : 0.6f);
     }
     // out of the picture, or out?
     CameraRead cam = {}; CameraPick pick = {}; float c2w[16]; double m44[16], w2c[16]; bool view = ReadCameraCache(&cam, &pick) && ClipToWorld(cam.viewProj, cam.viewDir, c2w, nullptr);
@@ -51,11 +53,12 @@ static void FireLightsBuild(const float* eyeWorld)
         FireLights::Fire& f = *it; const UINT64 gone = now - f.seen; float want = 1; float d2 = 0; for (int c = 0; c < 3; ++c) d2 += (f.at[c] - eyeWorld[c]) * (f.at[c] - eyeWorld[c]);
         if (gone > 2) {
             bool inside = false; if (view) { double r[4] = {}; for (int y = 0; y < 4; ++y) for (int x = 0; x < 4; ++x) r[y] += w2c[y * 4 + x] * (x < 3 ? f.at[x] - cam.posAdjust[x] : 1.0); inside = r[3] > 1 && fabs(r[0]) < r[3] * 0.9 && fabs(r[1]) < r[3] * 0.9; }
+            const bool brief = f.last - f.born < 2500; if (brief && (inside || FireLights::Blast(f))) { f.out = true; f.area = (std::min)(f.area, 600.0f); }   // (not kept as a fire behind a wall would be)
             if (inside && !f.out && gone > 20) f.out = true; if (f.out && !(f.area > 600 && gone < 900)) want = 0; if (!f.out && gone > 60 * 120) want = 0;
         }
-        if (d2 > 6000.0f * 6000.0f) want = 0; if (f.lampAt && now - f.lampAt < 300) want = 0;
-        f.level += (want - f.level) * Toward(want > f.level ? 0.15f : 0.35f);
-        if ((want == 0 && f.level < 0.01f && gone > 2 && !(f.lampAt && now - f.lampAt < 300)) || gone > 60 * 180) it = firel.fires.erase(it); else ++it;
+        if (d2 > 6000.0f * 6000.0f) want = 0; if (f.lampAt && now - f.lampAt < 300 && !FireLights::Blast(f)) want = 0;
+        f.level += (want - f.level) * Toward(want > f.level ? 0.15f : FireLights::Blast(f) ? 0.09f : 0.35f);
+        if ((want == 0 && f.level < 0.01f && gone > 2 && !(f.lampAt && now - f.lampAt < 300)) || gone > 60 * 180) { if (FireLights::Blast(f)) { static int said = 0; if (said++ < 40) Log("fire: a blast, area %.0f at most, for %.2f s", f.most, (f.last - f.born) * 0.001); } it = firel.fires.erase(it); } else ++it;
     }
     if (firel.fires.size() > FireLights::kMost) std::nth_element(firel.fires.begin(), firel.fires.begin() + FireLights::kMost, firel.fires.end(), [&](const FireLights::Fire& a, const FireLights::Fire& b) { float x = 0, y = 0; for (int c = 0; c < 3; ++c) { x += (a.at[c] - eyeWorld[c]) * (a.at[c] - eyeWorld[c]); y += (b.at[c] - eyeWorld[c]) * (b.at[c] - eyeWorld[c]); } return x / (a.area + 1) < y / (b.area + 1); });
 }
@@ -64,7 +67,7 @@ static UINT FireLightsAppend(rtp::Light* lights, UINT n, UINT room, const float*
 {
     FireLightsBuild(eyeWorld); const UINT64 now = g_presentIndex + 1; const UINT game = n; int shown = 0;
     for (size_t i = 0; i < firel.fires.size() && i < FireLights::kMost && n < room; ++i) {
-        FireLights::Fire& f = firel.fires[i]; const float size = sqrtf(f.area), reach = (std::min)(1700.0f, (std::max)(140.0f, size * 8.5f));
+        FireLights::Fire& f = firel.fires[i]; const float size = sqrtf(f.area), reach = (std::min)(FireLights::Blast(f) ? 3200.0f : 1700.0f, (std::max)(140.0f, size * 8.5f));
         for (UINT k = 0; k < game; ++k) {   // has it a lamp of the game's?
             const rtp::Light& l = lights[k]; float d2 = 0; for (int c = 0; c < 3; ++c) { const float d = l.pos[c] + posAdjust[c] - f.at[c]; d2 += d * d; } const float near_ = 90 + size * 1.5f;
             if (d2 < near_ * near_ && l.radius > reach * 0.35f && l.color[0] > 0.02f && l.color[0] > l.color[2] * 1.15f) { f.lampAt = now; break; } }

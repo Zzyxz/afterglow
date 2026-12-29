@@ -5,8 +5,8 @@ edited: the changes are made in memory each time the game starts, and are gone w
 
 ## Needs
 
-- Fallout 4 **1.10.163**. On any other version the plugin declines to load, and `f4se.log` says so.
-- **F4SE 0.6.23**, the version for that game.
+- Fallout 4 **1.10.163** with **F4SE 0.6.23**, or Fallout 4 **1.11.240** (Steam) with **F4SE 0.7.9**. One DLL serves both. On any other
+  version the plugin declines to load, and `f4se.log` says so. (Releases up to 0.2.0-beta: 1.10.163 only.)
 - A graphics card with DXR 1.1 for the ray tracing.
 
 ## Install
@@ -26,7 +26,7 @@ Settings > Display), `Afterglow.log`, and the caches. The optional `f4rhi_grass.
 
 Mods made of game files (textures, meshes, `.esp`, `.esl`, `.esm`) are not touched by any of this. For other F4SE plugins:
 
-- Afterglow hooks the game at the 110 places listed in [`sites.txt`](sites.txt): some at the start of a function, some at one call or
+- Afterglow hooks the game at the 110 places listed in [`sites.txt`](sites.txt) (113 in 1.11.240, [`sites_240.txt`](sites_240.txt)): some at the start of a function, some at one call or
   instruction inside. The game's own functions keep running, so other plugins' hooks on them and on what they call keep working.
 - Before a place is touched, the game's code there is compared with a checksum. If another plugin changed it first, a hook at the start of a
   function or on a call is chained (both run); any other place is left alone together with the rest of its group, and that one feature is off.

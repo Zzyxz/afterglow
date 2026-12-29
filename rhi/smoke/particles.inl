@@ -10,7 +10,7 @@
 // A puff is kept with its place in the world, so the volume can be filled where the smoke is. It is called on whichever thread
 // records the draw: slots are taken with an atomic counter.
 struct Puff { float at[3], radius, rgba[4]; };
-struct PuffSystem { const void* geo; UINT first, count; unsigned short alphaFlags; bool taken, flame; char texture[96]; };   // taken: drawn as a volume (volume.inl), its cards left out
+struct PuffSystem { const void* geo; UINT first, count; unsigned short alphaFlags; bool taken, flame; char texture[96], palette[96]; };   // taken: drawn as a volume (volume.inl), its cards left out
 struct Particles {
     enum { kPuffs = 32768, kSystems = 1024 };
     Puff puff[2][kPuffs]; PuffSystem system[2][kSystems]; std::atomic<UINT> puffs[2] = {}, systems[2] = {}; UINT64 frame[2] = {}; std::mutex turn;
@@ -32,12 +32,12 @@ static int ParticlesSide()
     if (ptc->frame[side] != f) { std::lock_guard<std::mutex> hold(ptc->turn); if (ptc->frame[side] != f) { ptc->puffs[side] = 0; ptc->systems[side] = 0; ptc->frame[side] = f; } }
     return side;
 }
-static void ParticleTexture(const char* geo, char* name, size_t size)   // the effect material's base texture by its name; "" when it cannot be read
+static void ParticleTexture(const char* geo, char* name, size_t size, size_t at = 0x58)   // the effect material's base texture by its name; "" when it cannot be read
 {
     *name = 0;
     __try {
         const char* prop = *(const char* const*)(geo + 0x138); if (!prop || *(const char* const*)prop != g_effectPropertyVtable) return;
-        const char* mat = *(const char* const*)(prop + 0x58), *tex = mat ? *(const char* const*)(mat + 0x58) : nullptr, *entry = tex ? *(const char* const*)(tex + 0x10) : nullptr; if (!entry) return;
+        const char* mat = *(const char* const*)(prop + 0x58), *tex = mat ? *(const char* const*)(mat + at) : nullptr, *entry = tex ? *(const char* const*)(tex + 0x10) : nullptr; if (!entry) return;
         const char* s = entry + 0x18; size_t i = 0;   // BSFixedString's entry: the text behind a head of 0x18 bytes
         for (; i + 1 < size && s[i] >= 32 && s[i] < 127; ++i) name[i] = s[i]; name[i] = 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) { *name = 0; }
@@ -57,6 +57,7 @@ static bool SmokeTakes(const PuffSystem& s, const Puff* p)   // smoke and steam 
 {
     if (((s.alphaFlags >> 5) & 15) != 7 || g_presentIndex + 1 - g_smokeDrawnAt.load() > 2 || !g_smokeMode.load()) return false;
     char low[96]; size_t i = 0; for (; s.texture[i]; ++i) low[i] = (char)tolower((unsigned char)s.texture[i]); low[i] = 0; if (!strstr(low, "smoke") && !strstr(low, "steam")) return false;
+    { char pal[96]; for (i = 0; s.palette[i]; ++i) pal[i] = (char)tolower((unsigned char)s.palette[i]); pal[i] = 0; const char* n = strrchr(pal, '\\'); n = n ? n + 1 : pal; if (strstr(n, "fire") || strstr(n, "nuke")) return false; }   // the smoke of a fireball glows through its colour table: a volume would make it dark
     float large = 0, near2 = 1e30f; for (UINT k = 0; k < s.count; ++k) { if (p[k].radius > large) large = p[k].radius; float d2 = 0; for (int c = 0; c < 3; ++c) { const float d = p[k].at[c] - g_smokeEye[c].load(std::memory_order_relaxed); d2 += d * d; } if (d2 < near2) near2 = d2; }
     return large >= 20 && near2 < 9000.0f * 9000.0f;
 }
@@ -69,7 +70,7 @@ static void ParticlesPacked(unsigned count, char* geo, void* dest)
     PuffSystem& s = ptc->system[side][n]; s.geo = geo; s.first = first; s.count = 0; s.alphaFlags = 0; s.taken = s.flame = false;
     if (!ParticlesRead(count, geo, &ptc->puff[side][first])) return;
     const char* alpha = *(const char* const*)(geo + 0x130); s.alphaFlags = alpha ? *(const unsigned short*)(alpha + 0x28) : 0;
-    ParticleTexture(geo, s.texture, sizeof s.texture); s.flame = FireTexture(s.texture, nullptr); s.count = count;
+    ParticleTexture(geo, s.texture, sizeof s.texture); ParticleTexture(geo, s.palette, sizeof s.palette, 0x60); s.flame = FireTexture(s.texture, nullptr); s.count = count;
     if (SmokeTakes(s, &ptc->puff[side][first])) { s.taken = true; memset(dest, 0, (size_t)count * 64); }   // corners all in one place: nothing is drawn
     else if (((s.alphaFlags >> 5) & 15) == 0 && s.flame) { if (ID3D11RenderTargetView* v = g_fireHeat.load(std::memory_order_acquire)) { N11_DrawInto(v); ++g_fireDraws; } }   // the draw of this system follows on this thread
 }
@@ -94,7 +95,7 @@ static void ParticlesList()
     if (!ptc) { Log("particles: the hook is not in"); return; }
     const int side = (int)(g_presentIndex & 1); const UINT n = ptc->systems[side].load() < Particles::kSystems ? ptc->systems[side].load() : (UINT)Particles::kSystems;
     struct Row { int systems = 0; UINT puffs = 0; float low = 1e9f, high = 0, alpha = 0, colour[3] = {}, at[3] = {}; }; std::map<std::string, Row> rows;
-    for (UINT i = 0; i < n; ++i) { const PuffSystem& s = ptc->system[side][i]; if (!s.count) continue; char key[160]; sprintf_s(key, "src %d dst %d %s", (s.alphaFlags >> 1) & 15, (s.alphaFlags >> 5) & 15, s.texture);
+    for (UINT i = 0; i < n; ++i) { const PuffSystem& s = ptc->system[side][i]; if (!s.count) continue; char key[260]; const char* pal = strrchr(s.palette, '\\'); sprintf_s(key, "src %d dst %d %s [%s]%s", (s.alphaFlags >> 1) & 15, (s.alphaFlags >> 5) & 15, s.texture, pal ? pal + 1 : s.palette, s.taken ? " volume" : "");
         Row& r = rows[key]; ++r.systems; r.puffs += s.count; for (UINT k = 0; k < s.count; ++k) { const Puff& p = ptc->puff[side][s.first + k]; if (p.radius < r.low) r.low = p.radius; if (p.radius > r.high) r.high = p.radius; r.alpha += p.rgba[3]; for (int c = 0; c < 3; ++c) { r.colour[c] += p.rgba[c]; r.at[c] = p.at[c]; } } }
     Log("particles: %u systems, %u puffs", n, ptc->puffs[side].load());
     for (auto& e : rows) { const Row& r = e.second; const float k = 1.0f / r.puffs; Log("particles: %-70s %3d systems %5u puffs, radius %.0f to %.0f, mean alpha %.2f, colour %.2f %.2f %.2f, one at %.0f %.0f %.0f", e.first.c_str(), r.systems, r.puffs, r.low, r.high, r.alpha * k, r.colour[0] * k, r.colour[1] * k, r.colour[2] * k, r.at[0], r.at[1], r.at[2]); }
