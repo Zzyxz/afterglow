@@ -446,10 +446,12 @@ struct InputLayout final : Child<ID3D11InputLayout> {
 // ---- shaders -----------------------------------------------------------------------------------------------------------
 // What a shader's bytecode declares (the code chunk's declarations): which registers it uses.
 struct ShaderInfo {
-    enum { kMaxSrv = 64 };
-    UINT cbMask = 0; UINT cbRows[14] = {}; UINT samplerMask = 0; UINT64 srvMask = 0; unsigned char srvDim[kMaxSrv] = {}; UINT uavMask = 0;
+    enum { kMaxSrv = 128 };   // as Direct3D 11 has it; the game uses the first 64 at most, Community Shaders' shaders go beyond (t65 .. t104)
+    UINT cbMask = 0; UINT cbRows[14] = {}; UINT samplerMask = 0; UINT64 srvMask = 0, srvMaskHigh = 0; unsigned char srvDim[kMaxSrv] = {}; UINT uavMask = 0;
     UINT cbCount = 0, srvCount = 0, samplerCount = 0, uavCount = 0;   // highest register used + 1
     bool parsed = false;
+    bool UsesSrv(UINT i) const { return ((i < 64 ? srvMask : srvMaskHigh) >> (i & 63) & 1) != 0; }
+    template <class F> __forceinline void EachSrv(F f) const { unsigned long i; for (UINT64 m = srvMask; m; m &= m - 1) { _BitScanForward64(&i, m); f((UINT)i); } for (UINT64 m = srvMaskHigh; m; m &= m - 1) { _BitScanForward64(&i, m); f((UINT)i + 64); } }
 };
 inline D3D12_SRV_DIMENSION SrvDimensionOf(UINT sbDim)   // D3D10_SB_RESOURCE_DIMENSION -> D3D12_SRV_DIMENSION
 {
@@ -479,7 +481,7 @@ inline ShaderInfo ParseShader(const void* bytecode, SIZE_T size)
                 UINT reg = p < total ? t[p] : 0;
                 if (op == 89) { if (reg < 14) { o.cbMask |= 1u << reg; o.cbRows[reg] = p + 1 < total ? t[p + 1] : 0; if (reg + 1 > o.cbCount) o.cbCount = reg + 1; } }
                 else if (op == 90) { if (reg < 16) { o.samplerMask |= 1u << reg; if (reg + 1 > o.samplerCount) o.samplerCount = reg + 1; } }
-                else if (resource) { if (reg < ShaderInfo::kMaxSrv) { o.srvMask |= 1ull << reg; o.srvDim[reg] = (unsigned char)(op == 88 ? SrvDimensionOf((tok >> 11) & 31) : D3D12_SRV_DIMENSION_BUFFER); if (reg + 1 > o.srvCount) o.srvCount = reg + 1; } }
+                else if (resource) { if (reg < ShaderInfo::kMaxSrv) { (reg < 64 ? o.srvMask : o.srvMaskHigh) |= 1ull << (reg & 63); o.srvDim[reg] = (unsigned char)(op == 88 ? SrvDimensionOf((tok >> 11) & 31) : D3D12_SRV_DIMENSION_BUFFER); if (reg + 1 > o.srvCount) o.srvCount = reg + 1; } }
                 else if (uav) { if (reg < 8) { o.uavMask |= 1u << reg; if (reg + 1 > o.uavCount) o.uavCount = reg + 1; } }
             }
             i += len;

@@ -115,6 +115,7 @@ What Afterglow adds so far:
 - [x] Fallout 4 1.11.240 beside 1.10.163
 - [x] Ray-traced water reflections
 - [x] Better water: waves, foam and depth
+- [x] Works beside Fallout 4 Community Shaders (in the source; in the next download)
 - [ ] Fewer loading screens
 - [ ] 4K textures
 
@@ -321,6 +322,7 @@ are in effect, and every fallback says why in a sentence:
 | Machine | What happens |
 |---|---|
 | No Afterglow.log at all | the plugin was not loaded: started without `f4se_loader.exe`, or another game version (see `f4se.log` in `Documents\My Games\Fallout4\F4SE`) |
+| Fallout 4 Community Shaders is installed | it wins where both do the same thing: [which parts](plugin/README.md#fallout-4-community-shaders) |
 | Another mod changes the same function | the log names the address: [with other mods](plugin/README.md#with-other-mods) |
 | No Direct3D 12 | one message box (shown once), then the original Direct3D 11 renderer; `native mode failed` in the log |
 | Direct3D 12 without DXR 1.1 | the game's own shadows and lights; the log says the ray view could not be made |

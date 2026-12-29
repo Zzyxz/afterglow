@@ -75,7 +75,7 @@ inline void Context::GeoReconcile()
     GeoState& g = geo;
     for (UINT s = 0; s < 2; ++s) {
         StageState& st = stage[s ? kPS : kVS]; if (!g.touched[s]) continue;
-        for (UINT64 m = g.touched[s]; m; m &= m - 1) { unsigned long i; _BitScanForward64(&i, m); if (st.srv[i] != g.srv[s][i]) Assign(st.srv[i], g.srv[s][i]); }
+        for (UINT64 m = g.touched[s]; m; m &= m - 1) { unsigned long i; _BitScanForward64(&i, m); if (st.srvEnd <= i) st.srvEnd = i + 1; if (st.srv[i] != g.srv[s][i]) Assign(st.srv[i], g.srv[s][i]); }
         st.dirtySrv = true; g.touched[s] = 0;
     }
     if (g.psCbSet) { if (stage[kPS].cb[2] != g.psCb) Assign(stage[kPS].cb[2], g.psCb); g.psCbSet = false; }
@@ -135,7 +135,7 @@ __declspec(noinline) inline void Context::GeoBindSrvTable(UINT s)
 {
     GeoState& g = geo; StageState& st = stage[s ? kPS : kVS]; const ShaderInfo& in = st.shader->info; ShaderResourceView* const* views = g.srv[s];
     UINT64 h = 0x9e3779b97f4a7c15ull ^ st.shader->id;
-    for (UINT64 m = in.srvMask; m; m &= m - 1) { unsigned long i; _BitScanForward64(&i, m); h = (h ^ (views[i] ? views[i]->id : 0u)) * 0xff51afd7ed558ccdull; h ^= h >> 32; }
+    in.EachSrv([&](UINT i) { h = (h ^ (views[i] ? views[i]->id : 0u)) * 0xff51afd7ed558ccdull; h ^= h >> 32; });
     if (!h) h = 1;
     if (h == g.srvHash[s]) return;   // the table the list has
     g.srvHash[s] = h;
@@ -143,7 +143,7 @@ __declspec(noinline) inline void Context::GeoBindSrvTable(UINT s)
     if (t.hash == h && t.recId == rec->id) gpu.ptr = t.gpu;
     else {
         D3D12_CPU_DESCRIPTOR_HANDLE cpu; AllocVisible(in.srvCount, &cpu, &gpu); D3D12_CPU_DESCRIPTOR_HANDLE src[kSrvSlots];
-        for (UINT i = 0; i < in.srvCount; ++i) { ShaderResourceView* v = (in.srvMask >> i & 1) ? views[i] : nullptr; src[i] = v ? v->handle : dev->nullSrv[in.srvDim[i] < 12 ? in.srvDim[i] : D3D12_SRV_DIMENSION_TEXTURE2D]; }
+        for (UINT i = 0; i < in.srvCount; ++i) { ShaderResourceView* v = in.UsesSrv(i) ? views[i] : nullptr; src[i] = v ? v->handle : dev->nullSrv[in.srvDim[i] < 12 ? in.srvDim[i] : D3D12_SRV_DIMENSION_TEXTURE2D]; }
         dev->d12->CopyDescriptors(1, &cpu, &in.srvCount, in.srvCount, src, nullptr, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
         t.hash = h; t.recId = rec->id; t.gpu = gpu.ptr;
     }
@@ -242,7 +242,7 @@ inline void Context::GeoDraw(const F4GeoDraw& p)
     // ---- 4. shader resource views ----
     bool changed[2] = { false, false };
     auto set = [&](UINT s, UINT slot, void* view) {
-        if (slot >= kSrvSlots) return;
+        if (slot >= 64) return;   // (the game's own slots; what lies above keeps what the context had: GeoSync)
         ShaderResourceView* v = static_cast<ShaderResourceView*>(static_cast<ID3D11ShaderResourceView*>(view)); if (g.raw[s][slot] == v) return;
         g.raw[s][slot] = v; g.touched[s] |= 1ull << slot;
         if (v && HazardWithOutputs(v)) v = nullptr;   // Direct3D 11 binds nothing when the resource is a bound output
@@ -446,7 +446,7 @@ inline void Context::GeoCapture(const F4GeoDraw& p)
     // shader resource views: the slots that change, for the recording thread to make (or find) the table
     UINT views = 0;
     auto set = [&](UINT s, UINT slot, void* view) {
-        if (slot >= kSrvSlots) return;
+        if (slot >= 64) return;   // (the game's own slots; what lies above keeps what the context had: GeoSync)
         ShaderResourceView* v = static_cast<ShaderResourceView*>(static_cast<ID3D11ShaderResourceView*>(view)); if (g.raw[s][slot] == v) return;
         g.raw[s][slot] = v; g.touched[s] |= 1ull << slot;
         if (v && HazardWithOutputs(v)) v = nullptr;   // Direct3D 11 binds nothing when the resource is a bound output
@@ -595,7 +595,7 @@ inline void Context::GeoRecord(GeoChunk& c, GeoRecorder& r)
     auto table = [&](UINT s) {
         const ShaderInfo& in = h.shader[s]->info; ShaderResourceView* const* views = cur[s];
         UINT64 hash = 0x9e3779b97f4a7c15ull ^ h.shader[s]->id;
-        for (UINT64 m = in.srvMask; m; m &= m - 1) { unsigned long i; _BitScanForward64(&i, m); hash = (hash ^ (views[i] ? views[i]->id : 0u)) * 0xff51afd7ed558ccdull; hash ^= hash >> 32; }
+        in.EachSrv([&](UINT i) { hash = (hash ^ (views[i] ? views[i]->id : 0u)) * 0xff51afd7ed558ccdull; hash ^= hash >> 32; });
         if (!hash) hash = 1;
         if (hash == curHash[s]) return;
         curHash[s] = hash;
@@ -618,7 +618,7 @@ inline void Context::GeoRecord(GeoChunk& c, GeoRecorder& r)
             const UINT at = r.block * kBlockDescriptors + r.blockUsed; r.blockUsed += in.srvCount;
             D3D12_CPU_DESCRIPTOR_HANDLE cpu; cpu.ptr = dev->visible.cpuBase + (SIZE_T)at * dev->visible.step; gpu.ptr = dev->visible.gpuBase + (UINT64)at * dev->visible.step;
             D3D12_CPU_DESCRIPTOR_HANDLE src[kSrvSlots];
-            for (UINT i = 0; i < in.srvCount; ++i) { ShaderResourceView* v = (in.srvMask >> i & 1) ? views[i] : nullptr; src[i] = v ? v->handle : dev->nullSrv[in.srvDim[i] < 12 ? in.srvDim[i] : D3D12_SRV_DIMENSION_TEXTURE2D]; }
+            for (UINT i = 0; i < in.srvCount; ++i) { ShaderResourceView* v = in.UsesSrv(i) ? views[i] : nullptr; src[i] = v ? v->handle : dev->nullSrv[in.srvDim[i] < 12 ? in.srvDim[i] : D3D12_SRV_DIMENSION_TEXTURE2D]; }
             d12->CopyDescriptors(1, &cpu, &in.srvCount, in.srvCount, src, nullptr, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
             t.hash = hash; t.block = r.block; t.round = r.round; t.gpu = gpu.ptr;
         }

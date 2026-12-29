@@ -30,6 +30,7 @@ struct Ctx {   // the order in which the stub saves them (hooks.cpp)
 
 enum HookKind : uint8_t { kWrap, kCall, kMid, kImm };
 struct HookSite { HookKind kind; const char* name; const char* group; uint32_t rva, size, crc; const unsigned char* parts; void* ours; void** before; uint32_t from, to; };
+void HooksOnly(const char* groups);                         // before HooksInstall: only these groups (",a,b,")
 bool HooksInstall(const HookSite* sites, int count);        // false: nothing could be written
 bool HookGroupOn(const char* group);
 void HooksLookForOthers(const char* when);                  // names what other plugins changed after us

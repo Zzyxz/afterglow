@@ -64,6 +64,7 @@ struct Option
     bool pending;                           // set this session, not applied before a restart
     const char* offer;                      // what menus offer (F4RhiOptionInfo::offered); the store and the environment take every valid value regardless
     const char* play;                       // the play configuration's value where it is not `builtin` (null: the same); in effect after StartDefaults
+    const char* forced;                     // held at this value for the session, before everything else (community.h); null: not
 };
 
 // The play configuration, part 1: options of the table whose value in play differs from what the code does unasked.
@@ -287,8 +288,8 @@ inline DWORD Env(const char* name, char* buf, DWORD size)
 {
     Table& t = T(); Option* o = t.Find(name);
     if (!o) return GetEnvironmentVariableA(name, buf, size);
-    char v[VALUE]; bool have = false;
-    if (o->cls == LIVE) { AcquireSRWLockShared(&t.lock); if (o->hasSession) { memcpy(v, o->session, VALUE); have = true; } ReleaseSRWLockShared(&t.lock); }
+    char v[VALUE]; bool have = false; if (o->forced) { strcpy_s(v, VALUE, o->forced); have = true; }
+    if (!have && o->cls == LIVE) { AcquireSRWLockShared(&t.lock); if (o->hasSession) { memcpy(v, o->session, VALUE); have = true; } ReleaseSRWLockShared(&t.lock); }
     if (!have) {
         SetLastError(ERROR_SUCCESS); const DWORD n = GetEnvironmentVariableA(name, buf, size);
         if (n || GetLastError() != ERROR_ENVVAR_NOT_FOUND) return n;
@@ -314,7 +315,7 @@ inline bool Get(int index, char* out, size_t size, int* source = nullptr, bool* 
     if (envSet) *envSet = inEnv;
     AcquireSRWLockShared(&t.lock);
     const char* v; int src;
-    if (o.hasSession) { v = o.session; src = SRC_SESSION; } else if (o.pending) { v = o.saved; src = SRC_SESSION; }
+    if (o.forced) { v = o.forced; src = SRC_DEFAULT; } else if (o.hasSession) { v = o.session; src = SRC_SESSION; } else if (o.pending) { v = o.saved; src = SRC_SESSION; }
     else if (inEnv) { v = env; src = SRC_ENV; } else if (o.hasBoot) { v = o.boot; src = SRC_INI; } else { v = t.defaults && o.play ? o.play : o.builtin; src = SRC_DEFAULT; }
     strncpy_s(out, size, v, _TRUNCATE);
     ReleaseSRWLockShared(&t.lock);
@@ -341,7 +342,7 @@ inline ApplyFn& Apply() { static ApplyFn fn = nullptr; return fn; }
 inline int Set(int index, const char* value, bool saveNow = true)
 {
     Table& t = T(); if (index < 0 || index >= t.count) return 0;
-    Option& o = t.o[index]; char clean[VALUE]; if (!Valid(o, value, clean)) return 0;
+    Option& o = t.o[index]; char clean[VALUE]; if (o.forced || !Valid(o, value, clean)) return 0;
     char env[VALUE]; SetLastError(ERROR_SUCCESS); const bool inEnv = GetEnvironmentVariableA(o.name, env, sizeof env) || GetLastError() != ERROR_ENVVAR_NOT_FOUND;
     bool live = false;
     if (o.cls == LIVE) {

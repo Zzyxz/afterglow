@@ -33,8 +33,37 @@ Mods made of game files (textures, meshes, `.esp`, `.esl`, `.esm`) are not touch
   function or on a call is chained (both run); any other place is left alone together with the rest of its group, and that one feature is off.
 - `Afterglow.log` names every such place (`plugin:`, `compatibility:`). Please report those.
 - To find out whether Afterglow is at fault, single groups can be left out: the environment variable `AFTERGLOW_HOOKS_OFF=lights,packets`.
+- **[Fallout 4 Community Shaders](https://www.nexusmods.com/fallout4/mods/109442) (0.6.0) works beside Afterglow, from the version after 0.4.0 on.** Where both do the same
+  thing, Community Shaders wins: see [below](#fallout-4-community-shaders).
 - ENB and ReShade replace the game's Direct3D 11, which Afterglow draws through Direct3D 12. They are untested and are not expected to work.
   Other mods that change the renderer (upscalers, frame generation, ray tracing) do the same job: use one of them.
+
+### Fallout 4 Community Shaders
+
+Nothing needs to be set. When the game starts, Afterglow reads which features are switched on in Community Shaders and steps aside for
+them. Its own choices for those are held off for that session and are not shown in the game's settings; they come back when the feature is
+switched off again or the mod is removed.
+
+| On in Community Shaders | Afterglow leaves to it |
+|---|---|
+| Shader Fixes only (as it is installed) | nothing |
+| Screen Space GI | indirect light, ambient occlusion |
+| Skylighting | indirect light, sunbeams (the game's own come back) |
+| Image Based Lighting | indirect light |
+| Volumetric Shadows | sunbeams (the game's own come back) |
+| Screen Space Shadows | contact shadows |
+| Light Limit Fix | lamp shadows |
+| Vanilla PBR | GGX lighting, metal surfaces, reflections |
+| Dynamic Cubemaps | reflections |
+| Water Effects, Unified Water | better water: reflections, waves, foam, depth |
+| Performance Overlay | the frame counter |
+| **Upscaling, Frame Generation, HDR Display, RenderDoc** | **the whole renderer** |
+
+The last row: these need the graphics card's Direct3D 11 device to themselves, so with any of them on there is no ray tracing, no better
+water and no upscaling from Afterglow. Only its repairs of the game's speed at high frame rates stay. For ray tracing together with
+upscaling, leave those four off and use Afterglow's own Upscaling and Frame generation.
+
+`Afterglow.log` says what was found: the lines begin with `community shaders:`. How it works: [`docs/port/community_shaders.md`](../docs/port/community_shaders.md).
 
 ## How it is made
 

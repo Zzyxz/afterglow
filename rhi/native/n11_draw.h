@@ -341,7 +341,7 @@ __declspec(noinline) inline void Context::BindTables(Stage s, UINT rootBase)
         AllocVisible(in.srvCount, &cpu, &gpu);
         D3D12_CPU_DESCRIPTOR_HANDLE src[kSrvSlots];
         for (UINT i = 0; i < in.srvCount; ++i) {
-            ShaderResourceView* v = (in.srvMask >> i & 1) ? st.srv[i] : nullptr; bool use = v != nullptr;
+            ShaderResourceView* v = in.UsesSrv(i) ? st.srv[i] : nullptr; bool use = v != nullptr;
             if (use && !compute && HazardWithOutputs(v)) use = false;
             if (use && compute && WrittenByDispatch(v)) use = false;
             src[i] = use ? v->handle : dev->nullSrv[in.srvDim[i] < 12 ? in.srvDim[i] : D3D12_SRV_DIMENSION_TEXTURE2D];
@@ -457,8 +457,7 @@ inline bool Context::PrepareDraw(bool indexed, bool packets)
         for (Stage s : order) {
             StageState& st = stage[s]; if (!st.shader) continue;
             if (all || dirtyTargets || st.dirtySrv) {   // new targets: which views collide with them has changed
-                UINT64 m = st.shader->info.srvMask;
-                for (UINT i = 0; m; ++i, m >>= 1) if ((m & 1) && st.srv[i] && !HazardWithOutputs(st.srv[i])) Require(&st.srv[i]->core->r, st.srv[i]->range, st.srv[i]->core, ReadStateOf(st.srv[i]->core));
+                st.shader->info.EachSrv([&](UINT i) { if (st.srv[i] && !HazardWithOutputs(st.srv[i])) Require(&st.srv[i]->core->r, st.srv[i]->range, st.srv[i]->core, ReadStateOf(st.srv[i]->core)); });
             }
 
         }
@@ -581,8 +580,7 @@ inline void Context::PrepareCompute()
     bool writes = false;
     for (UINT i = 0; i < in.uavCount && i < kUavSlots; ++i) if (UnorderedAccessView* u = csUav[i]) { Require(&u->core->r, u->range, u->core, D3D12_RESOURCE_STATE_UNORDERED_ACCESS); if (u->counter.res) RequireAll(&u->counter, D3D12_RESOURCE_STATE_UNORDERED_ACCESS); writes = true; }
     if (writes) { D3D12_RESOURCE_BARRIER b = {}; b.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV; list->ResourceBarrier(1, &b); }   // Direct3D 11 runs dispatches in order: this one sees what the last one wrote
-    UINT64 m = in.srvMask;
-    for (UINT i = 0; m; ++i, m >>= 1) if ((m & 1) && st.srv[i] && !WrittenByDispatch(st.srv[i])) Require(&st.srv[i]->core->r, st.srv[i]->range, st.srv[i]->core, ReadStateOf(st.srv[i]->core));
+    in.EachSrv([&](UINT i) { if (st.srv[i] && !WrittenByDispatch(st.srv[i])) Require(&st.srv[i]->core->r, st.srv[i]->range, st.srv[i]->core, ReadStateOf(st.srv[i]->core)); });
     for (UINT i = 0; i < in.cbCount; ++i) if (st.cb[i] && st.cb[i]->kind == Buffer::kGpu) RequireAll(&st.cb[i]->core.r, kBufferRead);
     ComputeShader* cs = static_cast<ComputeShader*>(static_cast<ID3D11ComputeShader*>(st.shaderObject));
     ID3D12PipelineState* p;

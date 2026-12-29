@@ -93,6 +93,7 @@ extern "C" void N11_Trace(int on);
 #include "rt/rt_thin.h"         // which triangles of a cut-out mesh are thin sheets (F4RHI_RTTRANSMIT; docs/port/rt_transmission.md)
 #include "rt/rt_passes.h"       // soft sun shadows and one-bounce indirect light with their denoiser (F4RHI_SOFTSHADOWS, F4RHI_GI; docs/port/rt_next.md)
 #include "rt/rt_pipboy.h"       // the player's own light in the lamp pass, and as a flashlight (F4RHI_PIPBOYSHADOW, F4RHI_PIPBOYLIGHT_MODE; docs/port/rt_pipboy.md)
+#include "options/community.h"
 #include "options/options.h"    // the settings store: f4rhi.ini under the environment for the user-facing switches (docs/port/options_menu.md)
 #include "submit_thread.h"      // command lists handed to the queue on a thread of its own (F4RHI_SUBMITTHREAD)
 #include "classic/goways.h"
@@ -8393,10 +8394,17 @@ void F4Rhi_Start()
     // Release defaults (options\options.h, docs/port/release_defaults.md): with nothing set, the play configuration.
     // Before anything else reads a switch. g_frameTimeFlags was initialised from the environment before DllMain ran:
     // read again now that F4RHI_FRAMETIME may have been given its play value.
+    { char folder[MAX_PATH]; const DWORD got = GetModuleFileNameA(F4Self(), folder, MAX_PATH); if (char* slash = got && got < MAX_PATH ? strrchr(folder, '\\') : nullptr) { slash[1] = 0; if (F4IsPlugin()) community::Start(folder); } }
+    if (community::S().device) SetEnvironmentVariableA("F4RHI_FRAMETIME", "0x8bf");   // the repairs of the game's speed need no renderer (as in f4opt::PlaySwitches)
     const bool defaults = f4opt::StartDefaults(); g_frameTimeFlags.store(FrameTimeEnv());
     Log("f4rhi loaded"); Log(defaults ? "defaults: the play configuration is built in (a switch set in the environment or in f4rhi.ini wins; F4RHI_DEFAULTS=0: everything off unless set)"
                                       : "defaults: none (F4RHI_DEFAULTS=0, or F4RHI_MODE names a mode other than native): only what is set is on");
-    AddVectoredExceptionHandler(1, LogFault); BackgroundHooks(); JumpHook(); ParticlesHook(); IntroSkip("at the DLL's load"); joblog::Install();
+    if (const community::State& cs = community::S(); cs.installed) {
+        Log("community shaders: installed; features on: %s%s", cs.on[0] ? cs.on : "none", cs.shaders ? "" : " (its shaders are switched off)");
+        if (cs.device) Log("community shaders: one of them needs the graphics device to itself. Afterglow's renderer stays off (no ray tracing, upscaling or frame generation of ours); the repairs of the game's speed stay on");
+        else if (cs.held[0]) Log("community shaders: it takes over from Afterglow: %s", cs.held);
+    }
+    AddVectoredExceptionHandler(1, LogFault); BackgroundHooks(); JumpHook(); if (!community::S().device) ParticlesHook(); IntroSkip("at the DLL's load"); joblog::Install();
 }
 void PluginLog(const char* fmt, ...) { char t[1024]; va_list a; va_start(a, fmt); vsnprintf(t, sizeof t, fmt, a); va_end(a); Log("%s", t); }   // for plugin/main.cpp
 

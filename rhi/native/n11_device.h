@@ -69,7 +69,7 @@ inline HRESULT Device::Init(IDXGIAdapter* adapter)
         samplerCpu = samplerHeap->GetCPUDescriptorHandleForHeapStart().ptr; samplerGpu = samplerHeap->GetGPUDescriptorHandleForHeapStart().ptr; samplerStep = d12->GetDescriptorHandleIncrementSize(h.Type);
     }
     // root signatures. Graphics: per stage (vertex, pixel, hull, domain, geometry) three tables: constant buffers b0-b13,
-    // resources t0-t63, samplers s0-s15 (parameters 0-14); then, for the vertex and the pixel stage, the constant buffers
+    // resources t0-t127, samplers s0-s15 (parameters 0-14); then, for the vertex and the pixel stage, the constant buffers
     // the game changes before nearly every draw as root descriptors (parameters 15-30: kRootCbMask; those two stages'
     // tables hold only b3-b8); then one table for the pixel shader's unordered-access views u0-u7 (parameter 31,
     // kRootOmUav). 15 + 2 * 16 + 1 = 48 of the 64 words a root signature may have. Compute: constant buffers, resources,
@@ -144,7 +144,7 @@ inline D3D12_GPU_DESCRIPTOR_HANDLE Device::SamplerTable(SamplerState* const* sam
 // =====================================================================================================================
 // the device
 // =====================================================================================================================
-struct DeviceCom final : ID3D11Device, IDXGIDevice1 {
+struct DeviceCom final : ID3D11Device1, IDXGIDevice1 {
     Device core; Context* immediate = nullptr; PrivateData priv; ComPtr<IDXGIAdapter> adapter;
     std::unordered_map<UINT64, UINT> shaderIds, layoutIds;
 
@@ -152,7 +152,7 @@ struct DeviceCom final : ID3D11Device, IDXGIDevice1 {
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override
     {
         if (!out) return E_POINTER;
-        if (riid == __uuidof(IUnknown) || riid == __uuidof(ID3D11Device) || riid == IID_Native11) { *out = static_cast<ID3D11Device*>(this); AddRef(); return S_OK; }
+        if (riid == __uuidof(IUnknown) || riid == __uuidof(ID3D11Device) || riid == __uuidof(ID3D11Device1) || riid == IID_Native11) { *out = static_cast<ID3D11Device1*>(this); AddRef(); return S_OK; }
         if (riid == __uuidof(IDXGIDevice) || riid == __uuidof(IDXGIDevice1) || riid == __uuidof(IDXGIObject)) { *out = static_cast<IDXGIDevice1*>(this); AddRef(); return S_OK; }
         { static std::atomic<int> said{ 0 }; if (said++ < 12) Log("native: device asked for interface %08lx-%04x-%04x (not provided)", riid.Data1, riid.Data2, riid.Data3); }
         *out = nullptr; return E_NOINTERFACE;
@@ -257,6 +257,18 @@ struct DeviceCom final : ID3D11Device, IDXGIDevice1 {
     UINT STDMETHODCALLTYPE GetCreationFlags() override { return core.creationFlags; }
     HRESULT STDMETHODCALLTYPE GetDeviceRemovedReason() override { HRESULT hr = core.d12->GetDeviceRemovedReason(); if (FAILED(hr)) ReportLoss(&core, "GetDeviceRemovedReason"); return hr; }   // (Direct3D 12 answers with the same codes: DXGI_ERROR_DEVICE_REMOVED, _HUNG, _RESET, ...)
     void STDMETHODCALLTYPE GetImmediateContext(ID3D11DeviceContext** out) override { *out = immediate; immediate->AddRef(); }
+    // ---- Direct3D 11.1 ----
+    void STDMETHODCALLTYPE GetImmediateContext1(ID3D11DeviceContext1** out) override { *out = immediate; immediate->AddRef(); }
+    HRESULT STDMETHODCALLTYPE CreateDeferredContext1(UINT flags, ID3D11DeviceContext1** out) override { ID3D11DeviceContext* c = nullptr; const HRESULT hr = CreateDeferredContext(flags, out ? &c : nullptr); if (out) *out = static_cast<Context*>(c); return hr; }
+    HRESULT STDMETHODCALLTYPE CreateBlendState1(const D3D11_BLEND_DESC1*, ID3D11BlendState1**) override { N11_TODO("CreateBlendState1"); return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE CreateRasterizerState1(const D3D11_RASTERIZER_DESC1*, ID3D11RasterizerState1**) override { N11_TODO("CreateRasterizerState1"); return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE CreateDeviceContextState(UINT, const D3D_FEATURE_LEVEL* levels, UINT count, UINT, REFIID, D3D_FEATURE_LEVEL* chosen, ID3DDeviceContextState** out) override
+    {
+        if (!levels || !count) return E_INVALIDARG; UINT i = 0; while (i < count && levels[i] > core.level) ++i; if (i == count) return E_INVALIDARG;
+        if (chosen) *chosen = levels[i]; if (!out) return S_FALSE; *out = new ContextState(&core); return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OpenSharedResource1(HANDLE, REFIID, void**) override { N11_TODO("OpenSharedResource1"); return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE OpenSharedResourceByName(LPCWSTR, DWORD, REFIID, void**) override { N11_TODO("OpenSharedResourceByName"); return E_NOTIMPL; }
     HRESULT STDMETHODCALLTYPE SetExceptionMode(UINT) override { return S_OK; }
     UINT STDMETHODCALLTYPE GetExceptionMode() override { return 0; }
 

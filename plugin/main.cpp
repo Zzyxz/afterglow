@@ -17,14 +17,18 @@ struct F4SEMessage { const char* sender; uint32_t type, dataLen; void* data; };
 struct F4SEMessaging { uint32_t interfaceVersion; bool (*RegisterListener)(uint32_t listener, const char* sender, void (*handler)(F4SEMessage*)); bool (*Dispatch)(uint32_t, uint32_t, void*, uint32_t, const char*); void* (*GetEventDispatcher)(uint32_t); };
 enum { kRuntime = 0x010A0A30, kRuntime240 = 0x010B0F00, kMessaging = 1, kPostPostLoad = 1, kGameLoaded = 9 };
 
-#include "../rhi/where.h"
+#include "../rhi/options/community.h"
 #include "hooks.h"
 bool PatchesInstall();   // patches.cpp
 void PluginLog(const char* format, ...);   // rhi/f4rhi.cpp
 #define Log PluginLog
 void F4Rhi_Start();
 
-static void OnMessage(F4SEMessage* m) { const char* when = m->type == kPostPostLoad ? "all plugins loaded" : m->type == kGameLoaded ? "game loaded" : nullptr; if (when) HooksLookForOthers(when); }
+static void OnMessage(F4SEMessage* m)
+{
+    if (m->type == kPostPostLoad && community::S().installed && !GetModuleHandleA("FO4CommunityShaders.dll")) Log("community shaders: its file is there, but the script extender did not load it (see f4se.log); what it was given stays off until it is removed or works");
+    const char* when = m->type == kPostPostLoad ? "all plugins loaded" : m->type == kGameLoaded ? "game loaded" : nullptr; if (when) HooksLookForOthers(when);
+}
 
 // F4SE 0.7 reads this instead of calling F4SEPlugin_Query (F4SEPluginVersionData in its PluginAPI.h)
 struct PluginVersion { uint32_t dataVersion, pluginVersion; char name[256], author[256]; uint32_t addressIndependence, structureIndependence, compatibleVersions[16], seVersionRequired, reservedNonBreaking, reservedBreaking; uint8_t reserved[512]; };
@@ -44,6 +48,7 @@ extern "C" __declspec(dllexport) bool F4SEPlugin_Load(const F4SEInterface* f4se)
     if (f4se->runtimeVersion != (uint32_t)(GameIs() == kGame163 ? kRuntime : GameIs() == kGame240 ? kRuntime240 : 0)) return false;   // no address fits another program
     F4Rhi_Start();
     Log("plugin: F4SE %u.%u.%u, game at %p", f4se->f4seVersion >> 24, f4se->f4seVersion >> 16 & 255, f4se->f4seVersion >> 4 & 0xfff, g_exe);
+    if (community::S().device) HooksOnly(",frametime,");   // the device, and all that draws, belongs to Community Shaders
     if (!PatchesInstall()) return false;
     auto* messages = (F4SEMessaging*)f4se->QueryInterface(kMessaging);
     if (!messages || !messages->RegisterListener(f4se->GetPluginHandle(), "F4SE", OnMessage)) Log("plugin: no messages from F4SE; changes by other plugins are not looked for");

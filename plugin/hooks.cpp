@@ -79,7 +79,9 @@ static bool Fits(const HookSite& s)
 }
 
 static const char* g_off[64]; static int g_offCount;
-bool HookGroupOn(const char* group) { for (int i = 0; i < g_offCount; ++i) if (!strcmp(g_off[i], group)) return false; return true; }
+static const char* g_only;   // the only groups placed, with commas around each; null: all
+void HooksOnly(const char* groups) { g_only = groups; }
+bool HookGroupOn(const char* group) { if (g_only) { char w[40]; sprintf_s(w, ",%s,", group); if (!strstr(g_only, w)) return false; } for (int i = 0; i < g_offCount; ++i) if (!strcmp(g_off[i], group)) return false; return true; }
 
 bool HooksInstall(const HookSite* sites, int count)
 {

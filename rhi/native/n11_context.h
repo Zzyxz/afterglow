@@ -83,7 +83,8 @@ struct PipelineKey {
     UINT vs, ps, hs, ds, gs, layout, blend, depth, raster, sampleMask; UINT rtCount; DXGI_FORMAT rt[kRtSlots]; DXGI_FORMAT dsv; UINT samples; UINT topologyType; UINT stripCut; UINT depthOff;
 };
 
-struct Context final : ID3D11DeviceContext {
+struct ContextState;
+struct Context final : ID3D11DeviceContext1 {
     Device* dev; bool deferred; std::atomic<ULONG> refs{ 1 }; PrivateData priv;
     std::unique_ptr<Recording> rec;
     struct Spare { UINT64 fence; ComPtr<ID3D12CommandAllocator> allocator; }; std::deque<Spare> spares, fixSpares; subq::ListPool spareLists, fixLists;
@@ -104,7 +105,7 @@ struct Context final : ID3D11DeviceContext {
     }
 
     // ---- the Direct3D 11 state ----
-    struct StageState { ShaderCore* shader = nullptr; IUnknown* shaderObject = nullptr; void (*unpinShader)(IUnknown*) = nullptr; Buffer* cb[kCbSlots] = {}; ShaderResourceView* srv[kSrvSlots] = {}; SamplerState* sampler[kSamplerSlots] = {};
+    struct StageState { ShaderCore* shader = nullptr; IUnknown* shaderObject = nullptr; void (*unpinShader)(IUnknown*) = nullptr; Buffer* cb[kCbSlots] = {}; ShaderResourceView* srv[kSrvSlots] = {}; UINT srvEnd = 0; /* no view was ever bound at this slot or above */ SamplerState* sampler[kSamplerSlots] = {};
                         bool dirtyCb = true, dirtySrv = true, dirtySampler = true;   // dirtyCb: the command list has no constant buffers of this stage (a new list, a new root signature)
                         D3D12_GPU_VIRTUAL_ADDRESS cbAddr[kCbSlots] = {};             // the address the command list has for each register (~0: none)
                         UINT64 cbTableGpu = 0, samplerTableGpu = 0, srvTableGpu = 0; };               // the constant-buffer table and the sampler table last set for this stage (read when packets go to worker threads)
@@ -206,7 +207,7 @@ struct Context final : ID3D11DeviceContext {
     Context(Device* d, bool isDeferred) : dev(d), deferred(isDeferred) { if (deferred) ++dev->holds; }   // a deferred context exists only while the caller holds it; the immediate one counts while the caller holds it (AddRef)
     ~Context()
     {
-        ClearState();
+        ClearState(); DropState();
         delete prof; prof = nullptr;
         GeoShutdown();   // the threads that record draw packets end here; lists that waited for a submit are given back
         for (Query* q : openQueries) { q->open = false; q->cur = -1; q->Unpin(); } openQueries.clear();
@@ -317,7 +318,7 @@ struct Context final : ID3D11DeviceContext {
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override
     {
         if (!out) return E_POINTER;
-        if (riid == __uuidof(IUnknown) || riid == __uuidof(ID3D11DeviceChild) || riid == __uuidof(ID3D11DeviceContext) || riid == IID_Native11) { *out = this; AddRef(); return S_OK; }
+        if (riid == __uuidof(IUnknown) || riid == __uuidof(ID3D11DeviceChild) || riid == __uuidof(ID3D11DeviceContext) || riid == __uuidof(ID3D11DeviceContext1) || riid == IID_Native11) { *out = this; AddRef(); return S_OK; }
         { static std::atomic<int> said{ 0 }; if (said++ < 8) Log("native: context asked for interface %08lx-%04x-%04x (not provided)", riid.Data1, riid.Data2, riid.Data3); }
         *out = nullptr; return E_NOINTERFACE;
     }
@@ -356,7 +357,7 @@ struct Context final : ID3D11DeviceContext {
         for (UINT i = 0; i < n && standIns < 8; ++i) if (was[i] && now[i]) standIn[standIns++] = { was[i], now[i] };
         if (standIns) StandExchange(false);
     }
-    void SetSrvs(Stage s, UINT start, UINT n, ID3D11ShaderResourceView* const* v) { for (UINT i = 0; i < n && start + i < kSrvSlots; ++i) { auto* x = v ? Stand(static_cast<ShaderResourceView*>(v[i])) : nullptr; if (x && s != kCS && HazardWithOutputs(x)) x = nullptr;   /* Direct3D 11 binds nothing when the resource is a bound output */ if (stage[s].srv[start + i] != x) { Assign(stage[s].srv[start + i], x); stage[s].dirtySrv = true; } } }
+    void SetSrvs(Stage s, UINT start, UINT n, ID3D11ShaderResourceView* const* v) { for (UINT i = 0; i < n && start + i < kSrvSlots; ++i) { auto* x = v ? Stand(static_cast<ShaderResourceView*>(v[i])) : nullptr; if (x && s != kCS && HazardWithOutputs(x)) x = nullptr;   /* Direct3D 11 binds nothing when the resource is a bound output */ if (stage[s].srv[start + i] != x) { if (stage[s].srvEnd <= start + i) stage[s].srvEnd = start + i + 1; Assign(stage[s].srv[start + i], x); stage[s].dirtySrv = true; } } }
     void SetSamplers(Stage s, UINT start, UINT n, ID3D11SamplerState* const* v) { for (UINT i = 0; i < n && start + i < kSamplerSlots; ++i) { auto* x = v ? static_cast<SamplerState*>(v[i]) : nullptr; if (stage[s].sampler[start + i] != x) { stage[s].sampler[start + i] = x; stage[s].dirtySampler = true; } } }
     static void DropShader(StageState& st) { if (st.shaderObject) st.unpinShader(st.shaderObject); st.shaderObject = nullptr; st.unpinShader = nullptr; }
     // (constant buffers need no mark here: a draw compares, for each register the new shader uses, the address the list has)
@@ -442,7 +443,7 @@ struct Context final : ID3D11DeviceContext {
         rtCount = n > kRtSlots ? kRtSlots : n; while (rtCount && !rtv[rtCount - 1]) --rtCount;
         Assign(dsv, static_cast<DepthStencilView*>(d)); dirtyTargets = dirtyPipeline = true;
         // Direct3D 11 takes a resource out of every shader-resource slot when it becomes an output, and it stays out
-        for (int s = 0; s < kStages; ++s) if (s != kCS) for (auto& x : stage[s].srv) if (x && HazardWithOutputs(x)) { Assign(x, (ShaderResourceView*)nullptr); stage[s].dirtySrv = true; }
+        for (int s = 0; s < kStages; ++s) if (s != kCS) for (UINT i = 0; i < stage[s].srvEnd; ++i) if (auto& x = stage[s].srv[i]; x && HazardWithOutputs(x)) { Assign(x, (ShaderResourceView*)nullptr); stage[s].dirtySrv = true; }
     }
     void STDMETHODCALLTYPE OMSetRenderTargetsAndUnorderedAccessViews(UINT n, ID3D11RenderTargetView* const* v, ID3D11DepthStencilView* d, UINT start, UINT uavs, ID3D11UnorderedAccessView* const* u, const UINT* counts) override
     {
@@ -453,7 +454,7 @@ struct Context final : ID3D11DeviceContext {
                 Assign(omUav[i], x); if (x) { ++omUavCount; if (counts && counts[i - start] != ~0u) SetCounter(x, counts[i - start]); }
             }
             dirtyOmUav = dirtyStates = true;
-            if (omUavCount) for (int s = 0; s < kStages; ++s) if (s != kCS) for (auto& x : stage[s].srv) if (x && HazardWithOutputs(x)) { Assign(x, (ShaderResourceView*)nullptr); stage[s].dirtySrv = true; }
+            if (omUavCount) for (int s = 0; s < kStages; ++s) if (s != kCS) for (UINT i = 0; i < stage[s].srvEnd; ++i) if (auto& x = stage[s].srv[i]; x && HazardWithOutputs(x)) { Assign(x, (ShaderResourceView*)nullptr); stage[s].dirtySrv = true; }
         }
         if (n != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL) SetTargets(n, v, d);
     }
@@ -486,6 +487,34 @@ struct Context final : ID3D11DeviceContext {
     void STDMETHODCALLTYPE GetPredication(ID3D11Predicate** p, BOOL* v) override { if (p) { *p = predicate; if (predicate) predicate->AddRef(); } if (v) *v = predicateValue; }
     void STDMETHODCALLTYPE SetResourceMinLOD(ID3D11Resource*, FLOAT) override {}
     FLOAT STDMETHODCALLTYPE GetResourceMinLOD(ID3D11Resource*) override { return 0; }
+
+    // ---- Direct3D 11.1 (Community Shaders draws its own passes in a context state of their own) ---------------------------
+    // Everything a caller can bind, as SwapDeviceContextState puts it aside. A state object that is in effect holds nothing: its bindings are the context's.
+    struct Saved {
+        struct Stage { ShaderCore* shader = nullptr; IUnknown* shaderObject = nullptr; void (*unpinShader)(IUnknown*) = nullptr; Buffer* cb[kCbSlots] = {}; ShaderResourceView* srv[kSrvSlots] = {}; UINT srvEnd = 0; SamplerState* sampler[kSamplerSlots] = {}; } stage[kStages];
+        UnorderedAccessView *csUav[kUavSlots] = {}, *omUav[kUavSlots] = {}; UINT omUavCount = 0; Query* predicate = nullptr; BOOL predicateValue = FALSE;
+        InputLayout* layout = nullptr; Buffer* vb[kVbSlots] = {}; UINT vbStride[kVbSlots] = {}, vbOffset[kVbSlots] = {}, vbEnd = 0; Buffer* ib = nullptr; DXGI_FORMAT ibFormat = DXGI_FORMAT_R16_UINT; UINT ibOffset = 0;
+        D3D11_PRIMITIVE_TOPOLOGY topology = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED; RenderTargetView* rtv[kRtSlots] = {}; DepthStencilView* dsv = nullptr; UINT rtCount = 0;
+        BlendState* blend = nullptr; float blendFactor[4] = { 1, 1, 1, 1 }; UINT sampleMask = 0xffffffffu; DepthStencilState* depth = nullptr; UINT stencilRef = 0; RasterizerState* raster = nullptr;
+        D3D11_VIEWPORT viewports[4] = {}; UINT viewportCount = 0; D3D11_RECT scissors[4] = {}; UINT scissorCount = 0;
+    };
+    ContextState* stateNow = nullptr;   // the state object in effect (pinned); null: the one the context began with, for which nobody has asked yet
+    void Exchange(Saved& o); void DropState();
+    void STDMETHODCALLTYPE SwapDeviceContextState(ID3DDeviceContextState* state, ID3DDeviceContextState** previous) override;
+    void STDMETHODCALLTYPE CopySubresourceRegion1(ID3D11Resource* dst, UINT dstSub, UINT x, UINT y, UINT z, ID3D11Resource* src, UINT srcSub, const D3D11_BOX* box, UINT) override { CopySubresourceRegion(dst, dstSub, x, y, z, src, srcSub, box); }
+    void STDMETHODCALLTYPE UpdateSubresource1(ID3D11Resource* dst, UINT sub, const D3D11_BOX* box, const void* data, UINT rowPitch, UINT depthPitch, UINT) override { UpdateSubresource(dst, sub, box, data, rowPitch, depthPitch); }
+    void STDMETHODCALLTYPE DiscardResource(ID3D11Resource*) override {}   // (a hint)
+    void STDMETHODCALLTYPE DiscardView(ID3D11View*) override {}
+    void STDMETHODCALLTYPE DiscardView1(ID3D11View*, const D3D11_RECT*, UINT) override {}
+    void STDMETHODCALLTYPE ClearView(ID3D11View* v, const FLOAT c[4], const D3D11_RECT*, UINT rects) override
+    { ComPtr<ID3D11RenderTargetView> t; if (v && !rects && SUCCEEDED(v->QueryInterface(IID_PPV_ARGS(&t)))) ClearRenderTargetView(t.Get(), c); else N11_TODO("ClearView of a part, or of something that is not a render target"); }
+    // Parts of constant buffers: CheckFeatureSupport says that this device has none (ConstantBufferOffsetting), so only whole buffers come here
+    void SetCbs1(Stage s, UINT a, UINT n, ID3D11Buffer* const* b, const UINT* first) { if (first) for (UINT i = 0; i < n; ++i) if (first[i]) { N11_TODO("a constant buffer bound from an offset"); break; } SetCbs(s, a, n, b); }
+    void GetCbs1(Stage s, UINT a, UINT n, ID3D11Buffer** b, UINT* first, UINT* count) { if (b) GetCbs(s, a, n, b); for (UINT i = 0; i < n; ++i) { if (first) first[i] = 0; if (count) count[i] = 4096; } }
+#define N11_CB1(X) void STDMETHODCALLTYPE X##SetConstantBuffers1(UINT a, UINT n, ID3D11Buffer* const* b, const UINT* f, const UINT*) override { SetCbs1(k##X, a, n, b, f); } \
+    void STDMETHODCALLTYPE X##GetConstantBuffers1(UINT a, UINT n, ID3D11Buffer** b, UINT* f, UINT* c) override { GetCbs1(k##X, a, n, b, f, c); }
+    N11_CB1(VS) N11_CB1(PS) N11_CB1(HS) N11_CB1(DS) N11_CB1(GS) N11_CB1(CS)
+#undef N11_CB1
 
     // ---- draws -------------------------------------------------------------------------------------------------------------
     void STDMETHODCALLTYPE Draw(UINT count, UINT start) override { if (prof) ProfDraw(count); if (PrepareDraw(false) && !(dev->objects && ObjDirect(false, count, start, 0))) rec->list->DrawInstanced(count, 1, start, 0); }
@@ -555,6 +584,38 @@ struct Context final : ID3D11DeviceContext {
 // =====================================================================================================================
 // recording
 // =====================================================================================================================
+struct ContextState final : Child<ID3DDeviceContextState> {
+    Context::Saved kept; using Child::Child;
+    ~ContextState() override
+    {
+        const auto drop = [](auto* x) { if (x) x->Unpin(); };
+        for (auto& s : kept.stage) { if (s.shaderObject) s.unpinShader(s.shaderObject); for (auto* x : s.cb) drop(x); for (auto* x : s.srv) drop(x); }
+        for (auto* x : kept.csUav) drop(x); for (auto* x : kept.omUav) drop(x); drop(kept.predicate); drop(kept.layout); for (auto* x : kept.vb) drop(x); drop(kept.ib); for (auto* x : kept.rtv) drop(x); drop(kept.dsv);
+    }
+};
+inline void Context::Exchange(Saved& o)   // each binding with its hold on the object: nothing is counted up or down
+{
+    using std::swap;
+    for (int s = 0; s < kStages; ++s) { StageState& a = stage[s]; Saved::Stage& b = o.stage[s]; swap(a.shader, b.shader); swap(a.shaderObject, b.shaderObject); swap(a.unpinShader, b.unpinShader); swap(a.cb, b.cb); swap(a.srv, b.srv); swap(a.srvEnd, b.srvEnd); swap(a.sampler, b.sampler); }
+    swap(csUav, o.csUav); swap(omUav, o.omUav); swap(omUavCount, o.omUavCount); swap(predicate, o.predicate); swap(predicateValue, o.predicateValue);
+    swap(layout, o.layout); swap(vb, o.vb); swap(vbStride, o.vbStride); swap(vbOffset, o.vbOffset); swap(vbEnd, o.vbEnd); swap(ib, o.ib); swap(ibFormat, o.ibFormat); swap(ibOffset, o.ibOffset);
+    swap(topology, o.topology); swap(rtv, o.rtv); swap(dsv, o.dsv); swap(rtCount, o.rtCount); swap(blend, o.blend); swap(blendFactor, o.blendFactor); swap(sampleMask, o.sampleMask);
+    swap(depth, o.depth); swap(stencilRef, o.stencilRef); swap(raster, o.raster); swap(viewports, o.viewports); swap(viewportCount, o.viewportCount); swap(scissors, o.scissors); swap(scissorCount, o.scissorCount);
+}
+inline void Context::DropState() { if (stateNow) { stateNow->Unpin(); stateNow = nullptr; } }
+inline void STDMETHODCALLTYPE Context::SwapDeviceContextState(ID3DDeviceContextState* state, ID3DDeviceContextState** previous)
+{
+    if (previous) *previous = nullptr; if (deferred || !state) return;   // (Direct3D 11: the immediate context only)
+    if (geo.capturing) GeoInterrupt();
+    if (!stateNow) { stateNow = new ContextState(dev); stateNow->Pin(); stateNow->Release(); }   // what is bound now gets its object: the pin is the context's hold
+    ContextState* const to = static_cast<ContextState*>(state); ContextState* const from = stateNow;
+    if (previous) { from->AddRef(); *previous = from; }
+    if (to == from) return;
+    const bool predicated = predicate != nullptr || to->kept.predicate != nullptr;
+    Exchange(from->kept); Exchange(to->kept);   // `from` takes the context's bindings, the context (empty now) those of `to`
+    to->Pin(); stateNow = to; from->Unpin();
+    MarkAllDirty(); if (predicated && rec && rec->list) ApplyPredication();
+}
 inline void Context::MarkAllDirty()
 {
     for (auto& s : stage) s.dirtyCb = s.dirtySrv = s.dirtySampler = true;
@@ -775,7 +836,7 @@ inline void STDMETHODCALLTYPE Context::ExecuteCommandList(ID3D11CommandList* lis
 inline void STDMETHODCALLTYPE Context::ClearState()
 {
     if (geo.capturing) GeoInterrupt();
-    for (auto& s : stage) { DropShader(s); s.shader = nullptr; for (auto& b : s.cb) Assign(b, (Buffer*)nullptr); for (auto& v : s.srv) Assign(v, (ShaderResourceView*)nullptr); for (auto& x : s.sampler) x = nullptr; }
+    for (auto& s : stage) { DropShader(s); s.shader = nullptr; for (auto& b : s.cb) Assign(b, (Buffer*)nullptr); for (auto& v : s.srv) Assign(v, (ShaderResourceView*)nullptr); s.srvEnd = 0; for (auto& x : s.sampler) x = nullptr; }
     for (auto& u : csUav) Assign(u, (UnorderedAccessView*)nullptr); for (auto& u : omUav) Assign(u, (UnorderedAccessView*)nullptr); omUavCount = 0;
     if (predicate) { Assign(predicate, (Query*)nullptr); predicateValue = FALSE; if (rec && rec->list) ApplyPredication(); }
     Assign(layout, (InputLayout*)nullptr); for (auto& b : vb) Assign(b, (Buffer*)nullptr); Assign(ib, (Buffer*)nullptr);

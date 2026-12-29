@@ -1,0 +1,73 @@
+// Fallout 4 Community Shaders beside Afterglow (docs/port/community_shaders.md). Where the two do the same thing, Community
+// Shaders wins: the options below are held at the given value for the session, whatever f4rhi.ini or a menu says, and menus
+// do not offer them. Nothing is written to a file: without Community Shaders the player's own choices are back.
+//
+// Its settings are read once, before anything else reads a switch. Script extender plugins load in the order of their names,
+// so its DLL is not in memory yet: the file beside ours says that it is installed. Its features are chosen at the start of
+// the game (`load = true` under [features.X] of its settings file), which is also when they can change here.
+#pragma once
+#include "options.h"
+
+namespace community {
+
+struct Rule { const char* feature; const char* option; const char* value; };
+// Feature names as in the headings of FO4CommunityShaders.toml (0.6.0). An option not in the table of options.h is a plain switch.
+inline const Rule kRules[] = {
+    { "ScreenSpaceGI", "F4RHI_GI", "0" }, { "ScreenSpaceGI", "F4RHI_AO", "0" },
+    { "Skylighting", "F4RHI_GI", "0" }, { "ImageBasedLighting", "F4RHI_GI", "0" },               // the light in the shade: theirs
+    { "Skylighting", "F4RHI_SUNCASCADES", "0" }, { "Skylighting", "F4RHI_UMBRA_NOSHADOW", "0" },    // both read the game's own shadow maps, which ray-traced sun shadows leave out
+    { "VolumetricShadows", "F4RHI_SUNCASCADES", "0" }, { "VolumetricShadows", "F4RHI_UMBRA_NOSHADOW", "0" },
+    { "Skylighting", "F4RHI_GODRAYS", "0" }, { "VolumetricShadows", "F4RHI_GODRAYS", "0" },         // with those maps the game draws its own sun shafts and never asks for ours (F4RHI_SunShadows, stage 2)
+    { "ScreenSpaceShadows", "F4RHI_CONTACTSHADOWS", "0" },
+    { "LightLimitFix", "F4RHI_LIGHTSHADOWS", "0" },
+    { "VanillaPBR", "F4RHI_GGX", "0" }, { "VanillaPBR", "F4RHI_METAL", "0" }, { "VanillaPBR", "F4RHI_RTREFLECT", "0" },
+    { "DynamicCubemaps", "F4RHI_RTREFLECT", "0" },
+    { "WaterEffects", "F4RHI_RTREFLECT_WATER", "0" }, { "WaterEffects", "F4RHI_WAVES", "0" }, { "WaterEffects", "F4RHI_FOAM", "0" }, { "WaterEffects", "F4RHI_WATER_COLOUR", "0" },
+    { "UnifiedWater", "F4RHI_RTREFLECT_WATER", "0" }, { "UnifiedWater", "F4RHI_WAVES", "0" }, { "UnifiedWater", "F4RHI_FOAM", "0" }, { "UnifiedWater", "F4RHI_WATER_COLOUR", "0" },
+    { "PerformanceOverlay", "F4RHI_COUNTER", "0" },
+};
+// These replace the graphics device or the swap chain with their own, on a real Direct3D 11 device: there is no renderer of ours then.
+inline const char* const kDevice[] = { "Upscaling", "FrameGeneration", "HDRDisplay", "RenderDoc", "PathTracing" };
+
+struct State { bool installed = false, shaders = true, device = false; char dll[MAX_PATH] = ""; char on[512] = ""; char held[512] = ""; };
+inline State& S() { static State s; return s; }
+
+inline void Add(char* list, size_t size, const char* word) { if (strlen(list) + strlen(word) + 3 < size) { if (*list) strcat_s(list, size, ", "); strcat_s(list, size, word); } }
+inline void Hold(const char* option, const char* value)
+{
+    f4opt::Option* o = f4opt::T().Find(option);
+    char t[80]; sprintf_s(t, "%s=%s", option, value); if (strstr(S().held, t)) return;   // (named by another rule as well: every rule for an option has the same value)
+    if (o) { o->forced = value; o->offer = ""; } else SetEnvironmentVariableA(option, value);
+    Add(S().held, sizeof S().held, t);
+}
+inline void Feature(const char* name)
+{
+    Add(S().on, sizeof S().on, name);
+    for (const char* d : kDevice) if (!strcmp(d, name)) S().device = true;
+}
+
+// `folder`: Afterglow's own, with the last backslash: Data\F4SE\Plugins\. AFTERGLOW_COMMUNITY=0: as if it were not there (tests).
+inline void Start(const char* folder)
+{
+    State& s = S(); char e[8]; if (GetEnvironmentVariableA("AFTERGLOW_COMMUNITY", e, sizeof e) && e[0] == '0') return;
+    sprintf_s(s.dll, "%sFO4CommunityShaders.dll", folder); if (GetFileAttributesA(s.dll) == INVALID_FILE_ATTRIBUTES) return;
+    s.installed = true;
+    char path[MAX_PATH + 64]; sprintf_s(path, "%sFO4CommunityShaders\\FO4CommunityShaders.toml", folder);
+    HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr); if (f == INVALID_HANDLE_VALUE) return;   // (never started yet: every feature is off)
+    const DWORD size = GetFileSize(f, nullptr); char* text = size && size < 4u << 20 ? (char*)malloc(size + 1) : nullptr; DWORD got = 0;
+    if (text && !ReadFile(f, text, size, &got, nullptr)) got = 0; CloseHandle(f); if (!text) return; text[got] = 0;
+    char feature[64] = "", section[64] = "";
+    for (char *line = text, *next; line; line = next) {
+        next = strchr(line, '\n'); if (next) *next++ = 0;
+        char t[128]; size_t n = 0; for (const char* p = line; *p && *p != '#' && n < sizeof t - 1; ++p) if (*p != ' ' && *p != '\t' && *p != '\r') t[n++] = *p; t[n] = 0;
+        if (t[0] == '[') { feature[0] = 0; char* end = strchr(t, ']'); if (end) *end = 0; strncpy_s(section, t + 1, _TRUNCATE); if (!strncmp(section, "features.", 9) && !strchr(section + 9, '.')) strcpy_s(feature, section + 9); continue; }
+        if (feature[0] && !strcmp(t, "load=true")) Feature(feature);
+        if (!strcmp(section, "shader_ownership") && !strcmp(t, "enable_shaders=false")) s.shaders = false;
+    }
+    free(text);
+    if (s.device) { SetEnvironmentVariableA("F4RHI_MODE", "dx11"); return; }   // (StartDefaults then switches nothing on)
+    if (!s.shaders) return;   // its features draw nothing: ours stay
+    char list[sizeof s.on + 2]; sprintf_s(list, "%s, ", s.on);
+    for (const Rule& r : kRules) { char word[64]; sprintf_s(word, "%s, ", r.feature); const char* at = strstr(list, word); if (at && (at == list || at[-1] == ' ')) Hold(r.option, r.value); }
+}
+}   // namespace community
