@@ -13,6 +13,9 @@
 #pragma once
 #include <stdio.h>
 
+#ifdef F4HDR_OFF   // a build without HDR output: the two shaders written after the game's are not in it (LICENSE-f4rhi.md, paragraph 3)
+static const char kHdrTonemap[] = "", kHdrLut[] = "";
+#else
 static const char kHdrTonemap[] = R"f4hdr(
 #if HDR_FADE
 cbuffer Params : register(b2) { float4 P[6]; }
@@ -124,6 +127,8 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_Target0
     return float4(o * (exp2(log2(level) * 0.45454547) * HDR_SCENE), c.w);
 }
 )f4hdr";
+
+#endif   // F4HDR_OFF
 
 // The pass at Present: the float back buffer (2.2-encoded values relative to interface white, not clipped at 1) into
 // the swap chain's encoding. Also the debug views, and the 8-bit picture for screenshots.

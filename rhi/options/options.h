@@ -218,6 +218,9 @@ struct Table
         for (const char* n : { "F4RHI_CLASSIC", "F4RHI_CLASSIC_SELF", "F4RHI_CLASSIC_WASD", "F4RHI_CLASSIC_CLEANSTEP", "F4RHI_CLASSIC_SECTIONS", "F4RHI_CLASSIC_PIPLIGHT" }) if (Option* p = Find(n)) p->offer = "";   // Fallout Classic needs a shader package of its own that Afterglow does not carry
         if (Option* p = Find("F4RHI_FG")) p->offer = "0|2";          // more pictures than 2x would hold the renderer to a third or a quarter of the display's rate
         if (Option* p = Find("F4RHI_HDR")) p->offer = "0|1";         // scRGB shows the same picture (hdr/hdr_out.inl); for tests and capture tools
+#ifdef F4HDR_OFF
+        for (const char* n : { "F4RHI_HDR", "F4RHI_HDR_COLOUR", "F4RHI_DLSS_HDR" }) if (Option* p = Find(n)) p->offer = "";   // not part of this build
+#endif
         if (Option* p = Find("F4RHI_GI")) p->offer = "0|1";          // ReSTIR is not a choice in menus: off / on
         if (Option* p = Find("F4RHI_GGX")) p->offer = "0|1";         // 2 is the comparison mode (lighting\ggx_hook.cpp), a developer's tool
         { int n = 0; const PlayValue* k = PlayOptions(&n); for (int i = 0; i < n; ++i) if (Option* p = Find(k[i].name)) p->play = k[i].value; }

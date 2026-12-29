@@ -44,6 +44,9 @@ static struct DlssHdr {
 
 static bool DlssHdrAsked()
 {
+#ifdef F4HDR_OFF
+    return false;   // needs the replaced tone map (HdrOutPlain)
+#endif
     if (g_hdr.asked < 0) { g_hdr.asked = EnvIs("F4RHI_DLSS_HDR", "1") ? 1 : 0; g_hdr.readAt = g_presentIndex;
         if (g_hdr.asked && g.mode != 3) { g_hdr.asked = 0; Log("DLSS before post-processing (F4RHI_DLSS_HDR): native mode only; DLSS stays in the anti-aliasing slot"); } }
     return g_hdr.asked == 1;

@@ -184,11 +184,11 @@ their offline tests, but it has never been run, so its picture and its cost are 
 This tree is the [f4_decomp](https://github.com/momusdigital/f4_decomp) decompilation of Fallout 4 (at its commit
 `00cee10bb6d00c76f442f3a86f49d6588ce77835`) with a new renderer back end. The game's Direct3D 11 calls are carried
 out in Direct3D 12 by a module of our own (source in [`rhi\`](rhi)), which an F4SE plugin ([`plugin\`](plugin/README.md)) brings into the
-unchanged game together with our versions of 59 game functions. On top of that:
+unchanged game by hooking the game's own functions in memory. On top of that:
 
 - ray-traced sun shadows, lamp shadows, one bounce of indirect light and sun shafts (DXR 1.1 ray queries); metal
   reflections, which are off by default;
-- DLSS Super Resolution and Ray Reconstruction, or AMD FSR upscaling, NVIDIA Reflex, HDR10 output;
+- DLSS Super Resolution and Ray Reconstruction, or AMD FSR upscaling, NVIDIA Reflex; HDR10 output (not in the plugin's builds, see [`LICENSE-f4rhi.md`](LICENSE-f4rhi.md));
 - GGX highlights in the deferred lights;
 - work against hitches: pooled video memory and acceleration structures, scene work off the main thread, a pipeline
   cache, shorter loads;
@@ -250,8 +250,8 @@ On Linux, in a container: [`devtools/linux/README.md`](devtools/linux/README.md)
 AMD's FSR SDK, each from its owner, and no game file. The result is `rhi/out/Afterglow.dll`. A Windows build of the plugin does not exist yet.
 
 > [!NOTE]
-> The plugin hooks the game's own functions in memory; nothing of the decompiled game is compiled into it any more. Two small HDR shaders in it
-> were written after the game's tone mapping ([`LICENSE-f4rhi.md`](LICENSE-f4rhi.md), paragraph 3).
+> The plugin hooks the game's own functions in memory; nothing of the decompiled game is compiled into it any more. HDR output is
+> left out, because its two shaders were written after the game's tone mapping ([`LICENSE-f4rhi.md`](LICENSE-f4rhi.md), paragraph 3).
 
 ### Install
 
@@ -276,8 +276,7 @@ Both belong in `Data\F4SE\Plugins\Afterglow\`, come from your game data, and mus
 ### Run and settings
 
 Start the game with `f4se_loader.exe` (or from your mod manager). Nothing has to be set: the module starts in its play
-configuration (native Direct3D 12, ray-traced shadows and lights, DLSS quality with Ray Reconstruction or, without DLSS, FSR quality, HDR where the
-display has it on, Reflex). Ray-traced reflections are off; the Display row "Reflections" switches them on.
+configuration (native Direct3D 12, ray-traced shadows and lights, DLSS quality with Ray Reconstruction or, without DLSS, FSR quality, Reflex). Ray-traced reflections are off; the Display row "Reflections" switches them on.
 
 - **Settings > Display** in the game shows three rows of ours; "Afterglow options" (or F10 while playing) opens the window with all of them. Rows marked "(restart)" take effect at the next start. Choices
   are saved in `Data\F4SE\Plugins\Afterglow\Afterglow.ini`; delete the file to return to the defaults.
@@ -303,7 +302,7 @@ are in effect, and every fallback says why in a sentence:
 | No DLSS (not an NVIDIA card, or the DLL missing) | FSR upscaling, `FSR ...` |
 | Neither DLSS nor FSR | full resolution with the game's own anti-aliasing; `DLSS: ...` |
 | No Ray Reconstruction DLL | DLSS Super Resolution with our own denoisers |
-| Display without HDR, or HDR off in Windows | SDR; `HDR output: off: ...` |
+| An HDR display | the normal picture; HDR output is not part of the plugin's builds |
 
 Only a person can check the Pip-Boy, VATS, the pause menu, scopes and workbenches; no test of ours sends input to the
 game. Section 5 of [`docs\port\CHANGES.md`](docs/port/CHANGES.md) lists what is known and open.

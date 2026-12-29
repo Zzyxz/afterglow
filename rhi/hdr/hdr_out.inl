@@ -50,6 +50,9 @@ static void HdrOutBefore()
     char e[32] = ""; f4opt::Env("F4RHI_HDR", e, sizeof e);
     g_out.want = !_stricmp(e, "1") || !_stricmp(e, "hdr10") ? 1 : !_stricmp(e, "scrgb") ? 2 : !_stricmp(e, "force") ? 5 : !_stricmp(e, "forcescrgb") ? 6 : 0;
     if (g_out.want && EnvIs("F4RHI_HDR_PRETEND", "sdr")) g_out.want |= 8;   // tests: the display is taken as SDR
+#ifdef F4HDR_OFF
+    if (g_out.want) Log("HDR output: not part of this build; the normal picture"); g_out.want = 0;
+#endif
     N11_SetHdr(g_out.want, nullptr);   // the pass is named once the swap chain has turned out to be HDR
 }
 
@@ -71,6 +74,9 @@ static void HdrOutShaders(ID3D11Device* device, double P, double sceneLevel)
 // Without HDR output, but with DLSS before the tone map asked for (F4RHI_DLSS_HDR): the same three with the game's own arithmetic, only that they write nothing below 0 (hdr_shaders.h, HDR_POSITIVE).
 static void HdrOutPlain(ID3D11Device* device)
 {
+#ifdef F4HDR_OFF
+    return;
+#endif
     if (!device || g.mode != 3 || g_hdrHook.realCreate || !EnvIs("F4RHI_DLSS_HDR", "1")) return;
     Log("HDR output: not on; for F4RHI_DLSS_HDR the game's tone map and colour tables are replaced by the same arithmetic without negative values");
     HdrOutShaders(device, 1.0, 1.0);
