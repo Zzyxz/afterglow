@@ -2,6 +2,7 @@
 // The comment of each group says why; the F4RHI_* functions are in rhi/.
 #include "patches.h"
 #include <math.h>
+#include <stddef.h>
 #include <string.h>
 
 // --- the device and the frame ------------------------------------------------------------------------------------------------------------
@@ -29,7 +30,7 @@ CALL(IdleLoadedCells, void*, (void* a, void* b, void* c, void* d))
     return o_IdleLoadedCells(a, b, c, d);
 }
 MID(IdleAfterCells) { F4RHI_ReflexMark(1); }
-CALL(IdleDraw, void*, (void* a, __m128 b, void* c, void* d)) { F4RHI_ReflexMark(2); return o_IdleDraw(a, b, c, d); }
+CALL(IdleDraw, void*, (void* a, float b, void* c, void* d)) { F4RHI_ReflexMark(2); return o_IdleDraw(a, b, c, d); }
 
 // Frame generation: the picture without the HUD
 static bool s_background;

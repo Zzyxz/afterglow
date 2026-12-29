@@ -10,8 +10,8 @@ fix=lambda s:s.replace('\\','/')
 jobs={}
 def sh(src,prof,entry,var,hdr,defs=()): jobs[hdr]=[DXC,'-nologo','-T',prof,'-E',entry,'-O3',*sum((['-D',d] for d in defs),[]),'-Vn',var,'-Fh',hdr,src]
 main=open(rhi+'/build.ps1',encoding='utf-8-sig').read()
-for prof,e,var,h,src in re.findall(r"-T (\w+) -E (\w+) -O3 -Vn (\w+) -Fh \(Join-Path \$(?:out|dlssOut) '([^']+)'\) \(Join-Path \$here '([^']+)'\)",main):
-    sh(f'{rhi}/{fix(src)}',prof,e,var,f"{out}/{'dlss/' if 'dlss' in src else ''}{h}")
+for prof,e,dd,var,h,src in re.findall(r"-T (\w+) -E (\w+) -O3 ((?:-D\w+ )*)-Vn (\w+) -Fh \(Join-Path \$(?:out|dlssOut) '([^']+)'\) \(Join-Path \$here '([^']+)'\)",main):
+    sh(f'{rhi}/{fix(src)}',prof,e,var,f"{out}/{'dlss/' if 'dlss' in src else ''}{h}",[x[2:] for x in dd.split()])
 for src,var,h,d in re.findall(r"@\('(cull_\w+\.hlsl)', '(\w+)', '([\w.]+)', '(\w+)'\)",main): sh(f'{rhi}/cull/{src}','cs_6_0','main',var,f'{out}/cull/{h}',[d])
 for f in ('build.ps1','rt/test/build.ps1','rt/test/build_refl.ps1'):
     for src,e,var,h,p in re.findall(r"@\('((?:test\\)?\w+\.hlsl)', '(\w+)', '(k\w+)', '([\w.]+\.h)'(?:, '(\w+)')?\)",open(f'{rhi}/{f}',encoding='utf-8-sig').read()):
@@ -39,7 +39,7 @@ for h,c in jobs.items():
 batch(((h,c) for h,c in jobs.items()),'shaders',12)
 S=T+'/sdk'; I=[f'/imsvc{S}/{x}' for x in ('crt/include','sdk/include/ucrt','sdk/include/um','sdk/include/shared','sdk/include/winrt')]
 L=[f'/libpath:{S}/{x}' for x in ('crt/lib/x86_64','sdk/lib/um/x86_64','sdk/lib/ucrt/x86_64')]
-CF=['--target=x86_64-pc-windows-msvc','/nologo','/c','/std:c++17','/O2','/MT','/EHsc','/D_CRT_SECURE_NO_WARNINGS','-mssse3','/clang:-ftrivial-auto-var-init=zero','-Wno-everything','-ferror-limit=30','-fms-compatibility-version=19.40',*I,f'/I{out}',f'/I{out}/rt',f'/I{out}/cull',f'/I{out}/dlss',f'/I{R}/.local/ggx/table']
+CF=['--target=x86_64-pc-windows-msvc','/nologo','/c','/std:c++17','/O2','/MT','/EHsc','/D_CRT_SECURE_NO_WARNINGS','-msse4.1','/clang:-ftrivial-auto-var-init=zero','-Wno-everything','-ferror-limit=30','-fms-compatibility-version=19.40',*I,f'/I{out}',f'/I{out}/rt',f'/I{out}/cull',f'/I{out}/dlss',f'/I{R}/.local/ggx/table']
 dll=[fix(x).lstrip('/') for x in re.findall(r"\$here \+ '(\\[\w\\]+\.cpp)\"",main[main.index('$dll = '):main.index('cmd /c $dll')])]
 rt=['rt/rt_passes.cpp','rt/rt_nrd.cpp']
 T_={'f4rhi.dll':(dll,['d3d11','d3d12','dxgi','user32','advapi32','d3dcompiler'],['/dll']),
@@ -54,10 +54,9 @@ D=lambda t:['/DF4DLSS_OFF','/DF4RR_OFF',f'/I{FX}/api/include',f'/I{FX}/upscalers
 EH=lambda s:['/EHa'] if '__try' in open(f'{rhi}/{s}',errors='replace').read() else []
 obj=lambda t,s:f"{out}/obj/{t.replace('/','_')}__{s.replace('/','_')}.obj"
 batch(((obj(t,s),['clang-cl',*CF,*EH(s),*D(t),f'/Fo{obj(t,s)}','--',f'{rhi}/{s}']) for t,(ss,_,_) in T_.items() for s in ss),'C++ files',12)
-# the plugin: the module's objects, the game functions it replaces and F4SE's entry points
-G=out+'/game'; p=subprocess.run([sys.executable,'-I',R+'/plugin/game_code.py',R,S,G],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True); print([l for l in p.stdout.splitlines() if l.startswith('game functions')] if not p.returncode else p.stdout[-3000:]); bad+=p.returncode!=0
-batch([(out+'/obj/plugin_main.obj',['clang-cl',*CF,f'/Fo{out}/obj/plugin_main.obj','--',R+'/plugin/main.cpp'])],'plugin entry',1)
-batch(((t,['lld-link','/nologo',*x,*L,f'/out:{out}/{t}',*[obj('f4rhi.dll' if t=='Afterglow.dll' else t,s) for s in ss],*(sorted(glob.glob(G+'/*.obj'))+[out+'/obj/plugin_main.obj'] if t=='Afterglow.dll' else []),*[l+'.lib' for l in ls]]) for t,(ss,ls,x) in list(T_.items())+[('Afterglow.dll',(T_['f4rhi.dll'][0],T_['f4rhi.dll'][1]+['gdi32'],['/dll','/errorlimit:60']))]),'links',6)
+# the plugin: the module's objects, its hooks into the game and F4SE's entry points
+batch([(f'{out}/obj/plugin_{f}.obj',['clang-cl',*CF,f'/Fo{out}/obj/plugin_{f}.obj','--',f'{R}/plugin/{f}.cpp']) for f in ('main','hooks','patches')],'plugin files',3)
+batch(((t,['lld-link','/nologo',*x,*L,f'/out:{out}/{t}',*[obj('f4rhi.dll' if t=='Afterglow.dll' else t,s) for s in ss],*([f'{out}/obj/plugin_{f}.obj' for f in ('main','hooks','patches')] if t=='Afterglow.dll' else []),*[l+'.lib' for l in ls]]) for t,(ss,ls,x) in list(T_.items())+[('Afterglow.dll',(T_['f4rhi.dll'][0],T_['f4rhi.dll'][1]+['gdi32'],['/dll','/errorlimit:60']))]),'links',6)
 # a pointer to the start of the module among its constants is an import that was never filled in: the call through it would crash
 import struct
 p=out+'/Afterglow.dll'

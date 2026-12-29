@@ -106,3 +106,26 @@ call  FlareColours        0x14281a33d flare
 mid   WaterLamps          0x14288d3ed waterlamps
 mid   WaterLampCount      0x14288d438 waterlamps
 mid   WaterLamp           0x14288d48f waterlamps
+
+# the deferred lights (patches_light.inl)
+wrap  Lights              0x1428529b0 lights
+mid   SunPlan             0x1428537c2 lights
+mid   SunCasters          0x1428537ef lights
+mid   SunCascades         0x1428537fe lights
+mid   SunAsk              0x1428538b3 lights
+mid   SunShadowKind       0x142853962 lights
+mid   SunWithAmbient      0x142853990 lights
+mid   SunDrawnOutside     0x142853ddf lights
+mid   SunGodrayMask       0x142853e75 lights
+mid   SunDrawn            0x142853f57 lights
+mid   AmbientNeeded       0x142854778 lights
+mid   AmbientBegin        0x142854803 lights
+mid   AmbientEnd          0x142854f41 lights
+mid   LampsBegin          0x142854f6a lights
+mid   LampDraw            0x14285503d lights
+mid   ShadowLampMaps      0x14285565c lights
+mid   ShadowLampDraw      0x1428558a8 lights
+mid   LampsEnd            0x142855cce lights
+
+# the draw commands (patches_draw.inl)
+mid   DrawCommands        0x141d13ba7 packets
