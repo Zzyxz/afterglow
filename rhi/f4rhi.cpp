@@ -4439,7 +4439,7 @@ __declspec(dllexport) void __stdcall F4RHI_Frame(void* rendererData, void* rende
                     float p[8] = {}, by[3] = {}; char line[96]; sscanf_s(c + 5, "%f %f %f", &by[0], &by[1], &by[2]);
                     if (ReadPlayerPlace(p)) { const float sn = sinf(p[2]), cs = cosf(p[2]); const float to[3] = { p[4] + sn * by[0] + cs * by[1], p[5] + cs * by[0] - sn * by[1], p[6] + by[2] };
                         for (int k = 0; k < 3; ++k) { snprintf(line, sizeof line, "player.setpos %c %.1f", "xyz"[k], to[k]); reinterpret_cast<void (*)(const char*)>(exe + 0x125b4a0)(line); } Log("console: %s: now at %.1f %.1f %.1f", c, to[0], to[1], to[2]); } }
-                else if (!strncmp(c, "burst ", 6)) { BurstAsk(c + 6); holdUntil = now + 1500; }   // burst.inl: N consecutive frames of a part of the picture, and what the ray scene held in each
+                else if (!strncmp(c, "burst ", 6)) { BurstAsk(c + 6); holdUntil = now + (c[6] == '~' ? 30 : 1500); }   /* a name with ~ in front: the next word starts at once (a path) */   // burst.inl: N consecutive frames of a part of the picture, and what the ray scene held in each
                 else if (!strcmp(c, "pipboylight")) {   // test: the player's Pip-Boy light (or headlamp) switched without the key: PlayerCharacter::TogglePipboyLight 0x140eb9380 (the sound, ShowPipboyLight(!on, false), the HUD's note), as the game's own handler calls it
                     void* player = *reinterpret_cast<void**>(exe + 0x5aa4388);
                     if (player) { reinterpret_cast<void (*)(void*)>(exe + 0xeb9380)(player); Log("console: pipboylight: PlayerCharacter::TogglePipboyLight called; the light is now %s", *reinterpret_cast<void**>(reinterpret_cast<char*>(player) + 0xc38) ? "on" : "off"); }
