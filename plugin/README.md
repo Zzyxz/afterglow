@@ -18,8 +18,7 @@ edited: the changes are made in memory each time the game starts, and are gone w
 
 `plugin/package.sh` makes an archive for a mod manager, one for each game version. An RTX card uses DLSS, every other card FSR;
 `F4RHI_UPSCALER=fsr` in `Afterglow.ini` picks FSR on an RTX card too. DLSS frame generation needs an RTX 40 or newer; other cards use FSR's.
-NVIDIA Reflex is not in the builds. `get-gpu-files.sh <game>/Data/F4SE/Plugins/Afterglow` fetches the maker's files
-(Linux). Start the game with `f4se_loader.exe`. To remove Afterglow, delete the DLL and the folder.
+NVIDIA Reflex is not in the builds. AMD's and NVIDIA's files are in the download, so there is nothing else to fetch. Start the game with `f4se_loader.exe`. To remove Afterglow, delete the DLL and the folder.
 
 Everything the plugin writes is in `Data\F4SE\Plugins\Afterglow\`: `Afterglow.ini` (the settings, changed in the game under
 Settings > Display), `Afterglow.log`, and the caches. The optional `f4rhi_grass.bin` and `f4rhi_shaders.bin` go there too.
