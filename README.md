@@ -28,7 +28,7 @@ An ongoing modernisation of Fallout 4 (PC): ray-traced lighting, frame generatio
 
 </div>
 
-<p align="center"><a href="https://github.com/local-ai-demon/afterglow/releases/tag/v0.4.0">What is new in 0.4.0</a> &nbsp;·&nbsp; <a href="https://www.nexusmods.com/fallout4/mods/113483">Nexus Mods</a> (0.2.0 so far)<br><sub>Tested on one Linux PC with an AMD card so far. DLSS has not been run on an NVIDIA card yet.</sub></p>
+<p align="center"><a href="https://github.com/local-ai-demon/afterglow/releases/tag/v0.4.0">What is new in 0.4.0</a> &nbsp;·&nbsp; <a href="https://www.nexusmods.com/fallout4/mods/113483">Nexus Mods</a><br><sub>Tested on one Linux PC with an AMD card so far. DLSS has not been run on an NVIDIA card yet.</sub></p>
 
 <p align="center">
 <a href="#side-by-side"><b>Comparison</b></a> &nbsp;·&nbsp;
