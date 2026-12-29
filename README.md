@@ -3,12 +3,12 @@
 <h1 align="center">Afterglow</h1>
 
 <p align="center">
-An ongoing modernisation of Fallout 4 (PC, 1.10.163): ray-traced lighting, frame generation, low latency<br>and fixes for running at high frame rates.
+An ongoing modernisation of Fallout 4 (PC): ray-traced lighting, frame generation, low latency<br>and fixes for running at high frame rates.
 </p>
 
 <p align="center">
 <a href="#roadmap"><img alt="status: work in progress" src="https://img.shields.io/badge/status-work%20in%20progress-E8A33D?style=flat-square"></a>
-<a href="#requirements"><img alt="game: Fallout 4 1.10.163" src="https://img.shields.io/badge/game-Fallout%204%201.10.163-3B6EA5?style=flat-square"></a>
+<a href="#requirements"><img alt="game: Fallout 4 1.10.163 and 1.11.240" src="https://img.shields.io/badge/game-Fallout%204%201.10.163%20%7C%201.11.240-3B6EA5?style=flat-square"></a>
 <a href="#how-it-works"><img alt="renderer: Direct3D 12 + DXR 1.1" src="https://img.shields.io/badge/renderer-Direct3D%2012%20+%20DXR%201.1-3B6EA5?style=flat-square"></a>
 <a href="#licence"><img alt="licence: MIT and CC0" src="https://img.shields.io/badge/licence-MIT%20and%20CC0-4C9A5B?style=flat-square"></a>
 </p>
@@ -17,7 +17,18 @@ An ongoing modernisation of Fallout 4 (PC, 1.10.163): ray-traced lighting, frame
 <a href="https://www.nexusmods.com/fallout4/mods/113483"><img alt="Download on Nexus Mods" height="48" src="https://img.shields.io/badge/Download%20on-Nexus%20Mods-E6832B?style=for-the-badge&labelColor=1D1D21"></a>
 </p>
 
-<p align="center"><b>Beta 0.2.0</b> &nbsp;·&nbsp; <a href="https://www.nexusmods.com/fallout4/mods/113483">Nexus Mods</a> &nbsp;·&nbsp; <a href="https://github.com/local-ai-demon/afterglow/releases/tag/v0.2.0-beta">GitHub release</a><br><sub>Needs Fallout 4 1.10.163 and F4SE 0.6.23. Tested on one Linux PC with an AMD card so far.</sub></p>
+<p align="center"><b>Beta 0.3.0</b>: choose the download for your game version</p>
+
+<div align="center">
+
+| Fallout 4 | F4SE | Download |
+|---|---|---|
+| **1.10.163** | 0.6.23 | [Afterglow v0.3.0 - 1.10.163.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.3.0/Afterglow.v0.3.0.-.1.10.163.zip) |
+| **1.11.240** | 0.7.9 | [Afterglow v0.3.0 - 1.11.240.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.3.0/Afterglow.v0.3.0.-.1.11.240.zip) |
+
+</div>
+
+<p align="center"><a href="https://github.com/local-ai-demon/afterglow/releases/tag/v0.3.0">What is new in 0.3.0</a> &nbsp;·&nbsp; <a href="https://www.nexusmods.com/fallout4/mods/113483">Nexus Mods</a> (0.2.0 so far)<br><sub>Tested on one Linux PC with an AMD card so far. DLSS has not been run on an NVIDIA card yet.</sub></p>
 
 <p align="center">
 <a href="#side-by-side"><b>Comparison</b></a> &nbsp;·&nbsp;
@@ -72,17 +83,23 @@ What Afterglow adds so far:
 |---|---|
 | **Lighting** | ReSTIR indirect light, extra light bounces and ray-traced reflections with much less noise. |
 | **Volumetric smoke** | Smoke from fires has depth and is lit by ray-traced sunlight and by the fire. Its own toggle in the options window. [How it works](docs/port/smoke.md) |
+| **Fire** | Flames are coloured by their heat, with a yellow core, and hide what is behind them. Fires light the ground and walls around them, with ray-traced shadows. Two toggles: "Hot flames" and "Firelight". |
+| **Explosions** | A blast lights the street and the houses, and goes dark when its fire is gone. |
 | **Shade sliders** | "Bounced light strength" and "Shade brightness" set how dark shaded streets are, while playing. |
 | **Smoother frames** | Scene building off the main thread, steadier shadows and a video memory limit, from Fallout4-RT 1.2. |
 | **Water** | Lakes and rivers mirror the shore, bridges, trees, the land behind and the sky, ray-traced and moving with the ripples. About half a millisecond where water is in view, free elsewhere. |
 | **Metal** | Bare metal can reflect like metal, told apart from paint, rust and wood by the game's own material files. Off at first. From Fallout4-RT 1.3. [How it works](docs/port/materials.md) |
 | **Upscale before effects** | FSR or DLSS can work on the scene's own light, before bloom and tone map. Off at first. From Fallout4-RT 1.3. |
-| **Frame generation** | AMD FSR, or NVIDIA DLSS on RTX 40 and newer when the build includes NVIDIA's SDK. Output is held just under the display's refresh rate. |
-| **Low latency** | AMD Anti-Lag 2, NVIDIA Reflex (needs NVIDIA's SDK in the build) or Intel XeLL, by graphics card. |
+| **Upscaling** | NVIDIA DLSS with Ray Reconstruction on RTX cards, AMD FSR on every other card. The files of both are in the download. |
+| **Frame generation** | AMD FSR, or NVIDIA DLSS on RTX 40 and newer. Output is held just under the display's refresh rate. |
+| **Low latency** | AMD Anti-Lag 2, NVIDIA Reflex (not in the downloads yet) or Intel XeLL, by graphics card. |
 | **Settings** | A window of its own with six pages: Settings > Display > Afterglow options, or F10 while playing. It says what each setting does and costs. |
 | **High frame rates** | Game speed and jump height no longer change with the frame rate. |
 | **Script extender** | An F4SE plugin: the game's program file stays as it is, and other F4SE plugins load beside it. [With other mods](plugin/README.md#with-other-mods) |
 | **Card setup** | [`tools/get-gpu-files.sh`](tools/get-gpu-files.sh) finds the graphics card (Linux) and fetches the files its maker publishes for it. |
+
+![The same fires with the game's own flames (left) and Afterglow's (right)](docs/images/fire.jpg)
+<sub>The game's own flames on the left, Afterglow's on the right. The light they throw on the street is Afterglow's in both.</sub>
 
 ![The same fire with flat smoke (left) and volumetric smoke (right), by day and at night](docs/images/smoke.jpg)
 
@@ -92,7 +109,8 @@ What Afterglow adds so far:
 - [x] Frame generation and low latency
 - [x] Volumetric smoke
 - [x] F4SE plugin in place of a changed executable
-- [ ] Volumetric explosions
+- [x] Better fire, and explosions that light their surroundings
+- [x] Fallout 4 1.11.240 beside 1.10.163
 - [x] Ray-traced water reflections
 - [ ] Better water: waves, foam and depth
 - [ ] Fewer loading screens
@@ -193,7 +211,7 @@ unchanged game by hooking the game's own functions in memory. On top of that:
 
 - ray-traced sun shadows, lamp shadows, one bounce of indirect light and sun shafts (DXR 1.1 ray queries); metal
   reflections, which are off by default;
-- DLSS Super Resolution and Ray Reconstruction, or AMD FSR upscaling, NVIDIA Reflex; HDR10 output (not in the plugin's builds, see [`LICENSE-f4rhi.md`](LICENSE-f4rhi.md));
+- DLSS Super Resolution and Ray Reconstruction, or AMD FSR upscaling; NVIDIA Reflex and HDR10 output (not in the plugin's builds, see [`LICENSE-f4rhi.md`](LICENSE-f4rhi.md));
 - GGX highlights in the deferred lights;
 - work against hitches: pooled video memory and acceleration structures, scene work off the main thread, a pipeline
   cache, shorter loads;
@@ -235,8 +253,8 @@ lists every path).
 ## Getting started
 
 > [!IMPORTANT]
-> **Source only.** There are no game files, no executables, no shader bytecode and no third-party SDK files here. You
-> need your own copy of the game, and you build the plugin yourself. Read upstream's README
+> **To play, use a download from the top of this page.** The repository itself is source only: no game files, no executables, no shader
+> bytecode and no third-party SDK files. You need your own copy of the game. Read upstream's README
 > ([`README_f4_decomp.md`](README_f4_decomp.md)) first: everything it says about what the decompilation is, and is not, applies here too.
 > Read [`LICENSE-f4rhi.md`](LICENSE-f4rhi.md) for what is licensed and what is not.
 
@@ -244,15 +262,15 @@ lists every path).
 
 | What | Where from |
 |---|---|
-| **Fallout 4 for PC, version 1.10.163** | your own copy. Steam's current version is newer; the plugin declines to load there |
-| **F4SE 0.6.23** | [f4se.silverlock.org](https://f4se.silverlock.org) |
+| **Fallout 4 for PC, version 1.10.163 or 1.11.240** | your own copy. On any other version the plugin declines to load |
+| **F4SE 0.6.23** for 1.10.163, **0.7.9** for 1.11.240 | [f4se.silverlock.org](https://f4se.silverlock.org) |
 | **A graphics card with DXR 1.1** for the ray tracing | [minimum and recommended systems](docs/port/system_requirements.md) |
-| **The card maker's files** for upscaling and frame generation | [`tools/get-gpu-files.sh`](tools/get-gpu-files.sh) fetches them on Linux; otherwise from [AMD's FSR SDK 2.4](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK), `Kits/FidelityFX/signedbin` |
+| **The card maker's files** for upscaling and frame generation | in the downloads. For a build of your own: [`tools/get-gpu-files.sh`](tools/get-gpu-files.sh) fetches them on Linux; otherwise from [AMD's FSR SDK 2.4](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK), `Kits/FidelityFX/signedbin` |
 
 ### Build
 
 On Linux, in a container: [`devtools/linux/README.md`](devtools/linux/README.md). It needs Microsoft's C++ and Windows SDK headers and libraries, dxc and
-AMD's FSR SDK, each from its owner, and no game file. The result is `rhi/out/Afterglow.dll`. A Windows build of the plugin does not exist yet.
+AMD's FSR SDK, NVIDIA's DLSS SDK if you want DLSS, each from its owner, and no game file. The result is `rhi/out/Afterglow.dll`. A Windows build of the plugin does not exist yet.
 
 > [!NOTE]
 > The plugin hooks the game's own functions in memory; nothing of the decompiled game is compiled into it any more. HDR output is
@@ -265,7 +283,7 @@ AMD's FSR SDK, each from its owner, and no game file. The result is `rhi/out/Aft
 | `Afterglow.dll` | `Data\F4SE\Plugins\` |
 | `amd_fidelityfx_*.dll` or the other files of your card's maker | `Data\F4SE\Plugins\Afterglow\` |
 
-Or install Afterglow from [Nexus Mods](https://www.nexusmods.com/fallout4/mods/113483) or `Afterglow.zip` from the [beta release](https://github.com/local-ai-demon/afterglow/releases/tag/v0.2.0-beta) with your mod manager; `plugin/package.sh` makes the same archive from your own build. To go back, remove the mod: nothing else was changed. Coming from an
+Or install the archive for your game version from the [0.3.0 release](https://github.com/local-ai-demon/afterglow/releases/tag/v0.3.0) with your mod manager; `plugin/package.sh` makes the same archives from your own build. To go back, remove the mod: nothing else was changed. Coming from an
 earlier Afterglow: put your original `Fallout4.exe` back and delete `f4rhi.dll`.
 
 <details>
@@ -333,7 +351,7 @@ need an NVIDIA card; some need files made from your game data in `.local\`.
 - The f4_decomp source and tools: CC0 1.0 ([`LICENSE`](LICENSE)), as upstream states and with the limits upstream states: CC0
   grants no rights in Fallout 4, its code, its data, the libraries linked into it, or any trademark.
 - [`third_party\zlib-1.2.7`](third_party/zlib-1.2.7): the zlib licence.
-- NVIDIA's SDKs, AMD's FSR SDK and its DLLs, Microsoft's compilers and SDKs, f4_decomp_exe: not included; theirs.
+- NVIDIA's SDKs, AMD's FSR SDK and its DLLs, Microsoft's compilers and SDKs, f4_decomp_exe: not in this repository; theirs. The downloads carry AMD's and NVIDIA's files with their licences.
 
 <sub>Fallout, Fallout 4, Bethesda and ZeniMax are trademarks of ZeniMax Media Inc. This project is not affiliated with or
 endorsed by them. Takedown requests for the decompiled source go to upstream's contact in <a href="README_f4_decomp.md">README_f4_decomp.md</a>; for
