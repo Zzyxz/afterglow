@@ -87,7 +87,7 @@ What Afterglow adds so far:
 | **Explosions** | A blast lights the street and the houses, and goes dark when its fire is gone. |
 | **Shade sliders** | "Bounced light strength" and "Shade brightness" set how dark shaded streets are, while playing. |
 | **Smoother frames** | Scene building off the main thread, steadier shadows and a video memory limit, from Fallout4-RT 1.2. |
-| **Water** | Lakes and rivers mirror the shore, bridges, trees, the land behind and the sky, ray-traced and moving with the ripples. About half a millisecond where water is in view, free elsewhere. |
+| **Water** | Lakes, rivers and the sea mirror the shore, bridges, trees and the sky, ray-traced. New in the source, in the next release: rolling waves, foam along shores and around posts and rocks, and a depth you can see. 0.5 to 0.7 ms where water is in view, free elsewhere. [How it works](docs/port/water.md#0-the-plugins-water) |
 | **Metal** | Bare metal can reflect like metal, told apart from paint, rust and wood by the game's own material files. Off at first. From Fallout4-RT 1.3. [How it works](docs/port/materials.md) |
 | **Upscale before effects** | FSR or DLSS can work on the scene's own light, before bloom and tone map. Off at first. From Fallout4-RT 1.3. |
 | **Upscaling** | NVIDIA DLSS with Ray Reconstruction on RTX cards, AMD FSR on every other card. The files of both are in the download. |
@@ -101,6 +101,8 @@ What Afterglow adds so far:
 ![The same fires with the game's own flames (left) and Afterglow's (right)](docs/images/fire.jpg)
 <sub>The game's own flames on the left, Afterglow's on the right. The light they throw on the street is Afterglow's in both.</sub>
 
+![The same river: the game's own water (left) and Afterglow's (right)](docs/images/water.jpg)
+
 ![The same fire with flat smoke (left) and volumetric smoke (right), by day and at night](docs/images/smoke.jpg)
 
 ### Roadmap
@@ -112,7 +114,7 @@ What Afterglow adds so far:
 - [x] Better fire, and explosions that light their surroundings
 - [x] Fallout 4 1.11.240 beside 1.10.163
 - [x] Ray-traced water reflections
-- [ ] Better water: waves, foam and depth
+- [x] Better water: waves, foam and depth (next release)
 - [ ] Fewer loading screens
 - [ ] 4K textures
 

@@ -47,7 +47,9 @@ cbuffer ReflCb : register(b3)
     float3 r_waterMin; float r_waterCap;      // the box around all of them (scene space); the largest share of the game's water colour replaced
     float3 r_waterMax; uint r_sparse;
     float r_limit; float r_rippleTime; uint r_waterFlags; float r_ripple;   // waterFlags: 1 water alone, 2 a miss takes the sky or far land on the screen
-    float2 r_rippleAt; float2 r_pad4;   // r_sparse (REFL_RAWOUT, a ray a pixel): 0 or 1 every pixel is traced; 2, 4: one of so many, another one each frame
+    float2 r_rippleAt; float r_waveTall; float r_waveLen;   // r_sparse (REFL_RAWOUT, a ray a pixel): 0 or 1 every pixel is traced; 2, 4: one of so many, another one each frame
+    float r_waveHeading; float r_foam; float r_waterDepth; float r_pad5;   // waves: crest to trough (0: the old faint ripples alone), longest, heading; foam and depth colour: strength, 0 off
+    float2 r_edgeAt; float r_edgeHalf; float r_pad6;   // the loaded square: beyond it the game draws a simple stand-in for water that is not in the list
 };
 #define REFL_REUSE    1u   // hits and misses the camera sees take last frame's lit colour (t_prevColor)
 #define REFL_SKYCUBE  2u   // t_skyCube is bound: misses off screen read it
@@ -201,6 +203,8 @@ bool ScreenColor(GbufView v, float3 at, float3 dir, float3 n, bool haveNormal, b
             if (length(GbufPosition(v, px + 0.5, raw) - g_cameraPos) < r_farScreen) return false;
             prevUv = uv + GbufMotion(px) + (r_prevJitter - r_jitter);
         } else {
+            // water (spread): a branch beside this pixel has its colour in the sky's own edge pixels, which the waves would draw as fine lines
+            if (spread > 0) { static const int2 kAround[4] = { int2(4, 0), int2(-4, 0), int2(0, 4), int2(0, -4) }; for (int e = 0; e < 4; ++e) if (!GbufIsSky(t_depth.Load(int3(clamp(px + kAround[e], 0, int2(v.rect) - 1), 0)))) return false; }
             float4 pc = mul(g_worldToPrevClip, float4(g_prevCameraPos + dir * 1e6, 1)); if (pc.w <= 0) return false;
             prevUv = GbufUv(pc) + r_prevJitter;
         }
@@ -461,6 +465,7 @@ void atrous(uint3 id : SV_DispatchThreadID)
     u_0[h] = float4(mean, varSum / (wSum * wSum));
 }
 
+#include "rt_water.hlsli"
 // ---- water (REFL_WATER) ---------------------------------------------------------------------------------------------
 // The game draws water after its lighting, into the lit scene, and writes neither the G-buffer nor depth: nothing above
 // knows a pixel is water. So the water surfaces in view arrive as a short list of triangles (t_waterTris; they are NOT
@@ -471,7 +476,8 @@ void atrous(uint3 id : SV_DispatchThreadID)
 //             still, so it needs no accumulation and gives Ray Reconstruction nothing to mistake for detail). What it
 //             meets is taken as the trace pass takes it, but lit without random choices (ambient and the sun only);
 //             a ray that meets nothing brings nothing, and the game's own water reflection stays.
-//             u_0: rgb, a = 1 if the ray met something. u_1: rg normal, b distance from the camera (0: no water).
+//             u_0: rgb, a = 1 if the ray met something. u_1: rg normal, b distance from the camera (0: no water), a the bed's depth
+//             straight below plus 1, below 0 where the sun does not reach the water.
 //   resolve   a pixel is water where the plane of a neighbouring traced pixel's water lies in front of its depth:
 //             the result is rgb = the reflection, a = MINUS the share of the game's water colour it replaces
 //             (Schlick's Fresnel for water x r_waterGain, at most r_waterCap). The negative sign is what tells the
@@ -537,7 +543,12 @@ void water(uint3 id : SV_DispatchThreadID)
                     c = lerp(Sky(rd), c, seen * seen * (3 - 2 * seen)); met = 1;
                     c = Finite(c); float l = Luma(c); if (l > r_clampLuma) c *= r_clampLuma / l;
                 }
-                raw = float4(c, met); geo = float4(OctEnc(n), best, 1);
+                float under = 0, lit = 1;
+                if (r_waterDepth + r_foam + r_waveTall > 0) {
+                    under = Closest(pos - n * 0.5, float3(0, 0, -1), 0, kWaterDeep, ht) ? ht.t : kWaterDeep;
+                    if (g_flags & RT_FLAG_SUN) lit = Luma(Visibility(from, g_toSun, 0, g_shadowRayLength)) > 0.5;
+                }
+                raw = float4(c, met); geo = float4(OctEnc(n), best, lit > 0 ? under + 1 : -under - 1);
             }
         }
     }
@@ -551,37 +562,61 @@ float2 Waves(float2 p, float foot)
     for (int i = 0; i < 4; ++i) { float k = 6.2831853 / kWave[i].z; s += kWave[i].xy * (kWave[i].w * saturate(kWave[i].z / (3 * foot) - 0.5) * cos(k * dot(kWave[i].xy, p) - sqrt(686 * k) * r_rippleTime + 1.7 * i)); }
     return s;
 }
-// Is the game's pixel px water with a reflection to show? o: rgb the reflection, a = minus the share it takes.
+// Is the game's pixel px water? o: rgb light to add, a = WaterPack of what stays of the picture under it.
 bool WaterAt(GbufView v, uint2 px, out float4 o)
 {
     o = 0; float rawD = t_depth.Load(int3(px, 0)); if (GbufIsFirstPerson(rawD)) return false;
     float2 pc = px + 0.5; float3 dir = GbufViewDir(v, pc);
     float dist = GbufIsSky(rawD) ? 1e30 : length(GbufPosition(v, pc, rawD) - g_cameraPos);
     int2 size = TracedSize(v); float2 u = (pc - r_jitter * v.rect) / r_ratio - 0.5;
-    if (r_ripple > 0) {   // the waves tilt the mirror: this pixel shows what the flat one shows at the pixel whose ray leaves in the same direction
-        int2 q0 = clamp(int2(u + 0.5), 0, size - 1); float4 g0 = t_waterGeo.Load(int3(q0, 0));
-        if (g0.z > 0) {
-            float3 n0 = OctDec(g0.xy), at = g_cameraPos + dir * g0.z; float facing = max(-dot(n0, dir), 0.02);
-            float2 s = r_ripple * Waves(at.xy + r_rippleAt, g0.z * r_pixelAngle / r_ratio / facing);
-            float3 seen = reflect(reflect(dir, normalize(float3(-s, 1))), n0);
-            if (dot(n0, seen) < -0.012) { float4 cs = mul(r_worldToClip, float4(g_cameraPos + seen * 1e5, 1));
-                if (cs.w > 0) { float2 un = GbufUv(cs) * v.rect / r_ratio - 0.5; int2 qn = int2(un + 0.5); if (all(qn >= 0) && all(qn < size) && t_waterGeo.Load(int3(qn, 0)).z > 0) u = un; } }
+    // the surface here, from the four traced pixels around
+    float3 n = 0; float t = 0, wAll = 0, under = 0, sun = 0;
+    for (int m = 0; m < 4; ++m) {
+        int2 k = int2(m & 1, m >> 1), q = int2(floor(u)) + k; if (any(q < 0) || any(q >= size)) continue;
+        float4 g = t_waterGeo.Load(int3(q, 0)); if (g.z <= 0) continue;
+        float3 gn = OctDec(g.xy); float den = dot(gn, dir); if (den > -0.01) continue;
+        float gt = dot(gn, GbufViewDir(v, WaterCentre(v, q)) * g.z) / den; if (gt <= 0 || gt >= dist) continue;   // that water's plane at this pixel: behind the scene here
+        float2 f = u - floor(u); float w = (k.x ? f.x : 1 - f.x) * (k.y ? f.y : 1 - f.y) + 0.01;
+        n += gn * w; t += gt * w; under += (abs(g.w) - 1) * w; sun += (g.w > 0) * w; wAll += w;
+    }
+    if (wAll <= 0) return false;
+    n = normalize(n); t /= wAll;
+    WaterPoint p; p.dir = dir; p.dist = t; p.under = max(under / wAll, 0); p.sun = (g_flags & RT_FLAG_SUN) ? sun / wAll : 0; p.way = min(dist - t, 1e4);
+    float facing = max(-dot(n, dir), 0.02), foot = t * r_pixelAngle / r_ratio / facing; p.world = g_cameraPos.xy + dir.xy * t + r_rippleAt;
+    // waves: lower over a shallow bed, lower where the wind is weak; a pixel looks a little further on where the surface has sunk below the sheet
+    float2 slope = r_ripple * Waves(p.world, foot); float crest = 0, lost = 0;
+    if (r_waveTall > 0) {
+        float gust = 0.55 + 0.75 * WaterNoise(p.world / 1900 + r_rippleTime * 0.02), tall = r_waveTall * gust * saturate(p.under / (3 * r_waveTall)) * (1 + saturate((p.under - 500) / 900)) * ((g_flags & RT_FLAG_SUN) ? 1 : 0.3);
+        if (tall > 0.05) {
+            float3 w = WaveField(p.world, foot, lost); float2 on = dir.xy * (tall * (1 - w.z) / max(facing, 0.12));
+            w = WaveField(p.world + on, foot, lost); slope += w.xy * tall; lost *= tall; crest = w.z * saturate(gust);
         }
     }
-    int2 ip = int2(floor(u)); float2 f = u - ip;
-    float3 sum = 0; float wAll = 0, met = 0, fres = 0, farSum = 0;
-    for (int j = 0; j < 4; ++j) {
-        int2 k = int2(j & 1, j >> 1), q = ip + k; if (any(q < 0) || any(q >= size)) continue;
-        float4 g = t_waterGeo.Load(int3(q, 0)); if (g.z <= 0) continue;
-        float3 n = OctDec(g.xy); float den = dot(n, dir); if (den > -0.01) continue;
-        float t = dot(n, GbufViewDir(v, WaterCentre(v, q)) * g.z) / den; if (t <= 0 || t >= dist) continue;   // that water's plane at this pixel: behind the scene here
-        float w = (k.x ? f.x : 1 - f.x) * (k.y ? f.y : 1 - f.y) + 0.01; float4 c = t_waterRaw.Load(int3(q, 0));
-        sum += c.rgb * w; met += c.a * w; wAll += w; fres += (0.02 + 0.98 * pow(saturate(1 + den), 5)) * w; farSum += t * w;
+    float3 nw = normalize(float3(n.xy / max(n.z, 0.1) - slope, 1));
+    {   // the waves tilt the mirror: this pixel shows what the flat one shows at the pixel whose ray leaves in the same direction
+        float3 seen = reflect(reflect(dir, nw), n);
+        if (dot(n, seen) < -0.012) { float4 cs = mul(r_worldToClip, float4(g_cameraPos + seen * 1e5, 1));
+            if (cs.w > 0) { float2 un = GbufUv(cs) * v.rect / r_ratio - 0.5; int2 qn = int2(un + 0.5); if (all(qn >= 0) && all(qn < size) && t_waterGeo.Load(int3(qn, 0)).z > 0) u = un; } }
     }
-    if (met < 1e-4) return false;
-    float share = min(fres / wAll * r_waterGain, r_waterCap) * (met / wAll) * saturate((r_waterMaxDist - farSum / wAll) / (0.2 * r_waterMaxDist));
-    if (share < 0.002) return false;
-    o = float4(sum / met, -share); return true;
+    int2 ip = int2(floor(u)); float2 f = u - ip; float3 sum = 0; float met = 0, wm = 0;
+    for (int j = 0; j < 4; ++j) {
+        int2 k = int2(j & 1, j >> 1), q = ip + k; if (any(q < 0) || any(q >= size) || t_waterGeo.Load(int3(q, 0)).z <= 0) continue;
+        float w = (k.x ? f.x : 1 - f.x) * (k.y ? f.y : 1 - f.y) + 0.01; float4 c = t_waterRaw.Load(int3(q, 0)); sum += c.rgb * w; met += c.a * w; wm += w;
+    }
+    float2 off = abs(p.world - r_rippleAt - r_edgeAt); float edge = saturate((r_edgeHalf - max(off.x, off.y)) / 3500);   // gives way to the stand-in instead of ending in a line
+    float far = saturate((r_waterMaxDist - t) / (0.2 * r_waterMaxDist)) * edge * edge * (3 - 2 * edge), cosV = max(-dot(nw, dir), 0.01) + 0.5 * lost;
+    float share = met > 1e-4 ? min((0.02 + 0.98 * pow(saturate(1 - cosV), 5)) * r_waterGain, r_waterCap) * (met / wm) * far : 0;
+    float3 mirror = met > 1e-4 ? sum / met : 0, add = 0; float way = 0, foam = 0;
+    float3 sky = Sky(float3(0, 0, 1)); sky = lerp(sky, Luma(sky), 0.5); float3 sunIn = g_sunColor * p.sun;
+    if (r_waterDepth > 0) {   // the water has a colour of its own, more of it the more water the eye looks through; thin crests let the sun behind them through
+        way = min(p.way, 600) * r_waterDepth * far; float body = 1 - exp(-way / 260), through = pow(saturate(dot(dir, g_toSun) * 0.5 + 0.5), 4) * crest * crest;
+        add = kWaterBody * (sky + sunIn * (0.75 * saturate(g_toSun.z) + 1.6 * through)) * body;
+    }
+    add = lerp(add, mirror, share);
+    if (r_foam > 0) { foam = WaterFoam(p, foot, r_waveTall > 0 ? crest : 0, slope) * far; add = lerp(add, 0.5 * (sky + sunIn * saturate(dot(nw, g_toSun))), foam); }
+    float cover = 1 - (1 - share) * (1 - foam);
+    if (cover < 0.002 && way < 0.5) return false;
+    o = float4(Finite(add), WaterPack(cover, way, frac(52.9829189 * frac(dot(float2(px), float2(0.06711056, 0.00583715)))))); return true;
 }
 
 // ---- to the game's resolution ---------------------------------------------------------------------------------------

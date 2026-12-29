@@ -78,7 +78,7 @@ inline const PlayValue* PlayOptions(int* count)
         { "F4RHI_LIGHTSHADOWS", "1" }, { "F4RHI_LIGHTFILL", "2" }, { "F4RHI_LIGHTFILL_SCALE", "0.5" }, { "F4RHI_LIGHTSHADOWS_SHADE", "40" },
         { "F4RHI_RTREFLECT_WATER", "1" },   // water mirrors the shore, the far land and the sky; nothing where no water is in view
         { "F4RHI_PIPBOYLIGHT_MODE", "1" },   // the player's own light casts shadows; the Display row offers Game's own / Shadows / Flashlight
-        { "F4RHI_SMOKE", "1" }, { "F4RHI_FIRE", "1" }, { "F4RHI_FIRE_LIGHT", "1" }, { "F4RHI_FG", "2" }, { "F4RHI_LOWLATENCY", "auto" }, { "F4RHI_WAVES", "1" }, { "F4RHI_FOG_BRIGHT", "0.6" }, { "F4RHI_FOG_FAR", "0.12" },
+        { "F4RHI_SMOKE", "1" }, { "F4RHI_FIRE", "1" }, { "F4RHI_FIRE_LIGHT", "1" }, { "F4RHI_FG", "2" }, { "F4RHI_LOWLATENCY", "auto" }, { "F4RHI_WAVES", "1" }, { "F4RHI_FOAM", "1" }, { "F4RHI_WATER_COLOUR", "1" }, { "F4RHI_FOG_BRIGHT", "0.6" }, { "F4RHI_FOG_FAR", "0.12" },
         { "F4RHI_SMOOTH", "1" }, { "F4RHI_RELEASEMS", "1" }, { "F4RHI_PLACED", "2" }, { "F4RHI_LOADHOLD", "5" },
         { "F4RHI_LOADSCALE", "1" }, { "F4RHI_PIPBOYSCALE", "0" }, { "F4RHI_POSTSCALE", "1" }, { "F4RHI_FLARESCALE", "1" },
     };
@@ -126,7 +126,7 @@ inline const MenuPlace* MenuOrder(int* count)
         { "F4RHI_AO", "" },
         { "F4RHI_SMOKE", "" }, { "F4RHI_FIRE", "" }, { "F4RHI_FIRE_LIGHT", "" }, { "F4RHI_GODRAYS", "" }, { "F4RHI_GODRAYS_SCALE", "F4RHI_GODRAYS" }, { "F4RHI_FOG_STYLE", "F4RHI_GODRAYS" }, { "F4RHI_AIR", "F4RHI_GODRAYS" }, { "F4RHI_AIR_WARM", "F4RHI_AIR" },
         { "F4RHI_FOV_FIRST", "" }, { "F4RHI_FOV_THIRD", "" }, { "F4RHI_FOV_HANDS", "" },
-        { "F4RHI_METAL", "" }, { "F4RHI_RTREFLECT", "" }, { "F4RHI_RTREFLECT_RAYS", "F4RHI_RTREFLECT" }, { "F4RHI_RTREFLECT_WATER", "" }, { "F4RHI_FOG_FAR", "" }, { "F4RHI_FOG_BRIGHT", "" }, { "F4RHI_WAVES", "" }, { "F4RHI_GRASS_FAR", "" }, { "F4RHI_CONTACTSHADOWS", "" },
+        { "F4RHI_METAL", "" }, { "F4RHI_RTREFLECT", "" }, { "F4RHI_RTREFLECT_RAYS", "F4RHI_RTREFLECT" }, { "F4RHI_RTREFLECT_WATER", "" }, { "F4RHI_WAVES", "F4RHI_RTREFLECT_WATER" }, { "F4RHI_FOAM", "F4RHI_RTREFLECT_WATER" }, { "F4RHI_WATER_COLOUR", "F4RHI_RTREFLECT_WATER" }, { "F4RHI_FOG_FAR", "" }, { "F4RHI_FOG_BRIGHT", "" }, { "F4RHI_GRASS_FAR", "" }, { "F4RHI_CONTACTSHADOWS", "" },
         { "F4RHI_FAR_COLOUR", "" }, { "F4RHI_HDR", "" }, { "F4RHI_HDR_COLOUR", "F4RHI_HDR" },
         { "F4RHI_POSTSCALE", "" }, { "F4RHI_FLARESCALE", "" }, { "F4RHI_LOADSCALE", "" },   // repairs under a render scale: on in play, seldom touched
     };
@@ -170,7 +170,7 @@ struct Table
         F4OPT("F4RHI_RTTRANSMIT", "Light through thin surfaces", "Ray tracing", CHOICE, RESTART, 0, 0, 0, "0|1|2", "Off|Foliage|Foliage and sheets", "0", "Leaves and thin sheets let part of the light through."),
         F4OPT("F4RHI_RTREFLECT", "Reflections", "Ray tracing", CHOICE, RESTART, 0, 0, 0, "0|1|lite|metal", "Off|On|Lite|Metal", "0", "Ray-traced reflections. Lite: shiny cube-mapped surfaces only, one ray for 4 x 4 pixels, short rays. Metal: metal alone, whole parts of it, cleaned up by Ray Reconstruction (needs Metal surfaces)."),
         F4OPT("F4RHI_RTREFLECT_RAYS", "Metal reflection rays", "Ray tracing", CHOICE, LIVE, 0, 0, 0, "1|2|4", "Every pixel|1 in 2|1 in 4", "1", "How many of metal's pixels get a reflection ray each frame. Every pixel is clean; fewer rays are a little faster and leave fine grain on bright metal. Needs Reflections: Metal and Ray Reconstruction."),
-        F4OPT("F4RHI_RTREFLECT_WATER", "Water reflections", "Ray tracing", CHOICE, RESTART, 0, 0, 0, "0|1", "Off|On", "0", "Ray-traced: water mirrors the shore, bridges, trees, the land behind and the sky. Works with Reflections off; not together with Reflections: Metal."),
+        F4OPT("F4RHI_RTREFLECT_WATER", "Better water", "Ray tracing", CHOICE, RESTART, 0, 0, 0, "0|1", "Off|On", "0", "Ray-traced: water mirrors the shore, bridges, trees, the land behind and the sky. Waves, foam and depth colour need it. Works with every choice of Reflections."),
         F4OPT("F4RHI_GGX", "GGX lighting", "Ray tracing", CHOICE, RESTART, 0, 0, 0, "0|1|2", "Off|On|Comparison (numpad + steps through the sets)", "0", "Replacement light shaders with GGX highlights. 2 is a developer comparison mode and is not offered in menus."),
         F4OPT("F4RHI_CASTERS", "Shadow caster feed", "Ray tracing", TOGGLE, RESTART, 0, 1, 1, "", "", "0", "Objects outside the view still cast ray-traced shadows."),
         F4OPT("F4RHI_CASTER_RANGE", "Caster range (units)", "Ray tracing", SLIDER, LIVE, 1000, 40000, 500, "", "", "10000", "How far away things outside the picture still cast shadows into it. 70 units are about a metre."),
@@ -185,7 +185,9 @@ struct Table
         F4OPT("F4RHI_RELEASEMS", "Release budget (ms a frame)", "Smoothness", SLIDER, RESTART, 0, 20, 0.5, "", "", "0", "Freed resources are released a little each frame."),
         F4OPT("F4RHI_PLACED", "Pooled video memory", "Smoothness", CHOICE, RESTART, 0, 0, 0, "0|1|2", "Off|First form|Pool", "0", "Textures and buffers placed in shared heaps."),
         F4OPT("F4RHI_LOADHOLD", "Hold after loading (seconds)", "Smoothness", SLIDER, RESTART, 0, 30, 1, "", "", "0", "The loading screen stays until the scene's work has caught up, at most this long."),
-        F4OPT("F4RHI_WAVES", "Water waves", "Water and fog", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "Waves on outdoor water that run in from the sea, and algae that floats on them. Needs the shader package with the water shaders."),
+        F4OPT("F4RHI_WAVES", "Water waves", "Water and fog", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "Rolling waves on lakes, rivers and the sea; lower in the shallows and indoors. Needs Better water."),
+        F4OPT("F4RHI_FOAM", "Water foam", "Water and fog", SLIDER, LIVE, 0, 2, 0.1, "", "", "0", "Foam that runs up the shore and gathers around posts, rocks and wrecks. 0 is off. Needs Better water."),
+        F4OPT("F4RHI_WATER_COLOUR", "Water depth", "Water and fog", SLIDER, LIVE, 0, 2, 0.1, "", "", "0", "How murky water is: its own colour grows and the bed fades the deeper it gets. 0 is the game's own. Needs Better water."),
         F4OPT("F4RHI_FOG_BRIGHT", "Fog brightness", "Water and fog", SLIDER, LIVE, 0.3, 1, 0.05, "", "", "1", "Brightness of the outdoor distance fog. 1 is the game's own."),
         F4OPT("F4RHI_FOG_FAR", "Fog amount", "Water and fog", SLIDER, LIVE, 0.04, 1, 0.04, "", "", "1", "How thick the outdoor distance fog is. 1 is the game's own."),
         F4OPT("F4RHI_GRASS_FAR", "Grass distance", "Water and fog", CHOICE, LIVE, 0, 0, 0, "0|3|4", "Game's own|Far|Farthest", "0", "Grass beyond the cells the game has loaded. Needs f4rhi_grass.bin beside the game; loads nothing else there."),

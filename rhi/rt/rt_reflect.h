@@ -82,6 +82,7 @@ struct ReflectSettings {
     bool  waterFar = false;         // a mirror ray that meets nothing takes the sky or the far land the camera sees in its direction (fading toward the picture's edge)
     float waterRipple = 0;          // how much the waves move what is mirrored (0: a flat mirror)
     float waterTime = 0, waterAt[2] = {};   // the waves' clock in seconds, and what added to a scene point gives its place in the world
+    float waveTall = 0, waveLength = 520, waveHeading = 0.6f, waterFoam = 0, waterDepth = 0, waterEdge[3] = { 0, 0, 1e6f };   // live: crest to trough (0: flat with faint ripples), longest wave, where it runs (radians); strength of foam and of the water's own colour (rt_water.hlsli); the square the game has loaded: centre (scene space) and half its side
     float waterMaxDist = 12000.0f;  // water further from the camera is left alone (fading over the last fifth)
     UINT  debug = 0;                // 0 none; 2 where each ray's colour came from (green: last frame's picture, red: lit here, cyan: sky from the picture, blue: cube map / ambient); 3 alpha; 4 hit distance; 5 history length; 6 the raw trace
 };

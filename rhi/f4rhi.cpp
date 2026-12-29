@@ -1229,7 +1229,7 @@ const UINT kAttrPoolUints = 48u << 20;   // 192 MB (64 until 2026-12-25; up to 9
 // With none set nothing below changes: no attribute pool, no 64-byte instance records, no glass.
 static bool EnvIs(const char* name, const char* value);
 static bool RtNextRestir() { static int v = -1; if (v < 0) v = EnvIs("F4RHI_GI", "restir") || EnvIs("F4RHI_GI_RESTIR", "1") ? 1 : 0; return v != 0; }   // the indirect light by rtp::RestirGi (everything else of F4RHI_GI=1 as it is)
-static int RtNextFlags() { static int v = -1; if (v < 0) { int f = (EnvIs("F4RHI_SOFTSHADOWS", "1") ? 1 : 0) | (EnvIs("F4RHI_GI", "1") || RtNextRestir() ? 2 : 0); if (EnvIs("F4RHI_LIGHTSHADOWS", "1")) f |= 8; if (EnvIs("F4RHI_RTREFLECT", "1") || EnvIs("F4RHI_RTREFLECT", "lite") || EnvIs("F4RHI_RTREFLECT", "metal") || EnvIs("F4RHI_RTREFLECT_WATER", "1")) f |= 16; if (f && EnvIs("F4RHI_RTGLASS", "1")) f |= 4; v = f; } return v; }   // 8: the local lights' pass (F4RHI_LIGHTSHADOWS, further down) needs the passes' scene and geometry texture too. 16: reflections (rt\rt_reflect_game.inl; the bit was 8 on branch w3-refl)
+static int RtNextFlags() { static int v = -1; if (v < 0) { int f = (EnvIs("F4RHI_SOFTSHADOWS", "1") ? 1 : 0) | (EnvIs("F4RHI_GI", "1") || RtNextRestir() ? 2 : 0); if (EnvIs("F4RHI_LIGHTSHADOWS", "1")) f |= 8; if (EnvIs("F4RHI_RTREFLECT", "1") || EnvIs("F4RHI_RTREFLECT", "lite") || EnvIs("F4RHI_RTREFLECT", "metal")) f |= 16; if (EnvIs("F4RHI_RTREFLECT_WATER", "1")) f |= 32; if (f && EnvIs("F4RHI_RTGLASS", "1")) f |= 4; v = f; } return v; }   // 8: the local lights' pass (F4RHI_LIGHTSHADOWS, further down) needs the passes' scene and geometry texture too. 16: reflections (rt\rt_reflect_game.inl), 32: water (rt\rt_water_game.inl)
 // Light through thin things (docs/port/rt_transmission.md; check R13), only with the rhi\rt passes, off by default:
 // F4RHI_RTTRANSMIT=1 foliage (alpha-tested shapes whose material is a tree's, shader flag 61, or has back-light power; of their triangles those that are sheets, not the skin of a trunk: MarkThin),
 // 2 also two-sided static sheets with back-light power that are not alpha-tested (cloth, shades). A shadow ray that
@@ -2203,7 +2203,7 @@ static SRWLOCK g_lodFoundLock = SRWLOCK_INIT; static std::vector<const void*> g_
 // registered for that frame (WaterGather). A flat sheet whose triangles fill its own rectangle (a cell's water is a
 // grid) is kept as the two triangles of that rectangle. The scene itself is not changed: the geometry goes on through
 // SceneGeometry as it always did. Nothing here runs unless the switch is on.
-static bool WaterWanted() { static const bool v = !EnvIs("F4RHI_RTREFLECT", "metal") && EnvIs("F4RHI_RTREFLECT_WATER", "1"); return v; }
+static bool WaterWanted() { static const bool v = EnvIs("F4RHI_RTREFLECT_WATER", "1"); return v; }
 struct WaterMesh { std::vector<float> tris; float xf[16] = {}; UINT64 seenAt = 0; const void* shape = nullptr; UINT vertices = 0, triangles = 0; };
 static std::mutex g_waterLock; static std::unordered_map<const void*, WaterMesh> g_water;   // by geometry
 static std::atomic<long> g_waterSeen{ 0 }, g_waterRefused{ 0 };
@@ -5831,7 +5831,7 @@ static void Crumb(ID3D12GraphicsCommandList* l, const char* name)
 }
 static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT* dsIds)
 {
-    int want = RtNextFlags() & (3 | 16); const bool lamps = (RtNextFlags() & 8) != 0;   // 16: reflections (rt_reflect_game.inl). lamps: the geometry texture alone is wanted too (the local lights' pass)
+    int want = RtNextFlags() & (3 | 16 | 32); const bool lamps = (RtNextFlags() & 8) != 0;   // 16: reflections (rt_reflect_game.inl). lamps: the geometry texture alone is wanted too (the local lights' pass)
     if ((!want && !lamps) || rn.failed || !Bridged() || dv.failed) return 0;
     if (rn.ranAt == g_presentIndex + 1) return rn.result;
     rn.ranAt = g_presentIndex + 1; rn.result = 0;
@@ -5848,7 +5848,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
     if (!reading || !ReadCameraMore(pick.picked, &more)) return 0;
     const bool haveSun = ReadSun(ray.toSun), haveLight = ReadSunAndAmbient(&lr);
     if (!haveSun) want &= ~1;
-    if (!haveLight) want &= ~(2 | 16);
+    if (!haveLight) want &= ~(2 | 16 | 32);
     if (!want && !lamps) return 0;
     memcpy(ray.posAdjust, cam.posAdjust, sizeof ray.posAdjust); memcpy(g_cameraPos, cam.posAdjust, sizeof g_cameraPos);
     if (!DepthViewPrepare(depth, light, true) || !RayViewReady()) return 0;
@@ -6025,8 +6025,9 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
         if (!dv.extraUsable[i]) { static int said = 0; if (said++ < 3) Log("rt passes: no shared copy of the %s target; not run", i ? "motion vector" : "normal"); return 0; }
         g.context11->CopyResource(dv.extra11[i].Get(), extraSrc[i]);
     }
-    if (!g_reflNow) want &= ~16;   // "rtset refl 0"
+    if (!g_reflNow) want &= ~(16 | 32);   // "rtset refl 0"
     if ((want & 16) && !ReflectInputs11(rd, rtIds)) want &= ~16;
+    if ((want & 32) && !WaterInputs11()) want &= ~32;
     AtlasService(); TableService();
     if (LodAlphaService()) g_lodAlpha.bind = true;   // F4RHI_LODCASTERS_TREES
     if (dv.src != depth || !dv.srcSrv) {
@@ -6120,7 +6121,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
         c.shadowSpp = rn.shadowSpp; c.giSpp = rn.giSpp; c.lightCount = 0; c.rayBias = 2.0f; c.biasGrow = 0.002f; c.biasMax = rn.biasMax;
         c.giRayLength = c.shadowRayLength = 1e6f; c.giClamp = 8.0f; c.offscreenBounce = rn.floorIn >= 0 ? rn.floorIn : lr.interior ? 0.25f : 0.0f;
         c.tableTex = scene.table12 ? 1u : ~0u; c.pad2 = g_bounceGrey; c.litScale = 3.0f; c.lightEven = 0.25f;   // (the game's light targets hold a third of the light: its composite multiplies by 3)
-        if ((want & (2 | 16)) && rn.lightMode && rn.lightAt && rn.gridAt) {   // local lights for the hits: read into the upload buffer, then their grid
+        if ((want & (2 | 16 | 32)) && rn.lightMode && rn.lightAt && rn.gridAt) {   // local lights for the hits: read into the upload buffer, then their grid
             static rtp::Light lights[kRtMaxLights]; long boxes = 0;
             int read = ReadLights(lights, cam.posAdjust, rn.lightMode, &boxes);
             if (read >= 0 && EmissiveLightsOn()) {   // glowing shapes without a lamp light the hits too (and are found here: this list has every light of the game, in view or not)
@@ -6178,6 +6179,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
         if (own) rn.passes.End(rt.list.Get());
         if (rn.passes.nrd && !rn.nrd.Ready() && !rn.nrdLost) { rn.nrdLost = true; Log("rt passes: NRD stopped (%s); the passes' own denoiser runs from here", rn.nrd.Error()); }
         rn.kept = f; rn.preparedAt = g_presentIndex + 1; rn.cameraEntry = pick.picked; memcpy(rn.eyeNow, eye, sizeof eye); memcpy(rn.posAdjustNow, cam.posAdjust, sizeof rn.posAdjustNow);
+        if ((want & 32) && !WaterRun12(f, !continued || jumped)) want &= ~32;
         if ((want & 16) && !ReflectRun12(f, !continued || jumped)) want &= ~16;   // reflections: on this list, after the other passes; the jitter is f.c.jitter (one convention: integration_w3.md section 3)
         auto out = [&](ID3D12Resource* from, ID3D12Resource* to) {   // the results stay the passes' own (history); the Direct3D 11 side reads a copy
             Transition(from, kRead, D3D12_RESOURCE_STATE_COPY_SOURCE); Transition(to, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
@@ -6736,7 +6738,7 @@ static bool GameLamps() { __try { const char* const s = *reinterpret_cast<const 
 __declspec(dllexport) int __cdecl F4RHI_Ambient(int stage, void* rendererData, void* renderTargetManager, int secondTarget)
 {
     const bool gi = (RtNextFlags() & 2) != 0;   // F4RHI_GI=1: the ambient is replaced by traced indirect light (the rhi\rt passes) instead of being multiplied by traced occlusion
-    const bool reflect = (RtNextFlags() & 16) != 0;   // F4RHI_RTREFLECT=1: this is also where the traced reflections join the light targets
+    const bool reflect = (RtNextFlags() & (16 | 32)) != 0;   // F4RHI_RTREFLECT=1: this is also where the traced reflections join the light targets
     if (!Bridged() || dv.failed || !(g_ambientOcclusion.load(std::memory_order_relaxed) || gi || reflect)) return 0;
     if (stage == 0) return 1;
     if (!rendererData || !renderTargetManager) return 0;

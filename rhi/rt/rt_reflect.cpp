@@ -29,9 +29,11 @@ struct ReflCb {                    // rt_reflect.hlsl: ReflCb
     float waterMin[3], waterCap;
     float waterMax[3]; UINT sparse;
     float limit, rippleTime; UINT waterFlags; float ripple;
-    float rippleAt[2], pad4[2];
+    float rippleAt[2], waveTall, waveLen;
+    float waveHeading, foam, waterDepth, pad5;
+    float edge[3], pad6;
 };
-static_assert(sizeof(ReflCb) == 272 && sizeof(ReflCb) <= 768, "ReflCb must match rt_reflect.hlsl");
+static_assert(sizeof(ReflCb) == 304 && sizeof(ReflCb) <= 768, "ReflCb must match rt_reflect.hlsl");
 enum { P_TRACE, P_TEMPORAL, P_ATROUS, P_RESOLVE, P_WATER, P_COUNT };
 enum : UINT { REFL_REUSE = 1, REFL_SKYCUBE = 2, REFL_ENVONLY = 4, REFL_NOVIRTUAL = 8, REFL_W_VANILLA = 16, REFL_W_GGX = 32, REFL_ENVMAP = 64, REFL_MISSKEEP = 128, REFL_PICK = 256, REFL_W_ENVSCALE = 512, REFL_SOFTGATE = 4096, REFL_STEADY = 8192, REFL_METAL = 16384, REFL_RAWOUT = 32768, REFL_WATER = 1024, REFL_NOGROUND = 2048 };
 enum { kCbSlots = 64, kCbHalf = 768, kCbSize = 2 * kCbHalf };   // a slot: RtCb, then ReflCb (768 as rt_passes.cpp's slot: rtp::Constants is 576 bytes since the merge with w3-rtscale and w3-lights)
@@ -269,6 +271,7 @@ void Reflections::Prepare(ID3D12GraphicsCommandList4* list, const ReflectFrame& 
         for (UINT i = 0; i < waterNow_ * 3; ++i) for (int k = 0; k < 3; ++k) { const float x = frame.water[i * 3 + k]; r.waterMin[k] = (std::min)(r.waterMin[k], x - 1.0f); r.waterMax[k] = (std::max)(r.waterMax[k], x + 1.0f); }
         r.flags |= REFL_WATER; r.waterCount = waterNow_; r.waterReach = s.waterReach; r.waterGain = s.waterGain; r.waterCap = s.waterCap; r.waterMaxDist = (std::max)(1.0f, s.waterMaxDist);
         r.waterFlags = (s.waterOnly ? 1u : 0u) | (s.waterFar ? 2u : 0u); r.ripple = s.waterRipple; r.rippleTime = s.waterTime; r.rippleAt[0] = s.waterAt[0]; r.rippleAt[1] = s.waterAt[1];
+        r.waveTall = s.waveTall; r.waveLen = s.waveLength; r.waveHeading = s.waveHeading; r.foam = s.waterFoam; r.waterDepth = s.waterDepth; for (int k = 0; k < 3; ++k) r.edge[k] = s.waterEdge[k];
     }
     frame_.water = nullptr;
     r.envGain = s.envGain;

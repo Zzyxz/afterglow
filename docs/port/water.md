@@ -4,6 +4,30 @@ State: version 1.3 (unchanged since 1.2). In the play configuration: the depth c
 waves, the distance fog and the ground fog with its sunbeams. "Default" in the tables is what the code does with nothing set and
 `F4RHI_DEFAULTS=0`; `release_defaults.md` lists what a normal start gets. The water parts need the optional shader package.
 
+## 0. The plugin's water
+
+The plugin ships no shader package, so everything from section 1 on that rebuilds the game's water shaders does nothing there. Its water is a pass of
+its own (`rhi/rt/rt_water_game.inl`, `rhi/rt/rt_water.hlsli`, the `water` and `resolve` entries of `rhi/rt/rt_reflect.hlsl`) that leaves the
+game's shaders and meshes alone:
+
+- A ray for every rendered pixel meets the water surfaces the game registered. From there one ray goes to what is mirrored, one straight down to
+  the bed, one to the sun.
+- **Waves:** nine trains, 520 units and shorter, 16 units crest to trough; lower over a shallow bed and indoors, higher over a deep one. They tilt the
+  mirror and change how much it reflects. The surface itself stays the game's flat sheet.
+- **Depth:** the water sends back a little light of its own, more the more water the eye looks through, and takes red from the bed first.
+- **Foam:** at the rim, in sheets that run up the shore, where something stands out of the water, and on the highest crests.
+- The result is drawn over the game's own water before tone mapping: light to add, and for each colour what is left of the picture below.
+- Toward the edge of the loaded cells it gives way to the game's distant water, which never reaches the plugin.
+
+| Switch | In play | |
+|---|---|---|
+| `F4RHI_RTREFLECT_WATER` | 1 | the whole pass ("Better water"; restart). Independent of `F4RHI_RTREFLECT` since 2026-12-29; before, `metal` switched it off |
+| `F4RHI_WAVES` | 1 | live; `_HEIGHT` 16, `_LENGTH` 520 units, `_HEADING` 35 degrees |
+| `F4RHI_FOAM` | 1 | live, 0 to 2 |
+| `F4RHI_WATER_COLOUR` | 1 | live, 0 to 2: "Water depth" |
+
+Cost on a Radeon RX 7900 XTX at 2560 x 1440, Quality: 0.25 to 0.65 ms a frame with water in view. Not looked at yet: water indoors, DLSS.
+
 ## 1. What the game does
 
 Ordinary water is six pixel shaders (technique 21e, 25e with ripples, 1e, 5e, and 10204, 10004 for distant water), drawn after the
