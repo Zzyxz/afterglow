@@ -13,7 +13,11 @@ An ongoing modernisation of Fallout 4 (PC, 1.10.163): ray-traced lighting, frame
 <a href="#licence"><img alt="licence: MIT and CC0" src="https://img.shields.io/badge/licence-MIT%20and%20CC0-4C9A5B?style=flat-square"></a>
 </p>
 
-<p align="center"><b><a href="https://github.com/local-ai-demon/afterglow/releases/tag/v0.2.0-beta">Download the beta (0.2.0)</a></b><br><sub>Needs Fallout 4 1.10.163 and F4SE 0.6.23. Tested on one Linux PC with an AMD card so far.</sub></p>
+<p align="center">
+<a href="https://www.nexusmods.com/fallout4/mods/113483"><img alt="Download on Nexus Mods" height="48" src="https://img.shields.io/badge/Download%20on-Nexus%20Mods-E6832B?style=for-the-badge&labelColor=1D1D21"></a>
+</p>
+
+<p align="center"><b>Beta 0.2.0</b> &nbsp;·&nbsp; <a href="https://www.nexusmods.com/fallout4/mods/113483">Nexus Mods</a> &nbsp;·&nbsp; <a href="https://github.com/local-ai-demon/afterglow/releases/tag/v0.2.0-beta">GitHub release</a><br><sub>Needs Fallout 4 1.10.163 and F4SE 0.6.23. Tested on one Linux PC with an AMD card so far.</sub></p>
 
 <p align="center">
 <a href="#side-by-side"><b>Comparison</b></a> &nbsp;·&nbsp;
@@ -261,7 +265,7 @@ AMD's FSR SDK, each from its owner, and no game file. The result is `rhi/out/Aft
 | `Afterglow.dll` | `Data\F4SE\Plugins\` |
 | `amd_fidelityfx_*.dll` or the other files of your card's maker | `Data\F4SE\Plugins\Afterglow\` |
 
-Or install `Afterglow.zip` from the [beta release](https://github.com/local-ai-demon/afterglow/releases/tag/v0.2.0-beta) with your mod manager; `plugin/package.sh` makes the same archive from your own build. To go back, remove the mod: nothing else was changed. Coming from an
+Or install Afterglow from [Nexus Mods](https://www.nexusmods.com/fallout4/mods/113483) or `Afterglow.zip` from the [beta release](https://github.com/local-ai-demon/afterglow/releases/tag/v0.2.0-beta) with your mod manager; `plugin/package.sh` makes the same archive from your own build. To go back, remove the mod: nothing else was changed. Coming from an
 earlier Afterglow: put your original `Fallout4.exe` back and delete `f4rhi.dll`.
 
 <details>
