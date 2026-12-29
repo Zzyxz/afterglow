@@ -5,6 +5,7 @@ extern "C" {
 int __cdecl F4RHI_DlssHdr(int stage, void* rendererData, void* renderTargetManager, float* offsets);
 int __cdecl F4RHI_DlssGame(void* rendererData, void* renderTargetManager, unsigned sourceId, unsigned destId, float offsetX, float offsetY);
 int __cdecl F4RHI_FlareScale(void* renderTargetManager, float* ratios);
+void __cdecl F4RHI_GlassLight(const void* geometry, const float* bound, float influence, float* light);
 int __cdecl F4RHI_LoadReady(void);
 int __cdecl F4RHI_LoadScale(int stage, void* renderTargetManager);
 int __cdecl F4RHI_PipboyScale(int stage, void* renderTargetManager);

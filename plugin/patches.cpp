@@ -352,6 +352,15 @@ MID(WaterLamp)   // a lamp that does not light water: black, at a radius that di
 #include "patches_light.inl"
 #include "patches_draw.inl"
 
+// Glass: the game lights it, its reflection included, with one colour for the whole outdoors, also in a dark alley. Behind the place that writes the colour (rbx) for one object
+MID(EffectLight)
+{
+    const char* pass = c.bp<const char*>(0x208); const char* geo = *(const char* const*)(pass + 0x18); const char* prop = *(const char* const*)(pass + 0x10); if (!geo || !prop) return;
+    const char* alpha = *(const char* const*)(geo + 0x130); const char* mat = *(const char* const*)(prop + 0x58); if (!alpha || !mat) return;
+    const unsigned short blend = *(const unsigned short*)(alpha + 0x28); if (!(blend & 1) || ((blend >> 1) & 15) != 6 || ((blend >> 5) & 15) != 7 || !*(const void* const*)(mat + 0x68)) return;   // see-through, with a reflection picture: glass, not smoke or stains
+    F4RHI_GlassLight(geo, (const float*)(geo + 0xb0), *(const unsigned char*)(mat + 0xb5) / 255.0f, (float*)c.rbx);
+}
+
 #define WRAPSITE(n, g, rva, size, crc, ...) static const unsigned char k_##n[] = { __VA_ARGS__, 0 };
 #define MIDSITE(n, g, rva, size, crc, ...) static const unsigned char k_##n[] = { __VA_ARGS__, 0 };
 #define CALLSITE(n, g, rva)

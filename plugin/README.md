@@ -26,7 +26,7 @@ Settings > Display), `Afterglow.log`, and the caches. The optional `f4rhi_grass.
 
 Mods made of game files (textures, meshes, `.esp`, `.esl`, `.esm`) are not touched by any of this. For other F4SE plugins:
 
-- Afterglow hooks the game at the 109 places listed in [`sites.txt`](sites.txt): some at the start of a function, some at one call or
+- Afterglow hooks the game at the 110 places listed in [`sites.txt`](sites.txt): some at the start of a function, some at one call or
   instruction inside. The game's own functions keep running, so other plugins' hooks on them and on what they call keep working.
 - Before a place is touched, the game's code there is compared with a checksum. If another plugin changed it first, a hook at the start of a
   function or on a call is chained (both run); any other place is left alone together with the rest of its group, and that one feature is off.

@@ -28,6 +28,8 @@ static const Place kPlaces[] = {
     { "F4RHI_CONTACTSHADOWS",     0, "Sun", "", "Too little to measure." },
     { "F4RHI_GI",                 0, "Bounced light", "", "About 1.1 ms a frame outdoors, up to 2.7 ms in large rooms." },
     { "F4RHI_GI_SUNSCALE",        0, "Bounced light", "F4RHI_GI", "Free." },
+    { "F4RHI_GI_SKY",             0, "Bounced light", "F4RHI_GI", "Free." },
+    { "F4RHI_GLASS_LIGHT",        0, "Bounced light", "F4RHI_GI", "Under 0.1 ms a frame." },
     { "F4RHI_GI_SHADE",           0, "Bounced light", "F4RHI_GI", "Free." },
     { "F4RHI_GI_COLOUR",          0, "Bounced light", "F4RHI_GI", "Free." },
     { "F4RHI_GI_INDOORS",         0, "Bounced light", "F4RHI_GI", "Many: 0.4 to 0.8 ms a frame indoors." },

@@ -5420,7 +5420,7 @@ struct RtNext {
     ComPtr<ID3D11PixelShader> psMask, psAddGi;
     UINT64 ranAt = 0, okAt = 0; int result = 0; UINT frame = 0;
     bool havePrev = false; double prevClip[16] = {}; float prevPosAdjust[3] = {}, prevEye[3] = {};   // last frame: unjittered view-projection (clip = M x scene position), PosAdjust, eye in that frame's scene space
-    float sunRadius = 0.27f, blend = 1, sunScale = 1, ambScale = 1, floorIn = -1; int forceSun = -1; UINT shadowSpp = 1, giSpp = 1; bool debugGi = false;
+    float sunRadius = 0.27f, blend = 1, sunScale = 1, ambScale = 1, ambAsked = -1, skyAsked = 2, floorIn = -1; int forceSun = -1; UINT shadowSpp = 1, giSpp = 1; bool debugGi = false;
     int lightMode = 2; bool useLit = false, backBlack = false, backSun = true, backSheets = false; float biasMax = 16; float thinLayers = 3, thinTint = 1; bool thinDebug = false;
     bool geoNormal = true, rescue = true, jitterExact = false; float prevJitter[2] = {}, jitterMost = 0; UINT renderW = 0, renderH = 0; double recordMs = 0;   // rt_scale.md: jitter in pixels of the rendered rectangle; recordMs: the CPU's part that is the passes themselves
     // local lights at hits: this frame's list and its grid, in two upload buffers
@@ -5433,6 +5433,8 @@ struct RtNext {
     double ms = 0; long frames = 0, shadowFrames = 0, giFrames = 0;
 };
 static RtNext rn;
+#include "rt_glass_cs.h"
+#include "rt/rt_glass.inl"   // ray-traced light on glass (F4RHI_GLASS_LIGHT)
 static void Crumb(ID3D12GraphicsCommandList* l, const char* name);   // (hitch-s1d, defined above RtNextRun: the reflection pass names its dispatches too)
 #include "rt/rt_reflect_game.inl"   // ray-traced reflections (F4RHI_RTREFLECT): ReflectInputs11, ReflectRun12, ReflectCompose, ReflectKeepScene
 struct CameraMore { float viewMat[16]; float unjittered[16]; };
@@ -6083,8 +6085,14 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
         memcpy(c.toSun, ray.toSun, sizeof c.toSun); c.sunTanRadius = tanf(rn.sunRadius * 3.14159265f / 180.0f);
         memcpy(g_rtToSun, ray.toSun, 12); g_rtToSun[3] = haveSun ? 1.f : 0.f; if (ray.toSun[2] < g_rtSunZ[0]) g_rtSunZ[0] = ray.toSun[2]; if (ray.toSun[2] > g_rtSunZ[1]) g_rtSunZ[1] = ray.toSun[2];
         rn.sunImageScale = ReadSunImageScale();   // the deferred shader's sun colour is pow(diffuse, 2.2) x dimmer x this
-        { static UINT64 seen = 0; if (g_presentIndex - seen >= 30) { seen = g_presentIndex; char v[32]; float s = f4opt::Env("F4RHI_GI_SUNSCALE", v, sizeof v) ? (float)atof(v) : 1, a = GetEnvironmentVariableA("F4RHI_GI_AMBSCALE", v, sizeof v) ? (float)atof(v) : lr.interior || s <= 1 ? 1 : 0.9f; if (!(s >= 0 && s < 100)) s = 1; if (!(a >= 0 && a < 100)) a = 1;
-            if (s != rn.sunScale || a != rn.ambScale) { rn.sunScale = s; rn.ambScale = a; Log("indirect light: sun at hits %.2f (F4RHI_GI_SUNSCALE), sky light of misses %.2f (F4RHI_GI_AMBSCALE)", s, a); } } }   // read again while the game runs
+        { static UINT64 seen = 0; if (g_presentIndex - seen >= 30) { seen = g_presentIndex; char v[32]; float s = f4opt::Env("F4RHI_GI_SUNSCALE", v, sizeof v) ? (float)atof(v) : 1, a = GetEnvironmentVariableA("F4RHI_GI_AMBSCALE", v, sizeof v) ? (float)atof(v) : -1; const float sky = f4opt::Env("F4RHI_GI_SKY", v, sizeof v) ? (float)atof(v) : 2; if (!(s >= 0 && s < 100)) s = 1; if (!(a >= 0 && a < 100)) a = -1; rn.ambAsked = a; rn.skyAsked = sky >= 1 && sky <= 4 ? sky : 1;
+            if (s != rn.sunScale) { rn.sunScale = s; Log("indirect light: sun at hits %.2f (F4RHI_GI_SUNSCALE)", s); } } }   // read again while the game runs
+        {   // F4RHI_GI_SKY: under a clear sky the game's sun is some 14 times as strong as its sky light, about twice what it is outdoors; the
+            // traced sky makes up for that. By the ratio of the two, so that an overcast sky, dusk and the night stay as they are.
+            const float w[3] = { 0.2126f, 0.7152f, 0.0722f }; float sun = 0, amb = 0; for (int i = 0; i < 3; ++i) { sun += w[i] * lr.sun[i] * rn.sunImageScale; amb += w[i] * powf((std::max)(lr.amb[3][i], 0.0f), 2.2f); }
+            const float ratio = amb > 1e-5f ? sun * (std::max)(0.0f, ray.toSun[2]) / amb : 0, part = haveSun ? (std::min)(1.0f, (std::max)(0.0f, (ratio - 2) / 4)) * (std::min)(1.0f, (std::max)(0.0f, (sun - 0.1f) / 0.4f)) : 0;   // (the moon is a sun of 0.03)
+            rn.ambScale = rn.ambAsked >= 0 ? rn.ambAsked : lr.interior ? 1 : 1 + (rn.skyAsked - 1) * part;
+            static float told = -1; static int times = 0; if (times < 40 && fabsf(told - rn.ambScale) > 0.2f) { told = rn.ambScale; ++times; Log("indirect light: sky light x %.2f (F4RHI_GI_SKY %.1f): sun %.3f at height %.2f, sky %.4f, ratio %.1f", rn.ambScale, rn.skyAsked, sun, ray.toSun[2], amb, ratio); } }
         for (int i = 0; i < 3; ++i) c.sunColor[i] = lr.sun[i] * rn.sunImageScale * rn.sunScale;
         for (int i = 0; i < 3; ++i) { g_smokeLight.sun[i] = haveSun ? lr.sun[i] * rn.sunImageScale : 0; for (int k = 0; k < 4; ++k) g_smokeLight.amb[k][i] = lr.amb[k][i]; } g_smokeLight.at = g_presentIndex + 1;   // F4RHI_SMOKE
         const bool sunAtHits = rn.forceSun >= 0 ? rn.forceSun != 0 : !lr.interior;
@@ -6155,6 +6163,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
         if (own) rn.passes.Begin(rt.list.Get(), f);
         static const bool cacheList = !EnvIs("F4RHI_GI_CACHE_LIST", "0"); rn.cache.settings.list = cacheList != ((g_rtTune & 2048) != 0);   // ("rttune 2048": the other way round)
         if (cacheNow) rn.cache.Update(rt.list.Get(), rn.passes);   // before either indirect pass shades a hit
+        if (own) glasslight::Run(rt.list.Get(), rn.passes, !lr.interior && (want & 2), cam.posAdjust);
         if (want & 1) rn.passes.Shadow(rt.list.Get());
         if ((want & 2) && !rn.useRestir) rn.passes.Gi(rt.list.Get());
         if ((want & 2) && rn.useRestir) {   // ReSTIR GI in place of Gi(), before End: with NRD on, its denoiser hook hands the reservoirs' light to rn.passes.NrdRadiance

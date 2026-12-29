@@ -129,3 +129,4 @@ mid   LampsEnd            0x142855cce lights
 
 # the draw commands (patches_draw.inl)
 mid   DrawCommands        0x141d13ba7 packets
+mid   EffectLight         0x142886b22 glass
