@@ -234,7 +234,7 @@ static void JumpHook()   // by DllMain, before the game runs
     if (VirtualProtect(slot, sizeof *slot, PAGE_READWRITE, &old)) { g_inAirUpdate = reinterpret_cast<InAirUpdate_t>(*slot); *slot = reinterpret_cast<void*>(&InAirUpdate); VirtualProtect(slot, sizeof *slot, old, &old); Log("frame rate: jump gravity corrected (F4RHI_FRAMETIME bit 7)"); }
 }
 // F4RHI_REFLEX (the block "Latency" further down): markers around the game's Present, the frame start when the game does not tell it, the end of it all.
-static bool g_reflNow = true, g_cacheNow = true; static void RtSetConsole(const char* what);   // "rtset" in the console list
+static bool g_reflNow = true, g_cacheNow = true; static void RtSetConsole(const char* what); static void ParticlesList();   // "rtset", "particles" in the console list
 extern "C" { static bool ReflexPresentBegin(); static void ReflexPresentEnd(bool marked); static void ReflexGone(); static void ReflexConsole(const char* command); static void FgShotAsk(const char* name); }   // defined inside the file's extern "C" part
 // F4RHI_STATLOG=1 (off): f4rhi_stats.csv in the game folder, a line every quarter second: time ms, frames the game rendered and
 // pictures presented since the start, average delay in ms from the start of a frame (its waits over, input about to be read)
@@ -4312,6 +4312,7 @@ __declspec(dllexport) void __stdcall F4RHI_Frame(void* rendererData, void* rende
                     char* eq = strchr(c + 4, '='); if (eq) { *eq = 0; SetEnvironmentVariableA(c + 4, eq + 1); const bool took = OptionApply(0, c + 4, eq + 1); Log("console: opt %s = %s%s", c + 4, eq + 1, took ? "" : " (not a live option)"); } }
                 else if (!strcmp(c, "pausemenu")) { reinterpret_cast<void (*)()>(exe + 0xb7f980)(); Log("console: pausemenu: PauseMenu::TogglePauseMenu called (the menu opens, or closes when it is up, at the next processing of the interface's messages)"); }   // test: the pause menu without the keyboard (F4RHI_MENUSCALE)
                 else if (!strncmp(c, "path ", 5)) holdUntil = now + cullglue::PathStart(c + 5) * 1000;   // path FILE SECONDS
+                else if (!strncmp(c, "capture ", 8)) { char t[300]; f4fg::CaptureTo(!strcmp(c + 8, "off") ? nullptr : c + 8, t, sizeof t); Log("console: capture: %s", t); }   // capture FILE, capture off
                 else if (!strncmp(c, "mark ", 5)) StatMark(c + 5);   // F4RHI_STATLOG=1
                 else if (!strncmp(c, "hold ", 5)) {   // test: "hold VK MS": that key held down so long (walking, jumping)
                     static WORD vk; static int ms; char* e = nullptr; vk = (WORD)strtoul(c + 5, &e, 16); ms = atoi(e);
@@ -4323,6 +4324,7 @@ __declspec(dllexport) void __stdcall F4RHI_Frame(void* rendererData, void* rende
                     static WORD vk; vk = (WORD)strtoul(c + 4, nullptr, 16);
                     CreateThread(nullptr, 0, [](void*) -> DWORD { INPUT i = {}; i.type = INPUT_KEYBOARD; i.ki.wVk = vk; i.ki.wScan = (WORD)MapVirtualKeyA(vk, 0); if (vk >= 0x21 && vk <= 0x2e) i.ki.dwFlags = KEYEVENTF_EXTENDEDKEY; SendInput(1, &i, sizeof i); Sleep(60); i.ki.dwFlags |= KEYEVENTF_KEYUP; SendInput(1, &i, sizeof i); return 0; }, nullptr, 0, nullptr);
                     Log("console: key 0x%02x", vk); }
+                else if (!strcmp(c, "particles")) ParticlesList();   // what particle systems the last frame drew (F4RHI_SMOKE)
                 else if (!strcmp(c, "loaded")) { waitLoad = true; waitLoadEnd = real + 15000; }   // (a load shorter than a second is not seen: after 15 s the list goes on)
                 else if (!strncmp(c, "dlssdump", 8)) { strncpy_s(g_dlssDump, c[8] == ' ' ? c + 9 : "dlss", _TRUNCATE); }   // DLSS's inputs of the next frame as pictures (F4RHI_DlssGame)
                 else if (!strncmp(c, "profile ", 8)) { char* sp = strrchr(c, ' '); double secs = sp > c + 8 ? atof(sp + 1) : 10; if (sp > c + 8) *sp = 0; strncpy_s(prof::label, c + 8, _TRUNCATE); prof::ask = 1; profUntil = now + secs * 1000; holdUntil = profUntil; }
@@ -5736,12 +5738,13 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
                 // >>> F4RHI_DLSS_RR hunk 5 of 8 (this shader and the constant `raw`, set where the shader is drawn): with raw one-sample
                 // light the specular's dimming factor must stay (nearly) linear in it, or the noise turns into a darker mean:
                 // min(1, x) of a noisy x averages well below min(1, mean x). The cap is 4 instead of 1 then.
-                "cbuffer c : register(b0) { uint bit; uint debug; float blend; uint raw; }\n"
+                "cbuffer c : register(b0) { float fill; uint debug; float blend; uint raw; }\n"
                 "struct O { float4 a : SV_Target0; float4 b : SV_Target1; };\n"
                 "O ps(float4 pos : SV_Position) { int3 p = int3(pos.xy, 0); float4 A = a.Load(p), B = b.Load(p), G = g.Load(p);\n"
                 "  const float3 w = float3(0.2126, 0.7152, 0.0722); float k = G.a > 0.5 ? blend : 0; G.rgb = max(G.rgb, 0);\n"
                 "  float la = dot(A.rgb, w) * 3, lg = dot(G.rgb, w);\n"
-                "  O r; r.a = float4(lerp(A.rgb, G.rgb / 3, k), A.a); r.b = float4(B.rgb * lerp(1, min(raw ? 4.0 : 1.0, lg / max(la, 1e-5)), k), B.a);\n"
+                "  float low = fill * exp(-lg / max(la * fill, 1e-5));\n"   // the game's flat light only where the traced light is below that level: what the rays do light keeps its colour and contrast
+                "  O r; r.a = float4(lerp(A.rgb, G.rgb / 3 + A.rgb * low, k), A.a); r.b = float4(B.rgb * lerp(1, min(raw ? 4.0 : 1.0, lg / max(la, 1e-5) + low), k), B.a);\n"
                 // <<< F4RHI_DLSS_RR
                 "  if (debug) { r.a = float4(G.rgb / 3, 0); r.b = 0; } return r; }\n";
             ComPtr<ID3DBlob> p1, p2, err;
@@ -5849,6 +5852,9 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
         memcpy(c.toSun, ray.toSun, sizeof c.toSun); c.sunTanRadius = tanf(rn.sunRadius * 3.14159265f / 180.0f);
         memcpy(g_rtToSun, ray.toSun, 12); g_rtToSun[3] = haveSun ? 1.f : 0.f; if (ray.toSun[2] < g_rtSunZ[0]) g_rtSunZ[0] = ray.toSun[2]; if (ray.toSun[2] > g_rtSunZ[1]) g_rtSunZ[1] = ray.toSun[2];
         rn.sunImageScale = ReadSunImageScale();   // the deferred shader's sun colour is pow(diffuse, 2.2) x dimmer x this
+        { static UINT64 seen = 0; if (!seen || g_presentIndex - seen >= 30) { seen = g_presentIndex + 1; char v[32];   // read again while the game runs (from Fallout4-RT 1.2)
+            float s = f4opt::Env("F4RHI_GI_SUNSCALE", v, sizeof v) ? (float)atof(v) : 1; if (!(s >= 0 && s < 100)) s = 1;
+            if (s != rn.sunScale) { rn.sunScale = s; Log("indirect light: sun at hits %.2f (F4RHI_GI_SUNSCALE)", s); } } }
         for (int i = 0; i < 3; ++i) c.sunColor[i] = lr.sun[i] * rn.sunImageScale * rn.sunScale;
         const bool sunAtHits = rn.forceSun >= 0 ? rn.forceSun != 0 : !lr.interior;
         const bool litNow = rn.useLit && rn.lit12 && rn.litAt == g_presentIndex && continued && !jumped;   // the copy made at the Present just before this frame
@@ -6464,6 +6470,15 @@ struct AmbientOcclusion {
     double ms = 0; long frames = 0;
 };
 static AmbientOcclusion ao;
+// F4RHI_GI_SHADE (live): outdoors, the share of the game's own ambient light added to the traced light. The trace follows a
+// few bounces at most, so in narrow streets, where most rays end on walls without sun, too little light is left; this stands
+// in for the bounces that are not traced. It is the game's ambient with its contact shading, so it adds no noise and no cost.
+static float GiShadeFill()
+{
+    char e[16]; const float v = f4opt::Env("F4RHI_GI_SHADE", e, sizeof e) ? (float)atof(e) : 0.0f; static float was = -1; LightRead2 lr;
+    const float f = v > 0 && v <= 1 && ReadSunAndAmbient(&lr) && !lr.interior ? v : 0.0f; if (f != was) { was = f; Log("shade brightness (F4RHI_GI_SHADE): %.2f of the game's ambient is added to the traced light%s", f, v > 0 && f == 0 ? " (indoors: none)" : ""); }
+    return f;
+}
 __declspec(dllexport) int __cdecl F4RHI_Ambient(int stage, void* rendererData, void* renderTargetManager, int secondTarget)
 {
     const bool gi = (RtNextFlags() & 2) != 0;   // F4RHI_GI=1: the ambient is replaced by traced indirect light (the rhi\rt passes) instead of being multiplied by traced occlusion
@@ -6573,7 +6588,7 @@ __declspec(dllexport) int __cdecl F4RHI_Ambient(int stage, void* rendererData, v
             ID3D11DeviceContext* c = dv.deferred.Get(); D3D11_VIEWPORT v = { 0, 0, (float)ll.width, (float)ll.height, 0, 1 };
             ID3D11ShaderResourceView* sr[4] = { ll.scratchSrv[0].Get(), targets == 2 ? ll.scratchSrv[1].Get() : nullptr, ao.aoSrv.Get(), ao.depthSrv.Get() }; const float factor[4] = { 1, 1, 1, 1 };
             static const UINT debugView = EnvIs("F4RHI_AODEBUG", "1") ? 1u : 0u; UINT bits[4] = { 0, debugView, 0, 0 }; ID3D11Buffer* cb = ll.cb.Get();
-            if (ao.gi) { sr[2] = rn.giSrv.Get(); sr[3] = nullptr; bits[1] = rn.debugGi ? 1u : 0u; memcpy(&bits[2], &rn.blend, 4); bits[3] = RrActive() ? 1u : 0u /* F4RHI_DLSS_RR hunk 5: `raw` */; }   // the traced indirect light in the ambient's place
+            if (ao.gi) { sr[2] = rn.giSrv.Get(); sr[3] = nullptr; bits[1] = rn.debugGi ? 1u : 0u; memcpy(&bits[2], &rn.blend, 4); const float fill = GiShadeFill(); memcpy(&bits[0], &fill, 4); bits[3] = RrActive() ? 1u : 0u /* F4RHI_DLSS_RR hunk 5: `raw` */; }   // the traced indirect light in the ambient's place
             c->UpdateSubresource(cb, 0, nullptr, bits, 0, 0);
             c->OMSetRenderTargets((UINT)targets, ao.saved, nullptr); c->OMSetBlendState(ll.add.Get(), factor, ~0u);
             c->RSSetViewports(1, &v); c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -6593,6 +6608,7 @@ __declspec(dllexport) int __cdecl F4RHI_Ambient(int stage, void* rendererData, v
 
 #include "camera/fov.inl"        // F4RHI_FOV_FIRST, F4RHI_FOV_THIRD
 #include "grass/far_grass.inl"   // grass beyond the loaded cells (F4RHI_GRASS_FAR, F4RHI_GRASS_BUILD)
+#include "smoke/particles.inl"   // the game's particles as they are drawn (F4RHI_SMOKE): ParticlesHook, ParticlesList
 #include "sun/godrays.inl"   // sun shafts without the cascades (F4RHI_GODRAYS): F4RHI_SunGodrays, GodraysOn
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -8044,7 +8060,7 @@ BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID)
         const bool defaults = f4opt::StartDefaults(); g_frameTimeFlags.store(FrameTimeEnv());
         Log("f4rhi loaded"); Log(defaults ? "defaults: the play configuration is built in (a switch set in the environment or in f4rhi.ini wins; F4RHI_DEFAULTS=0: everything off unless set)"
                                           : "defaults: none (F4RHI_DEFAULTS=0, or F4RHI_MODE names a mode other than native): only what is set is on");
-        AddVectoredExceptionHandler(1, LogFault); BackgroundHooks(); JumpHook(); IntroSkip("at the DLL's load");
+        AddVectoredExceptionHandler(1, LogFault); BackgroundHooks(); JumpHook(); ParticlesHook(); IntroSkip("at the DLL's load");
     }
     return TRUE;
 }

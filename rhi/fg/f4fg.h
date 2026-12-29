@@ -99,6 +99,7 @@ void SetSlack(double fractionOfSlot);
 // In place of IDXGISwapChain::Present. Called from the thread that renders; records and executes one command list of
 // its own on the queue, hands the result to the presenting thread and returns. Blocks only while the frame before last
 // is still being presented. syncInterval as for Present (0 with `tearing` presents with DXGI_PRESENT_ALLOW_TEARING).
+void CaptureTo(const char* file, char* text, size_t size);   // test aid: records the presented pictures (f4fg.cpp, Capture)
 HRESULT Present(const Frame& frame, UINT syncInterval);
 
 // Optional, at the very start of the host's frame (before its sleep point and before input is read): when the graphics

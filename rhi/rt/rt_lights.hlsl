@@ -200,7 +200,7 @@ Texture2D<float4> t_own : register(t7);   // resolve with half-resolution shares
 float3 VisibilityNearest(float3 o, float3 d, float tMax, out float t)
 {
     RayDesc r; r.Origin = o; r.Direction = d; r.TMin = 0; r.TMax = tMax;
-    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
+    RT_QUERY;
     q.TraceRayInline(g_scene, 0, RT_MASK_OPAQUE | RT_MASK_CUTOUT | RT_MASK_GLASS | g_rtBody, r);
     float3 through = 1; float tGlass = kRtNoOccluder; uint layers = 0;
     while (q.Proceed()) {
@@ -228,8 +228,8 @@ float BodyLets(float3 from, float3 lamp, float3 L, float dist, float2 u)
     float3 t, b; Basis(L, t, b); float a = u.x * 6.2831853, rr = sqrt(u.y) * min(g_lsBodySize, 0.25 * dist);
     float3 dir = lamp + t * (rr * cos(a)) + b * (rr * sin(a)) - from; float len = length(dir); dir /= max(len, 1e-3);
     RayDesc r; r.Origin = from; r.Direction = dir; r.TMin = 0; r.TMax = max(len - min(g_lsLightNear, 0.25 * len), 0);
-    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
-    q.TraceRayInline(g_scene, 0, RT_MASK_PLAYERBODY, r);
+    RT_QUERY;
+    q.TraceRayInline(g_scene, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, RT_MASK_PLAYERBODY, r);
     while (q.Proceed()) {
         if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
         RtInstance i = g_instances[q.CandidateInstanceIndex()];

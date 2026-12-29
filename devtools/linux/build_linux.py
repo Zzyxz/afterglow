@@ -33,6 +33,9 @@ def batch(items,label,n):
             if rc: f+=1; print(f'FAILED {label} {name}\n'+'\n'.join([l for l in o.splitlines() if 'error' in l.lower()][:8] or o.splitlines()[-8:]))
             open(f'{out}/obj/{os.path.basename(name)}.log','w').write(o)
     print(f'{label}: {len(items)-f} of {len(items)} ok',flush=True); bad+=f
+# the shaders that trace share one ray query (rt_common.hlsli, RT_QUERY)
+for h,c in jobs.items():
+    if re.search(r'/rt_(gi_trace|gi_packed|shadow|lights_trace|refl_trace|refl_water|restir_sample|restir_sample_packed|restir_spatial|cache_update|cache_update_list)_cs\.h$',h): c[1:1]=['-D','RT_ONE_QUERY']
 batch(((h,c) for h,c in jobs.items()),'shaders',12)
 S=T+'/sdk'; I=[f'/imsvc{S}/{x}' for x in ('crt/include','sdk/include/ucrt','sdk/include/um','sdk/include/shared','sdk/include/winrt')]
 L=[f'/libpath:{S}/{x}' for x in ('crt/lib/x86_64','sdk/lib/um/x86_64','sdk/lib/ucrt/x86_64')]

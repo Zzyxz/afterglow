@@ -109,7 +109,7 @@ inline const PlayValue* PlaySwitches(int* count)
 #define F4OPT(name, label, group, type, cls, lo, hi, step, choices, labels, builtin, text) { name, label, group, type, cls, lo, hi, step, choices, labels, builtin, text, "", false, "", false, "", false, false }
 struct Table
 {
-    enum { MAX = 48 }; Option o[MAX]; int count; SRWLOCK lock; char path[MAX_PATH]; bool fileRead; bool dirty = false; bool defaults = false; bool seeded[32] = {}; char extra[2048];   // defaults: StartDefaults ran (the play values are in effect); seeded: which of PlaySwitches it put into the environment   // dirty: a change waits for Flush   // extra: lines of the file that are not ours to interpret, kept on save
+    enum { MAX = 64 }; Option o[MAX]; int count; SRWLOCK lock; char path[MAX_PATH]; bool fileRead; bool dirty = false; bool defaults = false; bool seeded[32] = {}; char extra[2048];   // defaults: StartDefaults ran (the play values are in effect); seeded: which of PlaySwitches it put into the environment   // dirty: a change waits for Flush   // extra: lines of the file that are not ours to interpret, kept on save
     Table() : o{
         F4OPT("F4RHI_DLSS", "Upscaling", "Upscaling", CHOICE, RESTART, 0, 0, 0, "0|quality|balanced|performance|dlaa", "Off|Quality|Balanced|Performance|Native (DLAA / FSR native)", "0", "DLSS or FSR (see Upscaler) in place of the game's anti-aliasing, and the resolution the world is rendered at."),
         F4OPT("F4RHI_UPSCALER", "Upscaler", "Upscaling", CHOICE, RESTART, 0, 0, 0, "auto|dlss|fsr", "Auto|DLSS|FSR", "auto", "Auto: NVIDIA DLSS where the card has it, else AMD FSR."),
@@ -120,6 +120,8 @@ struct Table
         F4OPT("F4RHI_SHADOWS", "Ray-traced sun shadows", "Ray tracing", TOGGLE, RESTART, 0, 1, 1, "", "", "0", "The sun's shadows from rays in place of shadow maps."),
         F4OPT("F4RHI_SOFTSHADOWS", "Soft sun shadows", "Ray tracing", TOGGLE, RESTART, 0, 1, 1, "", "", "0", "Sun shadows that soften with distance from the caster."),
         F4OPT("F4RHI_SUNCASCADES", "Sun cascade plan (advanced)", "Ray tracing", SLIDER, RESTART, 0, 95, 1, "", "", "0", "Which of the game's own sun shadow work is left out under ray-traced sun shadows (a bit mask; 95 in the play configuration)."),
+        F4OPT("F4RHI_GI_SUNSCALE", "Bounced light strength", "Ray tracing", SLIDER, LIVE, 0, 4, 0.1, "", "", "1", "How much sunlight comes back from sunlit walls and ground into the shade outdoors. 1 is the measured amount. Needs ray-traced indirect light."),
+        F4OPT("F4RHI_GI_SHADE", "Shade brightness", "Ray tracing", SLIDER, LIVE, 0, 1, 0.05, "", "", "0", "Outdoors, with ray-traced indirect light: how much of the game's own sky light is added in the shade. 0 is the traced light alone."),
         F4OPT("F4RHI_GI", "Indirect light", "Ray tracing", CHOICE, RESTART, 0, 0, 0, "0|1|restir", "Off|On|ReSTIR", "0", "One bounce of ray-traced indirect light."),
         F4OPT("F4RHI_GI_INDOORS", "Indoor light bounces", "Ray tracing", CHOICE, LIVE, 0, 0, 0, "0|1|2", "One|Many|Many, brighter", "0", "Inside buildings light bounces on from surface to surface. Needs indirect light."),
         F4OPT("F4RHI_AO", "Ambient occlusion (ray-traced)", "Ray tracing", TOGGLE, RESTART, 0, 1, 1, "", "", "0", "Short-range ray-traced occlusion of the ambient light."),

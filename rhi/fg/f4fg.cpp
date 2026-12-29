@@ -21,6 +21,7 @@ void Shutdown() {}
 void SetMultiplier(int) {}
 void SetPresentCeiling(double) {}
 void SetSlack(double) {}
+void CaptureTo(const char*, char* text, size_t size) { if (size) *text = 0; }
 HRESULT Present(const Frame&, UINT) { return E_NOTIMPL; }
 double FrameStart(bool) { return 0; }
 void Flush() {}
@@ -260,15 +261,56 @@ bool MakeFeature()
 #endif
 }
 
+// Recording for comparison videos ("capture FILE" and "capture off" in the console list): the middle half of the pictures as
+// they are presented, sixty a second by the clock (the picture nearest to each sixtieth), uncompressed NV12 (BT.601, limited
+// range). A screen recorder waits for the card behind the game and misses pictures when the card is busy; here the copy is
+// part of the picture's own list. A thread turns them to NV12 and writes; when it falls behind, pictures are repeated and counted.
+struct Capture {
+    enum { N = 40 }; std::atomic<bool> on{ false }; bool made = false; UINT w = 0, h = 0, left = 0; ComPtr<ID3D12Resource> buf[N]; const unsigned char* at[N] = {}; UINT64 fenceOf[N] = {}; int copies[N] = {};
+    ComPtr<ID3D12Fence> fence; UINT64 value = 0; std::mutex m; std::condition_variable cv; std::deque<int> full; std::vector<int> free; FILE* file = nullptr; double next = 0, last = 0; int written = 0, repeats = 0, late = 0; std::thread thread; bool quit = false;
+} cap;
+void CaptureThread()
+{
+    std::vector<unsigned char> out((size_t)cap.w * cap.h * 3 / 2);
+    for (;;) {
+        int i; { std::unique_lock<std::mutex> hold(cap.m); cap.cv.wait(hold, [] { return cap.quit || !cap.full.empty(); }); if (cap.full.empty()) return; i = cap.full.front(); cap.full.pop_front(); }
+        while (cap.fence->GetCompletedValue() < cap.fenceOf[i]) Sleep(1);
+        const UINT w = cap.w, h = cap.h; const unsigned char* src = cap.at[i]; unsigned char* Y = out.data(); unsigned char* C = Y + (size_t)w * h;
+        for (UINT y = 0; y < h; ++y) { const unsigned char* p = src + (size_t)y * w * 4; unsigned char* o = Y + (size_t)y * w; for (UINT x = 0; x < w; ++x) o[x] = (unsigned char)((66 * p[4 * x] + 129 * p[4 * x + 1] + 25 * p[4 * x + 2] + 4224) >> 8); }
+        for (UINT y = 0; y < h; y += 2) { const unsigned char* p = src + (size_t)y * w * 4; const unsigned char* q = p + (size_t)w * 4; unsigned char* o = C + (size_t)(y / 2) * w;
+            for (UINT x = 0; x < w; x += 2) { const int r = p[4 * x] + p[4 * x + 4] + q[4 * x] + q[4 * x + 4], g = p[4 * x + 1] + p[4 * x + 5] + q[4 * x + 1] + q[4 * x + 5], b = p[4 * x + 2] + p[4 * x + 6] + q[4 * x + 2] + q[4 * x + 6];
+                o[x] = (unsigned char)((-38 * r - 74 * g + 112 * b + 131584) >> 10); o[x + 1] = (unsigned char)((112 * r - 94 * g - 18 * b + 131584) >> 10); } }
+        for (int k = 0; k < cap.copies[i]; ++k) { fwrite(out.data(), 1, out.size(), cap.file); ++cap.written; }
+        std::lock_guard<std::mutex> hold(cap.m); cap.free.push_back(i);
+    }
+}
+// Into the list that copies the picture to the swap chain, the picture being a copy source: the slot used, or -1.
+int CaptureCopy(ID3D12GraphicsCommandList* l, ID3D12Resource* picture)
+{
+    if (!cap.on.load()) return -1;
+    const double now = Now(), step = 1.0 / 60 /* Now() is in seconds */, gap = cap.last > 0 ? now - cap.last : step; cap.last = now;
+    if (cap.next == 0) cap.next = now;
+    if (now + (gap < step ? gap : step) / 2 < cap.next) return -1;   // the picture after this one is nearer to the next sixtieth
+    int n = 0; while (cap.next <= now + gap / 2 || !n) { cap.next += step; ++n; if (n > 120) break; }
+    int i = -1; { std::lock_guard<std::mutex> hold(cap.m); if (!cap.free.empty()) { i = cap.free.back(); cap.free.pop_back(); } }
+    if (i < 0) { cap.late += n; cap.next -= n * step; return -1; }   // the writer is behind: these sixtieths go to the next picture
+    cap.copies[i] = n; cap.repeats += n - 1;
+    D3D12_TEXTURE_COPY_LOCATION s0 = {}, d0 = {}; s0.pResource = picture; s0.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    d0.pResource = cap.buf[i].Get(); d0.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT; d0.PlacedFootprint.Footprint = { picture->GetDesc().Format, cap.w, cap.h, 1, cap.w * 4 };
+    const D3D12_BOX box = { cap.left, 0, 0, cap.left + cap.w, cap.h, 1 }; l->CopyTextureRegion(&d0, 0, 0, 0, &s0, &box);
+    return i;
+}
+void CaptureSent(int i) { if (i < 0) return; cap.fenceOf[i] = ++cap.value; s.queue->Signal(cap.fence.Get(), cap.value); { std::lock_guard<std::mutex> hold(cap.m); cap.full.push_back(i); } cap.cv.notify_one(); }
+
 void PresentOne(ID3D12Resource* picture, UINT sync, bool generatedFrame, unsigned long long tag)
 {
     ID3D12Resource* target = s.buffers[s.swap->GetCurrentBackBufferIndex()].Get();
     if (!Begin(s.presentRing, s.presentList)) { ++s.presentFailed; return; }
     ID3D12GraphicsCommandList* l = s.presentList.Get();
     Move(l, picture, kWrite, D3D12_RESOURCE_STATE_COPY_SOURCE); Move(l, target, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_DEST);
-    l->CopyResource(target, picture);
+    l->CopyResource(target, picture); const int captured = CaptureCopy(l, picture);
     Move(l, picture, D3D12_RESOURCE_STATE_COPY_SOURCE, kWrite); Move(l, target, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PRESENT);
-    Run(s.presentRing, l);
+    Run(s.presentRing, l); CaptureSent(captured);
     const unsigned long long id = ++s.presentId;
     if (s.d.presentMarker) s.d.presentMarker(0, tag, id, generatedFrame);
     HRESULT hr = s.swap->Present(sync, (!sync && s.d.tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0);
@@ -430,6 +472,28 @@ bool Resize(UINT width, UINT height, UINT renderWidth, UINT renderHeight)
     s.d.width = width; s.d.height = height; s.renderW = renderWidth ? renderWidth : width; s.renderH = renderHeight ? renderHeight : height;
     if (!MakeTextures()) { Log("fg: textures not created after the resize"); return false; }
     return MakeFeature();
+}
+
+// file: starts a recording (the width of the picture's middle half must be a multiple of 64); null: ends it. The text is for the log.
+void CaptureTo(const char* file, char* text, size_t size)
+{
+    if (!file) {
+        if (!cap.on.exchange(false)) { sprintf_s(text, size, "nothing was being recorded"); return; }
+        Sleep(100); { std::lock_guard<std::mutex> hold(cap.m); cap.quit = true; } cap.cv.notify_one(); cap.thread.join(); fclose(cap.file); cap.file = nullptr;
+        sprintf_s(text, size, "%d pictures of %ux%u written, %d of them repeats, %d times the writer was behind", cap.written, cap.w, cap.h, cap.repeats, cap.late); return;
+    }
+    if (cap.on.load() || !s.up || !s.swap) { sprintf_s(text, size, "not started: %s", cap.on.load() ? "already recording" : "frame generation is not running"); return; }
+    DXGI_SWAP_CHAIN_DESC1 sd = {}; s.swap->GetDesc1(&sd); const UINT w = sd.Width / 2, h = sd.Height & ~1u;
+    if ((sd.Format != DXGI_FORMAT_R8G8B8A8_UNORM && sd.Format != DXGI_FORMAT_R8G8B8A8_UNORM_SRGB) || w % 64) { sprintf_s(text, size, "not started: format %d, %u wide", (int)sd.Format, sd.Width); return; }
+    if (!cap.made || cap.w != w || cap.h != h) {
+        cap.w = w; cap.h = h; cap.left = sd.Width / 4; if (!cap.fence && FAILED(s.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&cap.fence)))) { sprintf_s(text, size, "no fence"); return; }
+        D3D12_HEAP_PROPERTIES heap = {}; heap.Type = D3D12_HEAP_TYPE_READBACK; D3D12_RESOURCE_DESC d = {}; d.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; d.Width = (UINT64)w * h * 4; d.Height = d.DepthOrArraySize = d.MipLevels = 1; d.SampleDesc.Count = 1; d.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        for (int i = 0; i < Capture::N; ++i) { cap.buf[i].Reset(); void* p = nullptr; if (FAILED(s.device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&cap.buf[i]))) || FAILED(cap.buf[i]->Map(0, nullptr, &p))) { sprintf_s(text, size, "no memory for the pictures"); return; } cap.at[i] = (const unsigned char*)p; }
+        cap.made = true;
+    }
+    if (fopen_s(&cap.file, file, "wb")) { cap.file = nullptr; sprintf_s(text, size, "cannot write %s", file); return; }
+    cap.free.clear(); cap.full.clear(); for (int i = 0; i < Capture::N; ++i) cap.free.push_back(i); cap.next = cap.last = 0; cap.written = cap.repeats = cap.late = 0; cap.quit = false; cap.thread = std::thread(CaptureThread); cap.on = true;
+    sprintf_s(text, size, "%s, %ux%u at 60 a second", file, w, h);
 }
 
 HRESULT Present(const Frame& f, UINT syncInterval)

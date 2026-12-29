@@ -258,6 +258,16 @@ float CornerAlpha(RtInstance i, uint prim, float2 bary)
 }
 
 // ---- rays -------------------------------------------------------------------------------------------------------
+// RT_QUERY declares the query `q` a function traces with. These functions are inlined at every call, and Mesa's driver for AMD
+// (RADV) gives every RayQuery object a stack of its own. The rays of a shader never overlap (no candidate loop starts another
+// ray), so with RT_ONE_QUERY they all share one. The builds define it for the shaders that trace; dxc refuses it in one that does not.
+// By StarMrGamer, from Fallout4-RT 1.3 (pull request 4 there; MIT licence, LICENSE-f4rhi.md).
+#ifdef RT_ONE_QUERY
+static RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
+#define RT_QUERY
+#else
+#define RT_QUERY RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q
+#endif
 // Thin things (RT_FLAG_TRANSMIT, RT_INST_THIN): a ray has met the solid part of triangle prim of instance i, whose material there is m.
 // True: the ray goes on, `through` dimmed by the layer's share and pulled toward its hue (the colour over its
 // largest channel: a green leaf passes green light at full strength and less of the rest). False: the surface stops
@@ -281,8 +291,8 @@ float3 ThinShown(float3 through, uint layers) { return (layers && (g_flags & RT_
 float3 Visibility(float3 o, float3 d, float tMin, float tMax)
 {
     RayDesc r; r.Origin = o; r.Direction = d; r.TMin = tMin; r.TMax = tMax;
-    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
-    q.TraceRayInline(g_scene, 0, RT_MASK_OPAQUE | RT_MASK_CUTOUT | RT_MASK_GLASS | RT_MASK_LOD | g_rtBody, r);
+    RT_QUERY;
+    q.TraceRayInline(g_scene, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, RT_MASK_OPAQUE | RT_MASK_CUTOUT | RT_MASK_GLASS | RT_MASK_LOD | g_rtBody, r);
     float3 through = 1; uint layers = 0;
     while (q.Proceed()) {
         if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
@@ -305,7 +315,7 @@ static const float kRtNoOccluder = 65504.0;   // the largest half float
 float3 VisibilityT(float3 o, float3 d, float tMin, float tMax, out float t)
 {
     RayDesc r; r.Origin = o; r.Direction = d; r.TMin = tMin; r.TMax = tMax;
-    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
+    RT_QUERY;
     q.TraceRayInline(g_scene, 0, RT_MASK_OPAQUE | RT_MASK_CUTOUT | RT_MASK_GLASS | RT_MASK_LOD | g_rtBody, r);
     float3 through = 1; float tGlass = kRtNoOccluder; uint layers = 0;
     while (q.Proceed()) {
@@ -328,7 +338,7 @@ struct RtHit { float t; float3 normal; float3 albedo; float3 emissive; uint inst
 bool Closest(float3 o, float3 d, float tMin, float tMax, out RtHit h)
 {
     RayDesc r; r.Origin = o; r.Direction = d; r.TMin = tMin; r.TMax = tMax;
-    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
+    RT_QUERY;
     q.TraceRayInline(g_scene, 0, RT_MASK_OPAQUE | RT_MASK_CUTOUT | g_rtBody, r);
     while (q.Proceed()) {
         if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
