@@ -43,6 +43,8 @@ if ($LASTEXITCODE) { throw "dxc failed ($LASTEXITCODE)" }
 # apply shader the DLL compiles at run time (so the game, the trace and rt\test all march and scatter with the same code)
 & $dxc.FullName -nologo -T ps_6_5 -E main -O3 -Vn kGodraysPs -Fh (Join-Path $out 'godrays_ps.h') (Join-Path $here 'shaders\godrays.hlsl') | Out-Null
 if ($LASTEXITCODE) { throw "dxc failed ($LASTEXITCODE)" }
+& $dxc.FullName -nologo -T ps_6_5 -E main -O3 -Vn kSmokePs -Fh (Join-Path $out 'smoke_ps.h') (Join-Path $here 'shaders\smoke.hlsl') | Out-Null
+if ($LASTEXITCODE) { throw "dxc failed ($LASTEXITCODE)" }
 [IO.File]::WriteAllText((Join-Path $out 'godrays_hlsli.h'), "static const char kGodraysHlsli[] = R`"f4rhi(`n" + [IO.File]::ReadAllText((Join-Path $here 'rt\rt_godrays.hlsli')) + ")f4rhi`";`n")
 
 # the ray tracing passes of rhi\rt (F4RHI_SOFTSHADOWS, F4RHI_GI): compute shaders, headers into rhi\out\rt (rt\rt_passes.cpp includes them)

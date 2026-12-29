@@ -131,6 +131,31 @@ void FUN_141b63170(uint32_t stage);
 void FUN_141cde720(Manager_140d38700* manager);
 void FUN_141d0b670(void* renderer);
 
+// F4RHI: the main menu, its film and the start-up films at the output size while the world renders below it
+// (F4RHI_LOADSCALE, f4rhi.dll, rhi\dlss\load_scale.inl). With DLSS upscaling the DLL holds the engine's
+// dynamic-resolution ratios under 1 and "use the dynamic viewport" on; a world frame is scaled up inside DrawWorld, a frame
+// without a world is not. The same two stages as the loading screen's (f4g_140cbfe30.cpp): 3 before the frame is drawn
+// (ratios 1, flag 0), 2 after it and before the present (everything back). No DLL, no such export or the switch off: the
+// stages answer 0 and nothing changes. Called with the renderer lock held.
+extern "C" void* (__stdcall* __imp_GetModuleHandleA)(const char*);
+extern "C" void* (__stdcall* __imp_GetProcAddress)(void*, const char*);
+extern void* DAT_1467220e8;                      // ImageSpaceManager*
+void FUN_1427da9b0(void* apImageSpaceManager);   // ImageSpaceManager::UpdateDynamicGeometry
+static void F4RHI_MenuFrameScale(int aiStage)
+{
+    typedef int __cdecl LoadScale_t(int stage, void* renderTargetManager);
+    static LoadScale_t* s_pLoadScale = 0;
+    static bool s_bLooked = false;
+    if (!s_bLooked)
+    {
+        if (void* hrhi = __imp_GetModuleHandleA("f4rhi.dll"))
+            s_pLoadScale = reinterpret_cast<LoadScale_t*>(__imp_GetProcAddress(hrhi, "F4RHI_LoadScale"));
+        s_bLooked = true;
+    }
+    if (s_pLoadScale && s_pLoadScale(aiStage, &DAT_14384fd30) && DAT_1467220e8)
+        FUN_1427da9b0(DAT_1467220e8);
+}
+
 // src: PC_PDB_2019 0x140d38700
 void Main::Swap()
 {
@@ -188,6 +213,7 @@ void Main::Swap()
         FUN_141b63170(4);
         FUN_141b63170(5);
         FUN_141d0b390(&DAT_1461e0900);
+        F4RHI_MenuFrameScale(3);   // F4RHI
         FUN_141d0b770(&DAT_1461e0900, 0.0f, 0.0f, 0.0f, DAT_142c48d60);
         FUN_141d318b0(&DAT_14384fd30, 0, 0, 0);
         FUN_141d31b20(&DAT_14384fd30);
@@ -197,6 +223,7 @@ void Main::Swap()
         FUN_140ae6c70(0);
         FUN_142043a80(DAT_1458d0898);
         FUN_142043af0(DAT_1458d0898);
+        F4RHI_MenuFrameScale(2);   // F4RHI
     }
 
     if (queued)

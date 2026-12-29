@@ -18,20 +18,23 @@ void main(uint3 id : SV_DispatchThreadID)
     float3 n = ShadingNormal(px);   // (the game lights with this one: what faces away from the sun is its to say)
     // A surface facing away from the sun. The game's sun shader still lights some of them: back = albedo x albedo.a x
     // sat(-N.L) and a wrap term from target 30 (docs\lighting_model.md 297-300), which is how leaves and other thin
-    // two-sided things glow against the light. Without RT_FLAG_BACKSUN they get 0 and lose that. With it the ray starts
-    // on the sunward side of the surface: a thin sheet is then lit unless something else stands in the way, and a solid
-    // body still shadows itself (the start is inside it and the ray meets its far side from within). With
-    // RT_FLAG_TRANSMIT this start is also what keeps a leaf from dimming its own back: the ray never crosses the sheet
-    // the pixel lies on, only the others between it and the sun.
+    // two-sided things glow against the light. Without RT_FLAG_BACKSUN they get 0 and lose that. With it they are traced,
+    // from the side the pixel is seen from, and the leaf the pixel lies on does not count: cut-outs (and what
+    // RT_FLAG_TRANSMIT calls thin) are passed over for the first stretch of the ray. Anything solid does count, also when it
+    // is a single sheet: the game's walls are, their materials carry back-light too, and with the sun let through to their
+    // backs the shaded side of a yellow wall glowed orange and that of a red one deep red (back is albedo x albedo).
+    // RT_FLAG_BACK_SHEETS: the ray starts on the sunward side instead, and every single sheet passes the sun (the older way).
     bool away = dot(n, g_toSun) <= 0;
     if (away && !(g_flags & RT_FLAG_BACKSUN)) { u_0[px] = float4(0, 0, 0, wantT ? 0 : 1); return; }
     float dist = length(pos - g_cameraPos);
     // off the surface along its normal (pulling toward the eye instead gave rings next to lamps: BASELINE_CHECKS R4)
-    float3 from = pos + (away ? -n : n) * Bias(dist);
+    const bool sheets = away && (g_flags & RT_FLAG_BACK_SHEETS), leaf = away && !sheets;
+    float3 from = pos + (sheets ? -n : n) * Bias(dist);
     uint spp = max(g_shadowSpp, 1u); float3 sum = 0; float tNear = kRtNoOccluder;
     for (uint s = 0; s < spp; ++s) {
         uint k = g_frame * spp + s;
         float3 dir = SunSample(float2(Rand(px, k, 0), Rand(px, k, 1)));
+        if (leaf) g_ownSheet = 2 * Bias(dist) / max(-dot(n, dir), 0.25);   // the sheet itself is met at half of this
         if (wantT) { float t; sum += VisibilityT(from, dir, 0, g_shadowRayLength, t); tNear = min(tNear, t); }
         else sum += Visibility(from, dir, 0, g_shadowRayLength);
     }

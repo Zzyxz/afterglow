@@ -65,6 +65,42 @@ static void OthersSample()
 }
 
 
+// F4RHI_HITCH_WHOLE=1 (with F4RHI_HITCH and a recorded walk): the main thread's stack once a millisecond in EVERY frame of the walk. At its
+// end one table: for each function of the game, how long a frame it was on the stack in slow frames, in frames in which the game made more
+// than 20 geometries (loading) and in the rest. It is what the slow frames have more of that counts, not what is large in all.
+struct Whole { int on = -1; bool walking = false; SRWLOCK lock = SRWLOCK_INIT; std::vector<uintptr_t> now; std::vector<unsigned> marks; std::unordered_map<uintptr_t, unsigned> fn[3]; unsigned long long samples[3] = {}, frames[3] = {}; double ms[3] = {}; };
+static Whole g_whole; enum : uintptr_t { kWait = 1, kInDll = 2, kOutside = 3, kWaitAt = 1ull << 62, kSelf = 1ull << 61, kOwn = 1ull << 60, kKind = 7ull << 60 };   // kWaitAt | a place in the game that waits, kSelf | the innermost function of the game while it works, kOwn | the innermost function of the DLL
+static void WholeSample(const uintptr_t* f, int n, bool waiting)
+{
+    uintptr_t seen[56]; int m = 0; bool dll = false; auto add = [&](uintptr_t v) { for (int i = 0; i < m; ++i) if (seen[i] == v) return; if (m < 56) seen[m++] = v; };
+    for (int i = 0; i < n && !dll; ++i) { if (f[i] >= g_dllLo && f[i] < g_dllHi) dll = true; if (f[i] >= g_exeLo && f[i] < g_exeHi) break; }
+    if (waiting) add(kWait); if (dll) add(kInDll);
+    for (int i = 0; i < n; ++i) if (f[i] >= g_exeLo && f[i] < g_exeHi) { const uintptr_t fn = prof::FunctionOf(f[i]); if (fn) add(fn); }
+    int e = 0, d = 0; while (e < n && !(f[e] >= g_exeLo && f[e] < g_exeHi)) ++e; while (d < e && !(f[d] >= g_dllLo && f[d] < g_dllHi)) ++d;
+    if (d < e) add(kOwn | prof::FunctionOf(f[d])); else if (e < n) add(waiting ? kWaitAt | f[e] : kSelf | prof::FunctionOf(f[e]));
+    AcquireSRWLockExclusive(&g_whole.lock); g_whole.marks.push_back((unsigned)g_whole.now.size()); g_whole.now.insert(g_whole.now.end(), seen, seen + m); ReleaseSRWLockExclusive(&g_whole.lock);
+}
+static void WholeFrame(double wall, bool slow, bool loading)   // the frame that has just ended
+{
+    if (g_whole.on != 1) return; const int k = slow ? 0 : loading ? 1 : 2;
+    AcquireSRWLockExclusive(&g_whole.lock);
+    if (g_whole.walking) { g_whole.samples[k] += g_whole.marks.size(); ++g_whole.frames[k]; g_whole.ms[k] += wall; for (uintptr_t v : g_whole.now) ++g_whole.fn[k][v]; }
+    g_whole.now.clear(); g_whole.marks.clear(); ReleaseSRWLockExclusive(&g_whole.lock);
+}
+static void WholeWalk(bool playing)   // camera\path.inl: the walk starts, or is over
+{
+    if (g_whole.on != 1) return; g_whole.walking = playing; if (playing) return;
+    double mean[3]; for (int k = 0; k < 3; ++k) mean[k] = g_whole.frames[k] ? g_whole.ms[k] / g_whole.frames[k] : 0;
+    Log("hitch whole: slow frames %llu (mean %.2f ms, %llu samples), loading %llu (%.2f, %llu), the rest %llu (%.2f, %llu)", g_whole.frames[0], mean[0], g_whole.samples[0], g_whole.frames[1], mean[1], g_whole.samples[1], g_whole.frames[2], mean[2], g_whole.samples[2]);
+    std::unordered_map<uintptr_t, std::array<double, 3>> all; for (int k = 0; k < 3; ++k) if (g_whole.samples[k]) for (auto& e : g_whole.fn[k]) all[e.first][k] = e.second * mean[k] / g_whole.samples[k];
+    std::vector<std::pair<uintptr_t, std::array<double, 3>>> v(all.begin(), all.end()); std::sort(v.begin(), v.end(), [](auto& a, auto& b) { return a.second[0] - a.second[2] > b.second[0] - b.second[2]; });
+    const struct { uintptr_t kind; const char* what; int most; } part[4] = { { 0, "on the stack", 70 }, { kWaitAt, "waits at", 25 }, { kSelf, "works in", 40 }, { kOwn, "our DLL in", 25 } };
+    for (const auto& p : part) { int n = 0;
+        for (size_t i = 0; i < v.size() && n < p.most; ++i) { const uintptr_t at = v[i].first & ~kKind; if ((v[i].first & kKind) != p.kind) continue; ++n; char name[40];
+            if (at <= 3) snprintf(name, sizeof name, at == kWait ? "(waiting)" : "(in our DLL)"); else if (p.kind == kOwn) snprintf(name, sizeof name, "f4rhi+0x%llx", (unsigned long long)(at - g_dllLo)); else snprintf(name, sizeof name, "exe+0x%llx", (unsigned long long)(at - g_exeLo));
+            Log("hitch whole: %s %-16s slow %.2f loading %.2f rest %.2f ms a frame", p.what, name, v[i].second[0], v[i].second[1], v[i].second[2]); } }
+}
+
 static bool RendererLockOwner(DWORD* owner)
 {
     if (!g_isGame) return false;
@@ -75,9 +111,10 @@ static DWORD WINAPI Sampler(void*)
     for (;;) {
         Sleep(1);
         const long long start = g_frameStartUs.load(std::memory_order_relaxed); if (!start) continue;
-        if (NowMs() - start / 1000.0 < g_threshold) continue;
+        const bool late = NowMs() - start / 1000.0 >= g_threshold; if (!late && !g_whole.walking) continue;
         uintptr_t frames[40]; int n = 0; if (!prof::Sample(frames, n, g_mainHandle)) continue;
         const uintptr_t leaf = frames[0]; const bool waiting = (leaf >= g_ntLo && leaf < g_ntHi) || (g_w32Lo && leaf >= g_w32Lo && leaf < g_w32Hi);
+        if (g_whole.walking) WholeSample(frames, n, waiting); if (!late) continue;
         int k = 0; while (k < n && !(frames[k] >= g_exeLo && frames[k] < g_exeHi) && !(frames[k] >= g_dllLo && frames[k] < g_dllHi)) ++k;   // the innermost frame that is the game's or this DLL's
         const bool viaDll = k < n && frames[k] >= g_dllLo && frames[k] < g_dllHi; const uintptr_t fn = k < n ? prof::FunctionOf(frames[k]) : 0;
         char mod[MAX_PATH] = ""; if (k > 0 && !waiting) { HMODULE m = nullptr; if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)leaf, &m) && m) GetModuleFileNameA(m, mod, sizeof mod); }
@@ -92,7 +129,7 @@ static void Start()
 {
     char e[32]; const double v = GetEnvironmentVariableA("F4RHI_HITCH", e, sizeof e) ? atof(e) : 0;
     if (!(v > 0)) { g_state = 1; return; }
-    g_threshold = v < 2 ? 25 : v; g_state = 2; g_mainId = GetCurrentThreadId();
+    g_threshold = v < 2 ? 25 : v; g_state = 2; g_whole.on = EnvIs("F4RHI_HITCH_WHOLE", "1") ? 1 : 0; g_mainId = GetCurrentThreadId();
     auto sizeOf = [](uintptr_t m) { if (!m) return (uintptr_t)0; auto* dos = (IMAGE_DOS_HEADER*)m; auto* nt = (IMAGE_NT_HEADERS*)((char*)m + dos->e_lfanew); return (uintptr_t)nt->OptionalHeader.SizeOfImage; };
     HMODULE dll = nullptr; GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCSTR)&Sampler, &dll);
     g_exeLo = (uintptr_t)GetModuleHandleA(nullptr); g_exeHi = g_exeLo + sizeOf(g_exeLo); g_dllLo = (uintptr_t)dll; g_dllHi = g_dllLo + sizeOf(g_dllLo);
@@ -174,6 +211,7 @@ static void Frame()
     ms[kCount] = wall > inside ? wall - inside : 0;   // the game: everything outside the DLL and the layer
     const bool load = others > 0 && wall > 250;
     if (msPerTick > 0 && !load) { for (int i = 0; i <= kCount; ++i) g_total[i] += ms[i]; ++g_totalFrames; ++win.frames; win.wall += wall; for (int i = 0; i <= kCount; ++i) win.ms[i] += ms[i]; win.born += dBorn; win.gone += dGone; }
+    WholeFrame(wall, wall >= g_threshold, dBorn > 20);
     Samples taken; { AcquireSRWLockExclusive(&g_sampleLock); if (g_samples.total) { taken = std::move(g_samples); g_samples.Clear(); } ReleaseSRWLockExclusive(&g_sampleLock); }
     if (msPerTick > 0 && wall >= g_threshold) {
         if (load) { ++win.loads; Log("hitch: load: the main thread presented again after %.0f ms (%ld presents by another thread meanwhile; %.0f ms of it inside the DLL and the layer); not counted as a hitch", wall, others, inside); }

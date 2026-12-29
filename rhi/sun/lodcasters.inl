@@ -199,7 +199,7 @@ static void LodCasters()
             else if (rec.askedAt + 1800 < lodc.frames) { rec.waiting = false; rec.state = 9; }   // the scene refused the mesh (F4RHI_GEOCHECK) or never got to it: asked again below
         }
         const UINT64 wanted = rec.waiting ? rec.nextSig : rec.have ? rec.sig : 0;
-        if (wanted != sig && !rec.waiting && copies < 2) {
+        if (wanted != sig && !rec.waiting && copies < (scenejobs::OneCopyAFrame() ? 1 : 2)) {   // (one a frame, 3 to 5 ms for a large one; two before 2026-12-27)
             // the mesh of what is drawn now -> the scene's queue
             UINT stride = (UINT)(r.desc & 0xf) * 4; const bool full = (r.desc >> 54) & 1; const UINT take = full ? 12 : 8;
             if (!((r.desc >> 44) & 1) || stride < take || !r.vertices || tris > 500000 /* (one build's scratch must fit the scene's 64 MB) */) { rec.state = 7; }

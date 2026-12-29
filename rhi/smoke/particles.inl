@@ -1,4 +1,4 @@
-// Particles as the game draws them, seen from the DLL (F4RHI_SMOKE; the first step of volumetric smoke). Part of f4rhi.cpp.
+// Particles as the game draws them, seen from the DLL (the first part of volumetric smoke, F4RHI_SMOKE). Part of f4rhi.cpp.
 //
 // Every particle system passes through BSGraphics::Utility::PackDynamicParticleData (0x141d24ad0: count, NiParticles*, where the
 // 64 bytes a particle go), called from one place, the draw of a pass (0x14287eeb8 in DrawPass 0x14287ede0). The executable is
@@ -10,13 +10,15 @@
 // A puff is kept with its place in the world, so the volume can be filled where the smoke is. It is called on whichever thread
 // records the draw: slots are taken with an atomic counter.
 struct Puff { float at[3], radius, rgba[4]; };
-struct PuffSystem { const void* geo; UINT first, count; unsigned short alphaFlags; char texture[96]; };
+struct PuffSystem { const void* geo; UINT first, count; unsigned short alphaFlags; bool taken; char texture[96]; };   // taken: drawn as a volume (volume.inl), its cards left out
 struct Particles {
     enum { kPuffs = 32768, kSystems = 1024 };
     Puff puff[2][kPuffs]; PuffSystem system[2][kSystems]; std::atomic<UINT> puffs[2] = {}, systems[2] = {}; UINT64 frame[2] = {}; std::mutex turn;
     bool hooked = false; long long calls = 0;
 };
-static Particles* ptc = nullptr;   // made only when the switch is on
+static Particles* ptc = nullptr;
+// Between this and volume.inl. The light is noted where the indirect light reads it (f4rhi.cpp).
+static std::atomic<int> g_smokeMode{ 0 }; static std::atomic<UINT64> g_smokeDrawnAt{ 0 }; static std::atomic<float> g_smokeEye[3];
 typedef void (*PackParticles_t)(unsigned count, char* geo, void* dest);
 static PackParticles_t g_packParticles = nullptr;
 
@@ -48,20 +50,28 @@ static bool ParticlesRead(unsigned count, const char* geo, Puff* out)
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
+static bool SmokeTakes(const PuffSystem& s, const Puff* p)   // smoke and steam in sight of the volume; blended, not added; large enough to be a cloud; the far ones stay cards
+{
+    if (((s.alphaFlags >> 5) & 15) != 7 || g_presentIndex + 1 - g_smokeDrawnAt.load() > 2 || !g_smokeMode.load()) return false;
+    char low[96]; size_t i = 0; for (; s.texture[i]; ++i) low[i] = (char)tolower((unsigned char)s.texture[i]); low[i] = 0; if (!strstr(low, "smoke") && !strstr(low, "steam")) return false;
+    float large = 0, near2 = 1e30f; for (UINT k = 0; k < s.count; ++k) { if (p[k].radius > large) large = p[k].radius; float d2 = 0; for (int c = 0; c < 3; ++c) { const float d = p[k].at[c] - g_smokeEye[c].load(std::memory_order_relaxed); d2 += d * d; } if (d2 < near2) near2 = d2; }
+    return large >= 20 && near2 < 9000.0f * 9000.0f;
+}
 static void ParticlesPacked(unsigned count, char* geo, void* dest)
 {
     g_packParticles(count, geo, dest);
     if (!ptc || !count || count > 4096) return;
     const int side = ParticlesSide(); const UINT first = ptc->puffs[side].fetch_add(count), n = ptc->systems[side].fetch_add(1);
     if (first + count > Particles::kPuffs || n >= Particles::kSystems) return;
-    PuffSystem& s = ptc->system[side][n]; s.geo = geo; s.first = first; s.count = 0; s.alphaFlags = 0;
+    PuffSystem& s = ptc->system[side][n]; s.geo = geo; s.first = first; s.count = 0; s.alphaFlags = 0; s.taken = false;
     if (!ParticlesRead(count, geo, &ptc->puff[side][first])) return;
     const char* alpha = *(const char* const*)(geo + 0x130); s.alphaFlags = alpha ? *(const unsigned short*)(alpha + 0x28) : 0;
     ParticleTexture(geo, s.texture, sizeof s.texture); s.count = count;
+    if (SmokeTakes(s, &ptc->puff[side][first])) { s.taken = true; memset(dest, 0, (size_t)count * 64); }   // corners all in one place: nothing is drawn
 }
 static void ParticlesHook()   // by DllMain, before the game runs
 {
-    if (!EnvIs("F4RHI_SMOKE", "1") && !EnvIs("F4RHI_SMOKE", "survey")) return;
+    if (EnvIs("F4RHI_SMOKE", "never")) return;   // (the switch itself is live: volume.inl)
     unsigned char* exe = (unsigned char*)GetModuleHandleA(nullptr); const auto* dos = (const IMAGE_DOS_HEADER*)exe;
     if (((const IMAGE_NT_HEADERS*)(exe + dos->e_lfanew))->OptionalHeader.SizeOfImage < 0x6000000) return;   // another program (the tests)
     unsigned char* call = exe + 0x287eeb8, *to = exe + 0x1d24ad0; int rel; memcpy(&rel, call + 1, 4);
@@ -77,7 +87,7 @@ static void ParticlesHook()   // by DllMain, before the game runs
 // "particles" in the console list: the systems of the last whole frame, one line each texture and blend: how many systems and puffs, their sizes, the nearest.
 static void ParticlesList()
 {
-    if (!ptc) { Log("particles: F4RHI_SMOKE is off"); return; }
+    if (!ptc) { Log("particles: the hook is not in"); return; }
     const int side = (int)(g_presentIndex & 1); const UINT n = ptc->systems[side].load() < Particles::kSystems ? ptc->systems[side].load() : (UINT)Particles::kSystems;
     struct Row { int systems = 0; UINT puffs = 0; float low = 1e9f, high = 0, alpha = 0, colour[3] = {}, at[3] = {}; }; std::map<std::string, Row> rows;
     for (UINT i = 0; i < n; ++i) { const PuffSystem& s = ptc->system[side][i]; if (!s.count) continue; char key[160]; sprintf_s(key, "src %d dst %d %s", (s.alphaFlags >> 1) & 15, (s.alphaFlags >> 5) & 15, s.texture);

@@ -64,7 +64,8 @@ static bool CasterFeedActive() { return CasterFeedOn() && cf.born > 0 && cf.fram
 //     it cannot be freed before their destructors have come through the lock.
 //   - the game's own threads registering a geometry (F4RHI_Geometry) take no lock: the game is drawing it.
 // F4RHI_LIFEGUARD=0 turns the lock and the set off (the reads are then only caught when they fault, as before).
-struct GeometryLifeState { SRWLOCK lock = SRWLOCK_INIT; std::unordered_set<const void*> dead; std::atomic<long> deadCount{ 0 }; bool overflow = false; std::atomic<long long> skipped{ 0 }, faults{ 0 }, waited{ 0 }; std::atomic<unsigned long long> seq{ 1 }; };   // seq: counts constructions; a table entry made for a geometry carries it, so that a destruction heard later is known to be an older object's at that address
+struct LifeDeath { unsigned long long at = 0; bool now = true; };   // at: the construction count when it was destroyed; now: nothing has been made at that address since. (Entries stay after a rebirth, until LifeTake: a registration noted before the death belongs to the old object)
+struct GeometryLifeState { SRWLOCK lock = SRWLOCK_INIT; std::unordered_map<const void*, LifeDeath> dead; std::atomic<long> deadCount{ 0 }; bool overflow = false; std::atomic<long long> skipped{ 0 }, faults{ 0 }, waited{ 0 }; std::atomic<unsigned long long> seq{ 1 }; };   // seq: counts constructions; a table entry made for a geometry carries it, so that a destruction heard later is known to be an older object's at that address
 static GeometryLifeState g_life;
 static bool LifeGuardOn() { static const bool on = !EnvIs("F4RHI_LIFEGUARD", "0"); return on; }
 struct LifeRead {   // never one inside another on the same thread (a waiting destructor would stand between them)
@@ -75,8 +76,32 @@ struct LifeRead {   // never one inside another on the same thread (a waiting de
 static inline bool LifeDead(const void* geometry)
 {
     if (!g_life.deadCount.load(std::memory_order_relaxed)) return false;
-    if (!g_life.overflow && g_life.dead.find(geometry) == g_life.dead.end()) return false;
+    if (!g_life.overflow) { const auto it = g_life.dead.find(geometry); if (it == g_life.dead.end() || !it->second.now) return false; }
     g_life.skipped.fetch_add(1, std::memory_order_relaxed); return true;
+}
+// The loops that go over thousands of geometries a frame (FillChunk, RegChunk, CasterAheadChunk, CasterExamine) do not take g_life.lock: held over
+// a run of entries it made every destruction wait, thousands of times behind a crossing (3 to 12 ms of the game's clean-up job). They say
+// which ONE geometry they are about to read, then look whether it is dead; a destructor enters it in g_life.dead first and then waits only for
+// a reader that names this very geometry. Either the reader sees the entry or the destructor sees the name (both sequentially consistent). They run
+// on the thread that holds the instance table and the pool it waits for, so never beside LifeTake, which that same thread calls.
+struct alignas(64) LifeSlot { std::atomic<const void*> at{ nullptr }; };
+static LifeSlot g_lifeSlots[128]; static std::atomic<int> g_lifeSlotCount{ 0 }; static SRWLOCK g_lifeDeadLock = SRWLOCK_INIT;   // the lock: g_life.dead against these readers alone; short
+struct LifeHot {   // one a loop, at most one a thread at a time; Dead(g) false: g may be read until the next Dead or the end
+    bool on; LifeSlot* slot = nullptr;
+    LifeHot() : on(LifeGuardOn()) { if (on) { static thread_local const int mine = g_lifeSlotCount.fetch_add(1); if (mine < (int)std::size(g_lifeSlots)) slot = &g_lifeSlots[mine]; } }
+    ~LifeHot() { if (slot) slot->at.store(nullptr, std::memory_order_release); }
+    bool Dead(const void* g, unsigned long long noted = ~0ull)   // noted: the construction count when somebody wrote this address down; dead as well if the object of that time is gone and another one stands there
+    {
+        if (!on) return LifeDead(g); if (!slot) return true;   // (more threads than slots: read nothing)
+        slot->at.store(g, std::memory_order_seq_cst); if (!g_life.deadCount.load(std::memory_order_seq_cst)) return false;
+        AcquireSRWLockShared(&g_lifeDeadLock); const auto it = g_life.dead.find(g); const bool dead = g_life.overflow || (it != g_life.dead.end() && (it->second.now || noted <= it->second.at)); ReleaseSRWLockShared(&g_lifeDeadLock);
+        if (dead) { slot->at.store(nullptr, std::memory_order_release); g_life.skipped.fetch_add(1, std::memory_order_relaxed); } return dead;
+    }
+};
+static void LifeWait(const void* geometry)   // the destructor, after the entry
+{
+    const int n = (std::min)(g_lifeSlotCount.load(std::memory_order_seq_cst), (int)std::size(g_lifeSlots)); bool said = false;
+    for (int i = 0; i < n; ++i) for (int k = 0; g_lifeSlots[i].at.load(std::memory_order_seq_cst) == geometry; ++k) { if (!said) { said = true; g_life.waited.fetch_add(1, std::memory_order_relaxed); } if (k < 200) YieldProcessor(); else SwitchToThread(); }
 }
 static unsigned long long LifeSeq() { return g_life.seq.load(std::memory_order_acquire); }
 static void LifeFault() { g_life.faults.fetch_add(1, std::memory_order_relaxed); }   // a guarded read of game memory faulted (called from the handlers)
@@ -88,15 +113,15 @@ extern "C" __declspec(dllexport) void __cdecl F4RHI_GeometryLife(void* geometry,
     const bool feed = CasterFeedOn();
     if (!born && LifeGuardOn() && scene.on.load(std::memory_order_relaxed)) {   // hitch-s1b: waits for the readers; dead from here on. The event goes in under the same lock (LifeTake takes both at once)
         if (!TryAcquireSRWLockExclusive(&g_life.lock)) { g_life.waited.fetch_add(1, std::memory_order_relaxed); AcquireSRWLockExclusive(&g_life.lock); }
-        if (g_life.dead.size() < (8u << 20)) g_life.dead.insert(geometry); else g_life.overflow = true;   // (nobody builds frames: every geometry counts as dead until one does)
-        g_life.deadCount.store(1, std::memory_order_relaxed);
+        AcquireSRWLockExclusive(&g_lifeDeadLock); if (g_life.dead.size() < (8u << 20)) g_life.dead[geometry] = { g_life.seq.load(std::memory_order_relaxed), true }; else g_life.overflow = true;   // (nobody builds frames: every geometry counts as dead until one does)
+        g_life.deadCount.store(1, std::memory_order_seq_cst); ReleaseSRWLockExclusive(&g_lifeDeadLock);
         if (feed) { AcquireSRWLockExclusive(&cf.lock); if (cf.events.size() < (8u << 20)) cf.events.push_back({ geometry, false }); else cf.overflow = true; ReleaseSRWLockExclusive(&cf.lock); }
-        ReleaseSRWLockExclusive(&g_life.lock);
+        ReleaseSRWLockExclusive(&g_life.lock); LifeWait(geometry);
         return;
     }
     if (born && LifeGuardOn() && scene.on.load(std::memory_order_relaxed)) {   // hitch-s1b: an address the allocator hands out again is not dead any more; counted under the lock LifeTake holds
         AcquireSRWLockExclusive(&g_life.lock);
-        g_life.seq.fetch_add(1, std::memory_order_release); if (g_life.deadCount.load(std::memory_order_relaxed)) g_life.dead.erase(geometry);
+        g_life.seq.fetch_add(1, std::memory_order_release); if (g_life.deadCount.load(std::memory_order_relaxed)) { AcquireSRWLockExclusive(&g_lifeDeadLock); const auto it = g_life.dead.find(geometry); if (it != g_life.dead.end()) it->second.now = false; ReleaseSRWLockExclusive(&g_lifeDeadLock); }
         ReleaseSRWLockExclusive(&g_life.lock);
     }
     if (!feed) return;
@@ -107,15 +132,19 @@ extern "C" __declspec(dllexport) void __cdecl F4RHI_GeometryLife(void* geometry,
 // The thread that owns the instance table takes the events and the dead set in one step; it must then remove every
 // geometry of `gone` from our tables before any reader runs (LifeForget does the tables the feed does not know).
 // Returns the construction count at that moment: an entry of ours with a count above it belongs to a geometry made later.
+// The registrations noted but not looked at yet (F4RHI_SCENEDEFER) are such a table too: RegDied gets every address with
+// the count at its death, those that have been given out again included, because this empties the set RegChunk asks.
+namespace scenejobs { static void RegDied(std::unordered_map<const void*, LifeDeath>& was); }   // hitch\scene_jobs.inl
 static unsigned long long LifeTake(std::vector<std::pair<const void*, bool>>* events, std::vector<const void*>* gone)
 {
-    gone->clear(); unsigned long long seq = 0;
+    gone->clear(); unsigned long long seq = 0; static std::unordered_map<const void*, LifeDeath> was;   // (the caller holds the instance table: one thread at a time)
     if (!LifeGuardOn()) { if (events) { AcquireSRWLockExclusive(&cf.lock); events->swap(cf.events); ReleaseSRWLockExclusive(&cf.lock); } return 0; }
     AcquireSRWLockExclusive(&g_life.lock);
     if (events) { AcquireSRWLockExclusive(&cf.lock); events->swap(cf.events); ReleaseSRWLockExclusive(&cf.lock); }
-    if (g_life.deadCount.load(std::memory_order_relaxed)) { gone->assign(g_life.dead.begin(), g_life.dead.end()); g_life.dead.clear(); g_life.overflow = false; g_life.deadCount.store(0, std::memory_order_relaxed); }
+    if (g_life.deadCount.load(std::memory_order_relaxed)) { AcquireSRWLockExclusive(&g_lifeDeadLock); g_life.dead.swap(was); g_life.overflow = false; g_life.deadCount.store(0, std::memory_order_seq_cst); ReleaseSRWLockExclusive(&g_lifeDeadLock); }
     seq = g_life.seq.load(std::memory_order_acquire);
     ReleaseSRWLockExclusive(&g_life.lock);
+    if (!was.empty()) { for (const auto& e : was) if (e.second.now) gone->push_back(e.first); scenejobs::RegDied(was); was.clear(); }
     return seq;
 }
 static void LifeForget(const std::vector<const void*>& gone, unsigned long long seq, bool instances);   // f4rhi.cpp, after the tables
@@ -170,6 +199,13 @@ static void CasterNear(CasterEntry& e, bool close)
     if (close) cf.skinnedNear.push_back(e.geometry);
     else { auto it = std::find(cf.skinnedNear.begin(), cf.skinnedNear.end(), e.geometry); if (it != cf.skinnedNear.end()) { *it = cf.skinnedNear.back(); cf.skinnedNear.pop_back(); } }
 }
+// F4RHI_SKINFEED=0: as before 2026-12-26. The feed took its own registration for a view's: three frames after it had fed a
+// skinned caster that no view shows, "claimed in the last three frames" was still true, so it was passed over and fed again
+// only after six. The scene keeps a skinned mesh for four frames (RayViewBuild), so everything skinned outside the view -
+// a turret on the wall behind the camera, a person beside it - was out of the ray scene for two frames in every six and its
+// shadow in the picture blinked. Now a claim the feed made itself does not count as a view's, and neither does a view's own
+// from more than a frame ago; a lost turn is made up (CasterSkinnedTurn).
+static bool SkinFeedOn() { static const bool on = !EnvIs("F4RHI_SKINFEED", "0"); return on; }
 // Marks a skinned caster the main view is registering anyway (its entry was claimed in the last frames) as a depth writer,
 // which the main view's own registration does not say. False when no view registers it: it has to be registered here.
 static bool CasterSkinnedInView(const void* geometry)
@@ -177,31 +213,59 @@ static bool CasterSkinnedInView(const void* geometry)
     bool inView = false;
     scene.skinLock.lock_shared();
     auto it = scene.skinned.find(geometry);
-    if (it != scene.skinned.end()) { SkinnedEntry& s = it->second; AcquireSRWLockExclusive(&s.lock); if (s.claimed != ~0ull && s.claimed + 3 >= scene.frameNow) { s.hints |= 1u << 25; inView = true; } ReleaseSRWLockExclusive(&s.lock); }
+    if (it != scene.skinned.end()) { SkinnedEntry& s = it->second; AcquireSRWLockExclusive(&s.lock); if (s.claimed != ~0ull && s.claimed + 3 >= scene.frameNow && !(SkinFeedOn() && s.claimed == s.fed)) { s.hints |= 1u << 25; inView = !SkinFeedOn() || s.claimed + 1 >= scene.frameNow; /* a mesh that has just left the view is fed at once, not a turn later */ } ReleaseSRWLockExclusive(&s.lock); }
     scene.skinLock.unlock_shared();
     return inView;
+}
+// Is it this skinned caster's turn? A third of them has its turn in each frame. The feed's thread does not get to run in every
+// frame, and a turn that fell on such a frame was lost until the next one, three frames on: a mesh outside the view aged out of
+// the scene, and one in the view lost its depth-writer mark, which only the feed gives it. Now a lost turn is made up at once.
+static bool CasterSkinnedTurn(const void* geometry, UINT64 frame, UINT every)
+{
+    const UINT64 since = (((size_t)geometry >> 4) + frame) % every; if (!SkinFeedOn()) return !since;
+    bool turn = !since; scene.skinLock.lock_shared();
+    auto it = scene.skinned.find(geometry);
+    if (it != scene.skinned.end()) { SkinnedEntry& s = it->second; AcquireSRWLockExclusive(&s.lock); turn = s.looked + since < frame; if (turn) s.looked = frame; ReleaseSRWLockExclusive(&s.lock); }
+    scene.skinLock.unlock_shared();
+    return turn;
+}
+// F4RHI_FEEDLATE: noted, and posed only after this frame's build: the last pose holds until then. (One that had left the view just
+// after its turn was four builds old by the next: it was out of the scene for one frame, and its shadow blinked.)
+static void CasterSkinnedKeep(const void* geometry)
+{
+    scene.skinLock.lock_shared();
+    auto it = scene.skinned.find(geometry);
+    if (it != scene.skinned.end()) { SkinnedEntry& s = it->second; AcquireSRWLockExclusive(&s.lock); if (!s.world.empty() && s.lastSeen + 8 >= scene.frameNow && s.lastSeen < scene.frameNow) s.lastSeen = scene.frameNow; ReleaseSRWLockExclusive(&s.lock); }
+    scene.skinLock.unlock_shared();
+}
+static void CasterSkinnedFed(const void* geometry)   // the claim just made was the feed's own
+{
+    scene.skinLock.lock_shared();
+    auto it = scene.skinned.find(geometry);
+    if (it != scene.skinned.end()) { SkinnedEntry& s = it->second; AcquireSRWLockExclusive(&s.lock); s.fed = s.claimed; ReleaseSRWLockExclusive(&s.lock); }
+    scene.skinLock.unlock_shared();
 }
 // hitch: (F4RHI_RTWORKERS) what CasterExamine reads of the game's memory, read ahead for a run of entries by several threads;
 // what is done with it stays on one thread, in the feed's order.
 struct CasterPre { bool there; CasterLook look; GeomRead r; SceneInstance* held; };   // held: its instance in the scene's table (looked up while nothing writes the table)
-static void CasterReadAhead(const CasterEntry& e, CasterPre* p)
+static void CasterReadAhead(const CasterEntry& e, CasterPre* p, LifeHot& life)
 {
-    if (e.kind == 1 || LifeDead(e.geometry) /* hitch-s1b: the caller holds LifeRead */) { p->there = false; p->held = nullptr; return; }
+    if (e.kind == 1 || life.Dead(e.geometry) /* hitch-s1b */) { p->there = false; p->held = nullptr; return; }
     auto held = scene.instances.find(e.geometry); p->held = held != scene.instances.end() ? &held->second : nullptr;
     p->there = CasterRead(e.geometry, &p->look) && p->look.attached && !p->look.hidden && ReadGeometry(static_cast<const char*>(e.geometry), &p->r);
 }
 struct CasterAhead { size_t from, count; CasterPre* pre; };
 static void CasterAheadChunk(int c, void* p)
 {
-    const CasterAhead& j = *static_cast<const CasterAhead*>(p); LifeRead life;   // hitch-s1b: no geometry of this run is destroyed while it is read
-    for (size_t k = (size_t)c * 256, to = k + 256 < j.count ? k + 256 : j.count; k < to; ++k) CasterReadAhead(cf.live[j.from + k], &j.pre[k]);
+    const CasterAhead& j = *static_cast<const CasterAhead*>(p); LifeHot life;
+    for (size_t k = (size_t)c * 256, to = k + 256 < j.count ? k + 256 : j.count; k < to; ++k) CasterReadAhead(cf.live[j.from + k], &j.pre[k], life);   // (what is read ahead is looked at again only after life.Dead, in CasterExamine)
 }
 static void CasterExamine(CasterEntry& e, const CasterPre* pre = nullptr)   // hitch: pre
 {
     if (e.kind == 1) return;
-    LifeRead life; if (LifeDead(e.geometry)) return;   // hitch-s1b: destroyed since the read-ahead, or since its event; the lock is held over every read below (SceneGeometry included)
+    LifeHot life; if (life.Dead(e.geometry)) return;   // hitch-s1b: destroyed since the read-ahead, or since its event; named over every read below (SceneGeometry included)
     ++cf.looked;
-    CasterPre here; if (!pre) { CasterReadAhead(e, &here); pre = &here; }   // hitch: was the two reads in place
+    CasterPre here; if (!pre) { CasterReadAhead(e, &here, life); pre = &here; }   // hitch: was the two reads in place
     const CasterLook& look = pre->look; const GeomRead& r = pre->r; const bool there = pre->there; SceneInstance* const held = pre->held;   // (an element of the table stays where it is while others come and go)
     if (there && look.player) g_playerGeoms.insert(e.geometry);
     if (!there) {   // not in the world (yet, or any more), or hidden: looked at again on a later round
@@ -234,8 +298,12 @@ static void CasterExamine(CasterEntry& e, const CasterPre* pre = nullptr)   // h
     e.fedAt = scene.frameNow; e.landed = false; ++cf.fed; cf.fedNow.push_back(e.geometry);
 }
 // Frame thread, in RayViewBuild before the registrations are applied.
-static void CasterFeed()
+// more: (F4RHI_SCENEEARLY) this frame's scan goes on where the early walk of the scene cut it short; the events and the skinned ones were done then.
+static UINT g_scanLeft = 0;   // what this frame's scan has not looked at
+static bool g_scanLate = false; static const UINT kLateScan = 512;   // F4RHI_FEEDLATE (hitch\scene_jobs.inl): the frame thread scans, and only the short piece; set and cleared by it around the call
+static void CasterFeed(bool more = false)
 {
+    if (more && !g_scanLeft) return;
     if (!CasterFeedOn() || !scene.on.load(std::memory_order_relaxed)) return;
     const double t0 = NowMs();
     if (!cf.read) {
@@ -247,6 +315,7 @@ static void CasterFeed()
         if (GetEnvironmentVariableA("F4RHI_CASTER_NOT", e, sizeof e)) cf.never = _strtoui64(e, nullptr, 0);
         Log("caster feed: on (F4RHI_CASTERS=1): statics within %.0f units, skinned within %.0f, %u geometries looked at a frame, shader flags needed 0x%llx, refused 0x%llx", cf.range, cf.skinRange, cf.scan, cf.need, cf.never);
     }
+    if (!more) {   // (not set in: 1. and the settings read before it)
     ++cf.frames;
     { int ask = g_playerShadowAsk.load(std::memory_order_relaxed); if (ask < 0) { ask = EnvIs("F4RHI_PLAYERSHADOW", "1") ? 1 : 0; g_playerShadowAsk.store(ask, std::memory_order_relaxed); } const bool wanted = ask == 1;   /* read again after a change through the settings store (options\options_glue.inl) */ const char* body = wanted ? PlayerBodyRead() : nullptr; if (body != g_playerBody) { static int said = 0; if (said++ < 12) Log("caster feed: the player's body in first person: %s", body ? "hidden by the game, kept in the scene as a shadow caster (F4RHI_PLAYERSHADOW)" : "not hidden (third person, or no body)"); } g_playerBody = body; if (body) ++g_playerBodyFrames; else if (!g_playerGeoms.empty()) g_playerGeoms.clear(); }
     // 1. the geometries made and destroyed since the last frame, in the order it happened
@@ -271,17 +340,18 @@ static void CasterFeed()
         }
     }
     LifeForget(gone, goneSeq, false);   // hitch-s1b: the flattened shapes and the flattening jobs of the destroyed ones (their instances went above)
+    }
     // 2. a look at some of them: the new ones once they are two frames old (a geometry is announced from its constructor), then the rest in turn
     // hitch: (F4RHI_CASTER_THREAD) on the feed's own thread step 3 runs before step 2, which the scene build may cut
     // short (FeedBreath true: the rest of the scan waits for the next frame; the skinned casters are never left out)
-    const bool ownThread = scenejobs::FeedOnOwnThread(); bool skinnedDone = false;
+    const bool ownThread = scenejobs::FeedOnOwnThread(); bool skinnedDone = more;
   skinnedFirst:
     if (!ownThread || skinnedDone) {   // hitch
-    UINT budget = cf.scan; size_t kept = 0;
+    UINT budget = more ? g_scanLeft : g_scanLate && cf.scan > kLateScan ? kLateScan : cf.scan, back = 0; size_t kept = 0;
     for (size_t k = 0; k < cf.fresh.size(); ++k) {
         const void* p = cf.fresh[k]; auto it = cf.index.find(p); if (it == cf.index.end()) continue;
         CasterEntry& e = cf.live[it->second];
-        if (budget && scenejobs::FeedBreath()) budget = 0;   // hitch
+        if (budget && scenejobs::FeedBreath()) { back = budget; budget = 0; }   // hitch
         if (e.born + 2 > scene.frame || !budget) { cf.fresh[kept++] = p; continue; }
         --budget; CasterExamine(e);
     }
@@ -290,24 +360,28 @@ static void CasterFeed()
     { static std::vector<CasterPre> pre; const bool ahead = scenejobs::Workers() > 0; bool cut = false;
       for (size_t n = cf.live.size() < budget ? cf.live.size() : budget; n && !cut; ) {
         if (cf.cursor >= cf.live.size()) cf.cursor = 0;
-        size_t run = cf.live.size() - cf.cursor; if (run > n) run = n; if (ahead && run > 2048) run = 2048;
-        const bool usePre = ahead && run >= 512;
+        size_t run = cf.live.size() - cf.cursor; if (run > n) run = n; if (ahead && run > (more ? 512u : 2048u)) run = more ? 512 : 2048;   // (512: the scene build is close, and cannot break into the pool's part)
+        const bool usePre = ahead && run >= (g_scanLate ? 128u : 512u);
         if (usePre) { if (pre.size() < run) pre.resize(run); CasterAhead j = { cf.cursor, run, pre.data() }; scenejobs::ParallelFor((int)((run + 255) / 256), CasterAheadChunk, &j); }
         size_t k = 0; for (; k < run; ++k) { if (scenejobs::FeedBreath()) { cut = true; break; } CasterExamine(cf.live[cf.cursor + k], usePre ? &pre[k] : nullptr); }
-        cf.cursor += k; n -= k;
+        cf.cursor += k; n -= k; budget -= (UINT)k;
       }
+      g_scanLeft = cut ? budget : back;   // (not cut: every live one was looked at)
       if (ahead && ownThread) scenejobs::PoolRest(); }   // (on the frame thread the walk of the instances is next: the helpers stay awake)
     }   // hitch
     // 3. skinned casters in range, a third of them a frame: one the main view registers anyway is only marked as a depth
     //    writer; one no view registers is registered here, which is what skins it and keeps its pose current
+    const bool notes = !skinnedDone && scenejobs::LateOn();   // F4RHI_FEEDLATE: whose turn it is is noted here, the pool makes the poses after the build
+    if (!skinnedDone) scenejobs::RegFedKeep(notes);
     if (!skinnedDone)   // hitch
     for (size_t k = 0; k < cf.skinnedNear.size(); ++k) {
         scenejobs::FeedBreath();   // hitch: the table handed over if the frame thread wants it
+        if (notes && ownThread && scenejobs::FeedStopped()) break;   // the build is through and the game may move the bones again: the rest make up their turn in the next frame (CasterSkinnedTurn)
         const void* p = cf.skinnedNear[k]; CasterLook look = {}; LifeRead life; if (LifeDead(p)) continue;   // hitch-s1b
-        if ((((size_t)p >> 4) + scene.frame) % cf.skinEvery) { if (!g_playerBody || !CasterRead(p, &look) || !look.player) continue; }   // the player's own body every frame: its shadow is in front of the camera
+        if (!CasterSkinnedTurn(p, scene.frame, cf.skinEvery)) { if (!g_playerBody || !CasterRead(p, &look) || !look.player) continue; }   // the player's own body every frame: its shadow is in front of the camera
         else { if (CasterSkinnedInView(p)) continue; if (!CasterRead(p, &look)) continue; }
         if (!look.attached || look.hidden) continue;
-        SceneGeometry(nullptr, p, nullptr, 16, -1, 1u << 25); ++cf.fedSkinned; if (look.player) { ++g_playerBodyFed; g_playerGeoms.insert(p); }
+        if (notes) { CasterSkinnedKeep(p); scenejobs::RegFed(p); } else { SceneGeometry(nullptr, p, nullptr, 16, -1, 1u << 25); CasterSkinnedFed(p); } ++cf.fedSkinned; if (look.player) { ++g_playerBodyFed; g_playerGeoms.insert(p); }
     }
     if (ownThread && !skinnedDone) { skinnedDone = true; goto skinnedFirst; }   // hitch
     cf.ms += NowMs() - t0;
@@ -329,6 +403,7 @@ static void CasterFeedLanded()
     }
     cf.fedNow.clear();
     if (cf.frames % 600 != 300) return;
+    if (!SceneReports()) { cf.ms = 0; cf.looked = 0; return; }   // F4RHI_REPORTS: the counts below walk every live geometry twice: 5 to 13 ms in one frame of 600, a visible hitch every five seconds until 2026-12-27
     size_t kinds[4] = {}, confirmed = 0, landed = 0; for (const CasterEntry& e : cf.live) { ++kinds[e.kind & 3]; if (e.kind == 2 && e.landed) { ++landed; if (e.confirmed) ++confirmed; } }
     // the instances only a shadow view shows (not the main view): the ones the feed has to know of when the cascades are not accumulated
     size_t shadowOnly = 0, known = 0, refused = 0, unheard = 0;

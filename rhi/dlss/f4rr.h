@@ -71,7 +71,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> heap_;
     Microsoft::WRL::ComPtr<ID3D12Resource> cb_, guide_[3], linear_, linearOut_;   // linear_: the colour in linear light at render size; linearOut_: the model's output before it goes back to display space
     unsigned char* cbAt_ = nullptr;
-    UINT guideW_ = 0, guideH_ = 0, inc_ = 0, slot_ = 0;
+    UINT guideW_ = 0, guideH_ = 0, inc_ = 0, slot_ = 0, phase_ = 0;
     NVSDK_NGX_Parameter* params_ = nullptr;
     NVSDK_NGX_Handle* handle_ = nullptr;
     f4dlss::FeatureKey key_ = {};

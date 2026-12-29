@@ -4,11 +4,12 @@ This document describes every change made by this project to Fallout 4 (PC, vers
 how, and why. It is written for readers who know graphics programming but not this code base. It was written on
 2026-12-25 from the repository at commit `8c85eaf2`, from the design documents in `docs/port/`, the checks in
 `BASELINE_CHECKS.md` (cited by ID, for example **R4** or **P10**) and the commit history (493 commits between
-2026-12-23 and 2026-12-25).
+2026-12-23 and 2026-12-25). It was brought up to **version 1.2** on 2026-12-28: [section 1.4](#14-what-version-12-added) lists
+what that version added, and the sections it names describe it.
 
 Some documents cited below are the project's working log and are not part of the published tree
-(BASELINE_CHECKS.md with its check IDs, HANDOFF.md, HANDOFF_STATE.md, ingame_testing.md and the design documents
-not named in the README). The citations are kept so that statements stay traceable inside the project.
+(BASELINE_CHECKS.md with its check IDs, HANDOFF.md, HANDOFF_STATE.md, ingame_testing.md, hitches.md, main_thread_cost.md, dlss_rr.md and
+other design documents that `docs/port/` does not hold). The citations are kept so that statements stay traceable inside the project.
 
 Conventions used throughout:
 
@@ -52,7 +53,7 @@ function, that compiles to the game's own machine code. On top of it this projec
    in menus and loading screens, hitch and load-time work, and rows for the new settings in the game's own
    Settings > Display menu.
 
-About 50 game functions were changed (table in [2.4](#24-game-functions-changed)). Each change looks an export of
+Close to 60 game functions were changed (table in [2.4](#24-game-functions-changed)). Each change looks an export of
 `f4rhi.dll` up at run time and does nothing when it is missing, so **with the DLL deleted the executable behaves as
 the original Direct3D 11 game**.
 
@@ -77,12 +78,22 @@ Test machine: RTX 5090, Ryzen 7 9800X3D, 4K HDR display. The display and driver 
 | Load of the downtown cell | 14 s instead of 175 s | 2560 x 1440, 2026-12-24 (**P8**, **P9**); the cause was in the game's loading-screen loop at high frame rates |
 | Sun shafts | 1.92 ms to 0.20 ms median GPU time | 3840 x 2160, low-sun route, 2026-12-25 |
 
-What these figures are not: there is **no measured comparison of the finished configuration against the original
-renderer at 3840 x 2160**. That comparison, on one scripted path, was deferred to the end of the project and had not
-been run when this was written. The one like-for-like comparison of plain native mode against Direct3D 11 without
-any new feature (**A6**, 2560 x 1440) found native mode about 2.3 ms slower at the heaviest exterior
-([3.1](#31-renderer-port-to-direct3d-12)). The gain in the table comes from what the port made possible: leaving the
-game's shadow cascades out altogether.
+**Against the original renderer** (2026-12-26 to 28): one recorded walk ([3.15](#315-comparison-films-a-recorded-walk-and-a-frame-counter))
+from Bunker Hill to Goodneighbor at noon in clear weather, the same 81 seconds in each, 3840 x 2160, the same game settings,
+SDR, no frame generation, one run each, a film being recorded in all three:
+
+| | Original renderer | 1.0 | 1.2 |
+|---|---|---|---|
+| Drawn at | 3840 x 2160, the game's TAA | 2560 x 1440, DLSS Quality | 2560 x 1440, DLSS Quality |
+| Average / median | 14.48 / 13.62 ms | 7.50 / 7.45 ms | 7.37 / 7.33 ms |
+| Average of the slowest 1 % / longest | 42.2 / 45.7 ms | 12.4 / 20.3 ms | 10.4 / 15.0 ms |
+| Frames over 10 / 12 / 15 / 20 ms | 5,108 / 5,055 / 1,108 / 411 of 5,603 | 127 / 52 / 12 / 1 of 10,816 | 57 / 10 / 0 / 0 of 11,009 |
+
+"Original renderer" is this module in its Direct3D 11 mode (`F4RHI_MODE=dx11`), with vertical sync as the game sets it. The table says
+what a player gets and is not a comparison of equal work: the original draws two and a quarter times as many pixels. The one like-for-like
+comparison of plain native mode against Direct3D 11 without any new feature (**A6**, 2560 x 1440) found native mode about 2.3 ms slower at
+the heaviest exterior ([3.1](#31-renderer-port-to-direct3d-12)). The gain comes from what the port made possible: leaving the game's shadow
+cascades out altogether, and drawing fewer pixels.
 
 ### 1.3 State of each feature
 
@@ -99,6 +110,10 @@ game's shadow cascades out altogether.
 | Lite reflections on glossy metal | built, adopted, then shelved: off by default, offered in the Display menu ([3.7](#37-reflections)) | `F4RHI_RTREFLECT=lite` |
 | HDR highlights kept through Ray Reconstruction | in the play configuration ([3.10](#310-dlss-ray-reconstruction-hdr-reflex)) | `F4RHI_DLSS_RR_HEADROOM=1` |
 | Traced sun shafts, packed and strided | in the play configuration | `F4RHI_GODRAYS=1` and four more |
+| FSR and XeSS in DLSS' place | built (each needs its SDK at build time and its file to run), chosen in the menu; tried on an NVIDIA card only ([3.10](#310-dlss-ray-reconstruction-hdr-reflex)) | `F4RHI_UPSCALER=fsr`, `xess` |
+| Ground fog with sunbeams; colour rows; bounced-light strength | in the play configuration | `F4RHI_AIR=0.25`, `_FOG_STYLE`, `_DLSS_RR_HUE`, `_GI_COLOUR`, `_GI_SUNSCALE`, `_HDR_COLOUR`, `_FAR_COLOUR` |
+| Scene walk, registrations and poses off the main thread | in the play configuration | `F4RHI_SCENEEARLY`, `_SCENEDEFER`, `_FEEDLATE` (1 unless set to 0) |
+| Recorded walk and frame counter for comparison films | built, switched off | `F4RHI_PATH`, `F4RHI_COUNTER` |
 | DLSS, Ray Reconstruction, HDR10, Reflex | in the play configuration | `F4RHI_DLSS` (`quality` built in; `balanced` in the development runs), `_DLSS_RR`, `_HDR`, `_REFLEX` |
 | Render-scale fixes: loading screens, Pip-Boy, effects after DLSS, sun glare, pause menu | in the play configuration | `F4RHI_LOADSCALE`, `_PIPBOYSCALE`, `_POSTSCALE`, `_FLARESCALE`, `_MENUSCALE` |
 | Hitch and load work: structure pool, read batching, helper threads, release budget, heap pool, load hold, precise frame delta, visibility-query switches | in the play configuration | see [3.12](#312-performance-hitches-and-loading) |
@@ -119,6 +134,31 @@ game's shadow cascades out altogether.
 | First-person body shadow | abandoned | `F4RHI_PLAYERSHADOW` |
 | Direct3D 11 on 12 translation | abandoned (kept for comparison) | `F4RHI_MODE=on12` |
 
+### 1.4 What version 1.2 added
+
+Version 1.0 is of 2026-12-26, version 1.2 of 2026-12-28; a 1.1 was not published. `docs\release\RELEASE_NOTES_1.2.md` is the short form.
+
+| Change | Switch | Where |
+|---|---|---|
+| The walk of the instance table and the look at registered objects run on helper threads; poses of people no view shows are made after the scene build | `F4RHI_SCENEEARLY`, `F4RHI_SCENEDEFER`, `F4RHI_FEEDLATE` | [3.12](#312-performance-hitches-and-loading), "The scene's work off the main thread" |
+| A destroyed geometry waits only for a reader that reads that very geometry | none | 3.12, same place |
+| Read-backs of meshes end after 1 ms a frame; their staging buffers are used again | `F4RHI_READMS` | 3.12, same place |
+| A ceiling for all video memory: the card's, never above 16 GB | `F4RHI_VRAM_MB` | 3.12, same place |
+| FSR and XeSS beside DLSS | `F4RHI_UPSCALER` | [3.10](#310-dlss-ray-reconstruction-hdr-reflex); `upscalers.md` |
+| 32 jitter phases with Ray Reconstruction below full size (18 at quality before) | `F4RHI_DLSSPHASES` | 3.10 |
+| Yellow no longer turns orange, red no longer goes deep | `F4RHI_DLSS_RR_HUE`, `F4RHI_GI_COLOUR`, `F4RHI_HDR_COLOUR`, `F4RHI_FAR_COLOUR` | [3.2](#32-shaders-from-fxc-bytecode-to-dxc), "Colours that shifted" |
+| Walls of a single sheet keep the sun off their backs | `F4RHI_BACKSUN` | same place |
+| Ground fog on by default, sunbeams in it averaged over 16 frames, no flicker, no contour lines; "Clear air" as the other choice | `F4RHI_AIR`, `F4RHI_FOG_STYLE`, `F4RHI_AIR_WARM`, `F4RHI_GODRAYS_KEEP`, `_LONE`, `_EDGES`, `F4RHI_DITHER` | [3.8](#38-god-rays); `water.md` |
+| Bounced sunlight outdoors 2.3 times | `F4RHI_GI_SUNSCALE` | section 4.2 |
+| Shadows of skinned objects outside the view no longer blink | `F4RHI_SKINFEED` | [3.4](#34-sun-shadows) |
+| Large pieces stay in the scene for 900 frames after a view last drew them | `F4RHI_SCENEHOLD` | section 4.2 |
+| Main menu at the output size under a render scale | `F4RHI_LOADSCALE` | [3.11](#311-menus-and-screens-under-a-render-scale) |
+| Menu rows in order of how noticeable they are | none | [3.13](#313-in-game-display-options) |
+| Recorded walk, frame counter; profiler readers (`devtools\prof_raw.py`, `prof_jobs.py`) | `F4RHI_PATH`, `F4RHI_COUNTER`, `F4RHI_PROFILE_RAW`, `F4RHI_GAME_JOBLOG` | [3.15](#315-comparison-films-a-recorded-walk-and-a-frame-counter), 3.12 |
+| Built and left off: the job that hands loaded files to the world gets less time a frame at high frame rates; cells attached in steps | `F4RHI_GAME_POSTLOAD`, `F4RHI_GAME_CELLSTEPS` | section 4.2 |
+
+One game function was changed for it (`Main::Swap`, [2.4](#24-game-functions-changed)); everything else is in the module.
+
 ---
 
 ## 2. Architecture
@@ -127,7 +167,7 @@ game's shadow cascades out altogether.
 
 | Part | Built with | Contains |
 |---|---|---|
-| `Fallout4.exe` | Visual C++ 2012 (the compiler that reproduces the original code) from `src/`, `include/`, `build/units/` | The decompiled game with 52 functions changed ([2.4](#24-game-functions-changed)) |
+| `Fallout4.exe` | Visual C++ 2012 (the compiler that reproduces the original code) from `src/`, `include/`, `build/units/` | The decompiled game with 57 functions changed ([2.4](#24-game-functions-changed)) |
 | `f4rhi.dll` | Visual Studio 2022 from `rhi/` (`rhi/build.ps1`) | Everything new: the Direct3D 12 layer, the ray-tracing scene and passes, DLSS, HDR, Reflex, options |
 
 The game's compiler cannot include Direct3D 12, DXGI 1.4 or NGX headers, so no such header is used in game source
@@ -160,7 +200,7 @@ runs on the native layer's own device and queue.
 
 ### 2.3 The options system and its precedence
 
-About 370 `F4RHI_*` switches exist; most are tuning and diagnostics. The 37 that a player might set are also rows of
+More than 400 `F4RHI_*` switches exist; most are tuning and diagnostics. The 53 that a player might set are also rows of
 one table in `rhi/options/options.h` (name, label, group, type, live or restart, range, built-in default). Every read
 of a table switch goes through `f4opt::Env`, a drop-in for `GetEnvironmentVariableA`, which answers in this order:
 
@@ -176,14 +216,14 @@ In short: **environment, then `f4rhi.ini`, then default**. Consequences worth kn
   menu-controlled switches in `f4rhi.ini` and only the others in the launcher ([4.1](#41-the-play-configuration)).
 - `F4RHI_INI=0` makes the file neither read nor written (for test runs that must not pick up saved choices).
 - Switches outside the table are read from the environment only. Several play-configuration switches are in that
-  group (`F4RHI_MODE`, `F4RHI_DXIL`, `F4RHI_MOVEKEEP`, `F4RHI_MENUSCALE`, `F4RHI_FRAMETIME` and others), which is
-  why the game is at present started through a launcher that sets them ([5.3](#53-open-work)).
+  group (`F4RHI_MODE`, `F4RHI_DXIL`, `F4RHI_MOVEKEEP`, `F4RHI_MENUSCALE`, `F4RHI_FRAMETIME` and others). During development a
+  launcher set them; since 1.0 they are built in (`release_defaults.md`).
 
 The in-game rows are described in [3.13](#313-in-game-display-options).
 
 ### 2.4 Game functions changed
 
-Every game-side change since the `baseline` tag (the untouched decompiled source): 52 functions in 50 files under
+Every game-side change since the `baseline` tag (the untouched decompiled source): 57 functions in 54 files under
 `src/`, one row each, with the export it calls. Six small headers were added under `include/` (`f4rhi_frametime.h`,
 `f4rhi_dlss_hdr.h`, `f4rhi_menu_scale.h`, `f4rhi_flare_scale.h`, `f4rhi_mv.h`, `f4rhi_umbra.h`) and eight unit lists
 under `build/units/` gained the addresses of the imports. Names in parentheses are roles read from context where the
@@ -222,6 +262,7 @@ bit of `F4RHI_MvFlags` (switch `F4RHI_MV`).
 | `Main::DrawWorld_And_UI` | 0x140d3cbe0 | `f4staging/f4blk_140d30000_c_f4.cpp` | `F4RHI_FgHudless` | Mark between world and menus: picture without the HUD (frame generation, HDR interface clamp) | 3.10 |
 | `Main::OnIdle` | 0x140d38e60 | `f4staging/f4blk_140d30000_8_o2.cpp` | `F4RHI_ReflexMark`, `F4RHI_Umbra` | Reflex markers; visibility query launched early (`F4RHI_UMBRA_EARLY`) | 3.10, 3.12 |
 | `JobListManager::ServingThread::DisplayLoadingScreen` | 0x140cbfe30 | `f4global/f4g_140cbfe30.cpp` | `F4RHI_FrameTimeFlags`, `F4RHI_LoadScale` | FT bits 6 and 8-15: loading-screen sleep; loading screen at output size (`F4RHI_LOADSCALE`) | 3.11, 3.12 |
+| `Main::Swap` | 0x140d38700 | `f4staging/f4blk_140d30000_8_o2.cpp` | `F4RHI_LoadScale` | Main menu and start-up films at the output size (`F4RHI_LOADSCALE`) |
 | `Interface3D::Renderer::RenderPrepassesAndMenus` | 0x140ae8110 | `f4staging/f4blk_140ae0000_8_f4.cpp` | `F4RHI_PipboyScale` | Pip-Boy's own screen drawn at ratio 1 (`F4RHI_PIPBOYSCALE`) | 3.11 |
 | `RenderTargetManager::FUN_141d31b90` (dynamic-resolution step) | 0x141d31b90 | `f4staging/f4blk_141d30000_1_f2.cpp` | `F4RHI_PipboyScale` | Render scale kept with the Pip-Boy open | 3.11 |
 | `BSImagespaceShaderLensFlareVisibility::Render` | 0x14281a180 | `f4staging/f4blk_142810000_a_o2.cpp` | `F4RHI_FlareScale` | Sun-glare visibility under a render scale (`F4RHI_FLARESCALE`) | 3.11 |
@@ -491,6 +532,19 @@ The extraction and packaging tools refuse an output folder inside the repository
 - **A sharper shared texture for the stand-ins is not worth making:** a texel of the 4096 x 2048 sheet covers about 6
   units on average and a 3840-wide picture about 5 units a pixel where the stand-ins begin. Halving the sheet in the
   game softened window frames and lattices a little and left most of the picture as it was.
+- `F4RHI_FAR_COLOUR` (0.5 to 1.5, default 1.25, live) sets that saturation while the game runs; 1 is the game's own.
+#### Colours that shifted: yellow to orange, red to deep red (in the play configuration)
+Seen in play after 1.0. Four causes, each with a live setting:
+- **Ray Reconstruction's colour conversion** (`F4RHI_DLSS_RR_HUE`, 60 %): the largest. Each channel was taken to linear light
+  by itself, which made noisy bounced light come out in the surface's strongest channel. Now 60 % of the way goes by one factor for
+  all three, undone exactly afterwards.
+- **The colour of bounced light** (`F4RHI_GI_COLOUR`, 55 % in play): white or tinted by its surroundings where the original has the
+  sky's blue. `docs/port/rt_next.md` 9.5.
+- **HDR highlights** (`F4RHI_HDR_COLOUR`, 100 %): the extended curve skipped the original's shift of bright oranges to
+  yellow. `docs/port/hdr_output.md` 3.3.
+- **Distant surfaces** (`F4RHI_FAR_COLOUR`, 1.25): deliberately richer; kept.
+A fifth, smaller one was an error and has no menu row: walls made of one sheet let the sun through to their backs
+(`F4RHI_BACKSUN=2` restores it). No cost measured (7.94 -> 7.99 ms in the street, 6.48 -> 6.47 ms indoors).
 #### Forward-lit surfaces under the traced sun (built, switched off)
 
 - **Finding:** in the original, no blended surface in the main view samples the sun's shadow map, so smoke or glass
@@ -570,6 +624,41 @@ whole (writing bit fields in place read it back and cost 3.9 ms a frame).
 - **What:** such an instance stays, with the new transform read from the object.
 - **Result (2026-12-25, 3840 x 2160):** departures to 0; no cost on the route (133.2 against 133.1 presents a
   second). Value 2 (stricter rules) is built and off.
+
+#### Skinned casters outside the view (`F4RHI_SKINFEED`, on)
+
+- **Problem:** the shadow of a turret blinked. A turret is a skinned mesh, and so is a person. While it is outside the
+  camera's view only the caster feed puts it into the ray scene, in turns, every third frame; the scene keeps a skinned
+  mesh for four. Two faults made the pauses longer than that:
+  1. The feed took its own registration of three frames before for one made by a view, passed the mesh over and came back
+     after six: out of the scene for two frames in every six.
+  2. A turn fell on fixed frames. The feed's own thread does not get to run in every frame, and the turn of such a frame was
+     lost until the next one. Outside the view that is a gap now and then; for a mesh in the view the feed gives the mark
+     that it writes depth, and without a turn for eight frames it was left out as well.
+- **What:** a registration the feed made itself no longer counts as a view's, and a lost turn is made up in the next frame
+  the feed runs. `F4RHI_SKINFEED=0`: both as before.
+- **Result (2026-12-26, 3840 x 2160, Bunker Hill, a turret whose shadow falls into the picture, 60 consecutive frames):**
+  - behind the camera: out of the ray scene in 22 of 67 frames before, in none after; pixels of its shadow that change by
+    more than 3 levels from one frame to the next 30.8 % before, 0.002 % after (the shadow of a static copy of the same shape
+    beside it: 0.000 % both times);
+  - at the edge of the view, three series of 67 frames: none of the 23 skinned meshes near the camera left out. Without the
+    second part of the change three or four of them were, in each series.
+- **Cost:** about 0.03 ms a frame, measured with the first part of the change only. Diamond City market, three directions, two
+  runs each way: 8.74 / 7.99 / 8.21 ms before, 8.78 / 8.03 / 8.23 ms after (runs of one build differ by up to 0.07 ms); the
+  GPU's scene build 0.27 to 0.30 ms; about 107 skinned meshes a frame instead of 81.
+- **Left:** a mesh outside the view is posed again every third frame, so the shadow of one that moves there moves in steps
+  of three frames.
+- `burst NAME N [X Y W H]` in the console list (a diagnostic) writes N consecutive frames of a rectangle and, for each, what
+  the ray scene and the lamp list held; `step AHEAD RIGHT UP` moves the player relative to where they look.
+
+#### The camera matrix before its reading is decided
+
+- **Problem:** the two ways to read the game's view-projection matrix agree while the camera looks exactly along a world
+  axis, as after `coc` (facing north). Until a frame told them apart they won in turn, and the sun's shadows of the whole
+  picture differed in every frame.
+- **What:** while both fit, the reading every log so far has settled on ("transposed") is used.
+- **Result (2026-12-26, Bunker Hill after `coc`, 11:00):** pixels changing by more than 3 levels a frame 30.8 % before,
+  0.03 % after. No switch.
 
 #### Shapes hidden by a node above them (`F4RHI_KEEPABOVE`, on)
 
@@ -998,9 +1087,10 @@ profile and water are **built, switched off**. Check **R12**; document `rt_refle
 
 #### Ground fog (`F4RHI_AIR`)
 
-**State: built, off by default, live row "Ground fog" in Settings > Display.** The shaft trace also carries a height fog with the
-thickness and colours of the current weather, drifting and lit by the sun only where the sun reaches it. Cost 0.02 to 0.04 ms a
-frame at 3840 x 2160. Needs God rays. Details: `water.md`, "Ground fog".
+**State: in the play configuration at 0.25, live row "Ground fog" (0 to 3) in Settings > Display; the row "Fog and sunbeams" switches
+between it ("Soft beams") and the clear air of version 1.0 ("Clear air").** The shaft trace also carries a height fog with the
+thickness and colours of the current weather, drifting and lit by the sun only where the sun reaches it. Cost at most 0.03 ms a
+frame by day at 3840 x 2160. Needs God rays. Details: `water.md`, "Ground fog".
 
 #### Grass distance (`F4RHI_GRASS_FAR`)
 
@@ -1072,6 +1162,14 @@ DLSS before post-processing, motion-vector corrections and frame generation are 
   History is also reset on camera cuts.
 - **A CPU-side fix:** DLSS shared a command allocator with the tracing passes and waited for the GPU; on its own ring
   of allocators its CPU cost fell from 2.45-2.58 ms to 0.26-0.30 ms.
+
+#### FSR and XeSS in its place (`F4RHI_UPSCALER=fsr`, `xess`; version 1.2)
+
+- **What:** AMD's FSR or Intel's XeSS runs where DLSS would, in the mode `F4RHI_DLSS` names, from the same inputs (`rhi/upscale/`). The traced
+  light then goes through this project's own denoiser. One that cannot run is replaced by one that can, and the log says why.
+- **Measured** (3840 x 2160 from 2560 x 1440, a street in the morning, one launch each): 8.50 ms with DLSS and Ray Reconstruction, 6.36 with
+  FSR 3.1.6, 6.38 to 6.53 with XeSS 2.0.2; the last two at the test display's frame limit.
+- **Not tried:** any AMD or Intel card, and so FSR's machine-learning model. Document `upscalers.md`.
 
 #### Ray Reconstruction (`F4RHI_DLSS_RR=1`)
 
@@ -1208,6 +1306,8 @@ and code that the game never ran under a scale assumes the whole target.
 |---|---|---|---|---|
 | Loading screens drawn in the top-left two thirds | The loading thread never clears the "dynamic viewport" flag and nothing upscales | `DisplayLoadingScreen` 0x140cbfe30 brackets the menu's render with `F4RHI_LoadScale`: ratio 1 during it, restored after | `F4RHI_LOADSCALE=1` | Test pictures |
 | The game slows down with the Pip-Boy open | The game forces the ratio to 1.0 while the Pip-Boy is open, so the world and every traced pass run at output size | `FUN_141d31b90` asks `F4RHI_PipboyScale` and keeps the scale; only the Pip-Boy's own 3D pass (`RenderPrepassesAndMenus` 0x140ae8110) is bracketed at ratio 1 | `F4RHI_PIPBOYSCALE=1` | **Withdrawn 2026-12-28 (off, no menu row):** with it the middle of the Pip-Boy's screen is black under an upscaler |
+| Main menu text and buttons at two thirds size, toward the top left (its film filled the screen) | `Main::Swap` draws a frame without a world straight into the back buffer with the render scale still on, and nothing upscales it | `Main::Swap` 0x140d38700 brackets that branch with `F4RHI_LoadScale` stages 3 and 2, as the loading screen does (`F4RHI_LOADSCALE`). Test: `F4RHI_MENUSHOTS=1`, two pictures of the menu, off and on. The film itself is 1920x1080 in the game's files |
+| The game slows down with the Pip-Boy open | The game forces the ratio to 1.0 while the Pip-Boy is open, so the world and every traced pass run at output size | `FUN_141d31b90` asks `F4RHI_PipboyScale` and keeps the scale; only the Pip-Boy's own 3D pass (`RenderPrepassesAndMenus` 0x140ae8110) is bracketed at ratio 1 | `F4RHI_PIPBOYSCALE=1` | Not yet confirmed by a person |
 | VATS drawn in a quarter of the screen | An effect drawn after DLSS takes the output-size picture but the render-scale viewport | After such an evaluate the DLL stretches depth and holds ratio 1 until the effects end (DLL only) | `F4RHI_POSTSCALE=1` | Not yet confirmed by a person |
 | Sun glare visible through buildings | The lens flare's visibility test (0x14281a180) reads depth at unscaled screen positions | Positions are multiplied by the ratio at upload (`F4RHI_FlareScale`) | `F4RHI_FLARESCALE=1` | Picture pair (glare through a wall gone) |
 | A patch of water flashes bright pink or green for a frame | The game writes the lamps' places and colours only for shaders with constant 15; no water shader has it, so the lamp pass read leftovers (0x14288d3e8; in the game as shipped) | Asks for constant 16; lamps that do not light water are written black | none | River view: 10 of 108 pictures before, 0 of 60 after |
@@ -1234,7 +1334,7 @@ Notes:
 | `F4RHI_HITCH=<ms>` | One log line per main-thread frame over the threshold, split into exclusive buckets (draws, pipeline creation, buffer and texture creation, releases, waits, ray-scene work); the remainder is time in the game. A sampler names where the main thread waited |
 | `F4RHI_FRAMELIST=1` | Every main-thread frame length to a file. The "frames over 25 / 50 / 100 ms" counts come from it, not from averages |
 | `gpu time:` log line | GPU time of each of the DLL's passes from timestamp queries, every 600 frames |
-| `F4RHI_GPUPROF=1` | GPU time of every pass of the game's frame |
+| `F4RHI_GPUPROF=1` | GPU time of every pass of the game's frame (its table of 768 passes gives up idle entries when full; before 2026-12-27 a world load filled it and the rest showed as "not classified") |
 | `video memory:` log line | Use, peak and budget from DXGI every 600 frames |
 | `F4RHI_PROFILE=1` | Sampling profiler of the main thread by game function |
 | `F4RHI_LOADPROF=1` | Per second of a load: who held the renderer lock, how long the present barrier was up, creations per thread |
@@ -1358,6 +1458,36 @@ Notes:
   than six).
 - **Not checked:** the first frame of the cascades right after a load.
 
+#### The scene's work off the main thread (version 1.2)
+
+- **Problem:** the main thread spent 0.8 to 1.1 ms a frame on the build of the ray-tracing scene, and 0.6 ms on noting what the game registers.
+- **`F4RHI_SCENEEARLY`:** the frame's first draw wakes the caster feed's thread. It applies the registrations and walks the instance table with
+  the helper threads while the main thread sends the frame's draws. The build collects the finished chunks and redoes only those with a
+  later registration.
+- **`F4RHI_SCENEDEFER`:** the hook in the game's `RegisterObject_Standard` only notes the geometry; what it is gets looked at on the helpers. A
+  geometry destroyed in between is struck out before anybody reads it.
+- **`F4RHI_FEEDLATE`:** every skinned mesh in range casts a shadow, seen or not, so its pose is kept current: a third of them a frame. In the
+  Financial District that is 630 poses a frame, 5 to 6 ms on the feed's thread, which then missed the start of the next frame, and the main
+  thread did that frame's scan itself: one frame in three to six was 5 to 8 ms longer. Now the feed only notes whose turn it is before the build.
+  The poses are made after it by the feed's thread and the helpers, while the game only draws, and the present stops them.
+- **Destroyed geometry:** it waited until all readers had finished their chunk, one after another (up to 12 ms in about 30 frames of a walk
+  through the city). It now waits only for a reader that reads that very geometry.
+- **City streaming:** the read-backs of new meshes stop after 1 ms a frame (`F4RHI_READMS`), staging buffers are used again.
+- **Video memory:** the module keeps all video memory of the process under 94 % of the card's, and under 16 GB on any card; texture
+  distances shrink before that is reached (`F4RHI_VRAM_MB` lowers it).
+- **Measured** (3840 x 2160, the play configuration):
+
+  | | before | after |
+  |---|---|---|
+  | Scene build on the main thread (`_SCENEEARLY`, `_SCENEDEFER`) | 0.8 to 1.1 ms | 0.24 to 0.30 ms |
+  | Offline, 15,000 instances: main thread's whole frame of a stand-in game | 2.83 ms | 1.88 ms |
+  | Financial District, turning on the spot, DLSS balanced: average / slowest 1 % (`_FEEDLATE`) | 7.44 / 13.52 ms | 6.36 / 7.77 ms |
+  | The recorded walk, DLSS quality: average / 99th percentile (`_FEEDLATE`) | 7.69 / 10.26 ms | 7.61 / 9.98 ms |
+
+  On this machine the graphics card sets the average nearly everywhere on the walk; the gain is in the long frames, and in busy places.
+- **Checked offline** (`rhi/hitch/test`): the records equal the old path's at every checkpoint, but for an object destroyed right after it was
+  registered (one frame at its previous place); 2.8 million geometries destroyed beside the readers without a fault.
+
 #### Studies that led to no change
 
 - **Main-thread cost (`main_thread_cost.md`):** sun shadow maps about 40 % of the main thread, command-buffer replay
@@ -1371,7 +1501,7 @@ Notes:
 
 | In the play configuration | Built, switched off |
 |---|---|
-| `F4RHI_BLASPOOL=1`, `F4RHI_BLASRATE=64`, `F4RHI_READBATCH=1`, `F4RHI_SMOOTH=1`, `F4RHI_RELEASEMS=1`, `F4RHI_PLACED=2`, `F4RHI_LOADHOLD=5`, `F4RHI_FRAMETIME=0x801`, `F4RHI_UMBRA_NOSHADOW=1`, `F4RHI_UMBRA_JOBS=6`, the pipeline cache | `F4RHI_PSOPLAN`, `F4RHI_PSOSPEC`, `F4RHI_PSOASYNC`, `F4RHI_RTWORKERS` (more scene helpers: no gain), `F4RHI_CASTERCULL` (correct, but longer on the main thread), `F4RHI_LOAD`, `F4RHI_FRAMETIME` bits 1 to 6, `F4RHI_GAME_*`, `F4RHI_UMBRA_EARLY` |
+| `F4RHI_BLASPOOL=1`, `F4RHI_BLASRATE=64`, `F4RHI_READBATCH=1`, `F4RHI_SMOOTH=1`, `F4RHI_RELEASEMS=1`, `F4RHI_PLACED=2`, `F4RHI_LOADHOLD=5`, `F4RHI_FRAMETIME=0x801`, `F4RHI_UMBRA_NOSHADOW=1`, `F4RHI_UMBRA_JOBS=6`, `F4RHI_TEX_THREADS=4`, `F4RHI_SCENEEARLY`, `F4RHI_SCENEDEFER`, `F4RHI_FEEDLATE`, `F4RHI_READMS=1`, the pipeline cache | `F4RHI_PSOPLAN`, `F4RHI_PSOSPEC`, `F4RHI_PSOASYNC`, `F4RHI_RTWORKERS` (more scene helpers: no gain), `F4RHI_CASTERCULL` (correct, but longer on the main thread), `F4RHI_LOAD`, `F4RHI_FRAMETIME` bits 1 to 6, `F4RHI_GAME_*`, `F4RHI_UMBRA_EARLY` |
 
 ### 3.13 In-game Display options
 
@@ -1380,17 +1510,18 @@ Notes:
 `rhi/options/`.
 
 - **Asked for as:** most of the project's options and features as switches in the game's own options menu.
-- **The store:** the table of [2.3](#23-the-options-system-and-its-precedence), 45 rows. Twenty are *live* (applied
-  at once): god-ray strength, fitting-shadow distance, fill-light level, caster range, first-person body shadow,
-  Pip-Boy light, indoor light bounces, frame cap, water waves, the three fog rows, grass distance, the three fields of view, and the four
-  screen fixes. The rest take effect after a restart. Changes are written to
+- **The store:** the table of [2.3](#23-the-options-system-and-its-precedence), 53 rows, 39 of them in the menu. Among the *live* ones (applied
+  at once) are god-ray strength, fitting-shadow distance, fill-light level, caster range, first-person body shadow,
+  Pip-Boy light, indoor light bounces, the colour rows, frame cap, water waves, the fog rows, grass distance, the three fields of view, and the four
+  screen fixes. Those marked "(restart)" take effect at the next start. Changes are written to
   `f4rhi.ini` one second after the last change.
 - **The rows in the game's menu:**
   - `SendDisplayOptions` 0x140bc2040 builds the list for Settings > Display. After its own 17 rows it appends ours,
-    asking `F4RHI_OptionsMenuRow` for each, with the same interface calls the Audio tab uses.
+    asking `F4RHI_OptionsMenuRow` for each, with the same interface calls the Audio tab uses. Their order is
+    `f4opt::MenuOrder` (`options.h`): most noticeable first, frame rate before looks (`options_menu.md` section 6).
   - `StartMenuBase::OnSettingsValueChange` 0x140bc3910 routes a reserved range of row ids (0xFF400000 to 0xFF4000FF)
     to `F4RHI_OptionsMenuChange` before its own switch.
-  - Live rows come first; restart rows follow, marked "(restart)". Each row reports its current value as its
+  - Rows that need a restart are marked "(restart)". Each row reports its current value as its
     default, so the menu's "reset to defaults" leaves them alone.
   - The same code serves the main menu's Settings.
 - **Field of view** (`F4RHI_FOV_FIRST`, `_HANDS`, `_THIRD`; `rhi/camera/fov.inl`): three live sliders, 70 to 130 degrees, each independent of
@@ -1420,6 +1551,7 @@ Two kinds of test exist: offline programs, which need no game, and unattended la
 | HDR | `rhi/hdr/test/build.ps1 -Run` | 85 checks of the tone-map replacement and encoding | 85 of 85 (on a development build) |
 | GGX | `rhi/lighting/test/` | 1,065 checks: binding compatibility, parity, furnace, reciprocity | All pass (on a development build) |
 | Shaders | `devtools/shaders/verify.py`, `rhi/dxil_test` | Rebuilt shaders against originals; package loading | See 3.2 |
+| Recorded walk, counter | `rhi/camera/test/build.ps1` | 37 checks of 3.15; no graphics card, no window | (added 2026-12-26: all pass) |
 | Options | `rhi/options/test/run.ps1` (`menu_test.cpp` beside it is built by hand) | The store, the file, the exports of the built DLL, the 31 menu rows, every live option applied at once | Pass |
 
 The offline programs use the GPU; a timed game launch must not run beside them.
@@ -1449,6 +1581,44 @@ Only the intended game functions change (**G1**); the build still boots and load
 is committed (**G3**); the Direct3D 11 path still builds and runs (**G6**). Most check boxes in `BASELINE_CHECKS.md`
 are still open although the dated notes under them record passes; the notes are the record.
 
+### 3.15 Comparison films: a recorded walk and a frame counter
+
+**State: built, switched off** (`F4RHI_PATH`, `F4RHI_COUNTER`; `rhi/camera/path.inl`). Not part of the play configuration. With neither
+set, three environment variables are read once and each frame costs two tests of a number; nothing of the game is read or written.
+
+- **What for:** a film of the original renderer and one of this one, the same walk at the same speed, side by side. Both switches
+  therefore work in every mode, Direct3D 11 through the module included (`F4RHI_MODE=dx11`).
+- **Recording** (`F4RHI_PATH=record`): F7 starts and ends it, F8 drops the take and runs `F4RHI_CONSOLE_MENU` again, which is where the
+  session began. Only the player's own steps are written (place, heading, pitch, once a frame) to `f4rhi_path.txt` beside the game, so a
+  route cannot lead through a wall. It ends by itself at a door or when the player is moved. Outdoors only.
+- **Playing** (`F4RHI_PATH=play`): the player is brought to the start; F7 plays, F7 again stops.
+  - *Smoothing:* at every place the widest of seven gaussians that stays within 10 units (about 14 cm) of the recorded steps, so
+    corners are not cut into walls; standing still is cut to a second and a half.
+  - *Timing:* the place comes from the clock and not from a count of frames, so a slow and a fast renderer are at the same place at
+    the same second.
+  - *Moving the player:* through the console's own `setpos` (0x1404f3c30), put into the game's task queue, which the main thread
+    empties at the start of its next frame. Done at once at the end of a frame, another thread saw the player's nodes half moved, and
+    single frames showed the world from far away. Collision is off during a play.
+  - *A route belongs to its world:* one of the Commonwealth is gone to from anywhere outdoors; for any other the player has to be in
+    that world already, otherwise nothing is played and the log says so.
+- **The same light every time:** both modes set the hour (`F4RHI_PATH_HOUR`, 12) and the weather (`F4RHI_PATH_WEATHER`, clear), stop the
+  clock, and keep people from noticing or fighting the player. The idle camera is held off: it circled the player after two minutes
+  without a key.
+- **Stopping at a place** (words of the `F4RHI_CONSOLE` list): `walk N` holds the walk at second N, `walk go` lets it run on, so two
+  settings are pictured from the same spot in one launch. `env NAME=VALUE` changes a tuning variable that is read again while the
+  game runs (the ground fog's, `F4RHI_GODRAYS_STEPS`, `_JITTER`, `_KEEP`, `F4RHI_DITHER`).
+- **No save can be made in such a session:** the game's own flag against saving is set and automatic saves are off, for that run only.
+- **Figures:** every frame of a play goes to `f4rhi_path_native.csv` or `f4rhi_path_original.csv` (time, length, the player's and the
+  camera's place); average, median, slowest hundredth and longest frame go to the log.
+- **The counter** (`F4RHI_COUNTER=1`, or a caption of up to 63 characters): frames a second, frame time and its curve, drawn into the
+  picture itself so that every recorder sees it. Drawn by the processor and copied, with no shader and no state of the game's touched. Its own
+  cost is in the log every 600 frames and is part of the frame times it shows. Not drawn under HDR output, whose picture is floating point: set
+  `F4RHI_HDR=0`, which also puts both films in the same range.
+- **Checked:** `rhi/camera/test/build.ps1`, 37 checks, all pass: whole sessions (record, F8, play, doors, another world) against a
+  stand-in for the pieces of the game it touches, the queue's lock after a fault, a damaged route file, how far the smoothing strays,
+  and the counter's pixels in three picture formats. In the game the walk has been played some dozens of times since (the figures of 1.2);
+  F8, the world check and the lock after a fault were seen in the test only.
+
 ---
 
 ## 4. Switches
@@ -1467,6 +1637,7 @@ configuration below.
 
 Two things changed on the last day and are reflected below: reflections went from `lite` to off
 ([3.7](#37-reflections)), and `F4RHI_DLSS_RR_HEADROOM=1` was added ([3.10](#310-dlss-ray-reconstruction-hdr-reflex)).
+What 1.2 added is not in the table below but in 4.2 and in `release_defaults.md`, which lists what a start with nothing set gets today.
 
 | Source | Values |
 |---|---|
@@ -1526,6 +1697,9 @@ are missing from it.
 | Switch | Values | Built-in default | Play | Options | What it does |
 |---|---|---|---|---|---|
 | `F4RHI_DLSS` | 0 / 1 / `dlaa` / `quality` / `balanced` / `performance` | off | `balanced` (ini) | restart | DLSS in place of the game's anti-aliasing, and the render size |
+| `F4RHI_UPSCALER` | `dlss` / `fsr` / `xess` | `dlss` | — | restart | Whose upscaler runs in the mode `F4RHI_DLSS` names (`upscalers.md`) |
+| `F4RHI_UPSCALER_SHARPEN`, `F4RHI_UPSCALER_CHECK` | 0 to 1; 1 | 0; 0 | — | — | FSR's own sharpening pass; the maker's checks of its inputs, in the log |
+| `F4RHI_UPSCALER_TEST` | nodlss, intel | unset | — | — | as if DLSS could not run (and the card were Intel's), to try the fallback on an NVIDIA card |
 | `F4RHI_DLSS_PRESET` | letter / `latest` | NGX's default | — | — | DLSS model preset |
 | `F4RHI_DLSSFLAGS`, `F4RHI_DLSSJITTER`, `F4RHI_DLSSPHASES`, `F4RHI_DLSSMIPBIAS` | bits, sign, N, float | 16, 1.0, by ratio, by ratio | — | — | Create flags, jitter sign, sequence length, mip bias |
 | `F4RHI_DLSSMENUS` | 1 | 0 | — | — | DLSS also runs in menus (stalls; test only) |
@@ -1534,6 +1708,11 @@ are missing from it.
 | `F4RHI_DLSS_RR` | 1 | 0 | 1 (ini) | restart | Ray Reconstruction denoises the traced light |
 | `F4RHI_DLSS_RR_PRESET`, `F4RHI_DLSS_RR_RAW` | letter; 1 | default; 0 | — | — | Model preset; skip the linear detour |
 | `F4RHI_DLSS_RR_HEADROOM` | 1 | 0 | 1 (set line; built into the release) | — | With HDR output, Ray Reconstruction's round trip keeps highlights up to the display's peak; nothing without both |
+| `F4RHI_DLSS_RR_HUE` | 0 to 100 | 60 | — | live | How far Ray Reconstruction's input goes to linear light by one factor for the three channels; 0: each by its own |
+| `F4RHI_HDR_COLOUR` | 0 to 100 | 100 | — | live | HDR highlights keep the hue and saturation of the SDR picture |
+| `F4RHI_GI_SUNSCALE` | 0 to 4 | 1 | 2.3 | live | Strength of bounced sunlight. Above 1 the even sky light outdoors goes down to 0.9 unless `F4RHI_GI_AMBSCALE` is set |
+| `F4RHI_GI_COLOUR` | 0 to 100 | 50 | 55 | live | Bounced light: 100 its own colour, 0 the hue of the game's ambient |
+| `F4RHI_FAR_COLOUR` | 0.5 to 1.5 | 1.25 | — | live | Saturation of distant sunlit surfaces |
 | `F4RHI_DLSS_RR_FIREFLY`, `F4RHI_DLSS_RR_KNEE` | k; 0..1 | 0 (off); unset (the old curve) | — | — | Limit on single bright pixels of the model's input (darkens; rejected); gentler round-trip curve (not measured) |
 | `F4RHI_DLSS_RR_DUMP` | 1 | 0 | — | — | Diagnostic: writes the model's inputs and output of one frame at each named shot |
 | `F4RHI_RR_GIHALF` | 1 / 2 | 0 | — | — | Indirect light on a half grid under Ray Reconstruction |
@@ -1565,6 +1744,7 @@ are missing from it.
 | `F4RHI_LODCASTERS_TREES_TEX`, `_LODCASTERS_RANGE`, `_LODCASTERS_MAXTRIS`, `_LODCASTERS_RANGES` | size, units, N, flag | ?, 24000, 1500000, off | — | — | Distant-caster atlas size and limits |
 | `F4RHI_LODDIST`, `F4RHI_LODDIST_TERRAIN` | 0.25..4 | 1.0, 1.0 | — | — | Multiplier on the game's LOD switch distances |
 | `F4RHI_MOVEKEEP` | 1 / 2 | 0 | 1 (launcher) | — | Moved objects keep their place in the ray scene |
+| `F4RHI_SKINFEED` | 0 / 1 | 1 | — | — | Skinned casters outside the view are fed to the ray scene every third frame, and a lost turn is made up; 0: as before, with gaps |
 | `F4RHI_KEEPABOVE` | 0 / 1 | 1 | — | — | Instances hidden by a node above them, or left behind by a change of space, are dropped |
 | `F4RHI_MOVEDTOL` | 0..100 | byte compare | — | — | Tolerance before an instance counts as moved |
 | `F4RHI_BLASPOOL` | 1 | 0 | 1 (launcher) | — | Bottom-level structures pooled in shared buffers |
@@ -1591,7 +1771,7 @@ are missing from it.
 | `F4RHI_SHADOWS` | 1 | 0 | 1 (ini) | restart | Ray-traced sun shadows in place of shadow maps |
 | `F4RHI_SOFTSHADOWS` | 1 | 0 | 1 (ini) | restart | Sun shadows soften with distance |
 | `F4RHI_SUNCASCADES` | bit mask (0x5f) | 0 | 95 (ini) | restart | Which of the game's cascade work is left out |
-| `F4RHI_SUNRADIUS`, `F4RHI_RTSPP`, `F4RHI_BACKSUN` | degrees, 1..16, 0 | 0.27, 1, on | — | — | Sun size, rays a pixel, sunward trace of back faces |
+| `F4RHI_SUNRADIUS`, `F4RHI_RTSPP`, `F4RHI_BACKSUN` | degrees, 1..16, 0 / 1 / 2 | 0.27, 1, on | — | — | Sun size, rays a pixel, sunward trace of back faces |
 | `F4RHI_CONTACTSHADOWS` | 1 | 0 | 1 (launcher) | — | Depth-buffer march where things touch |
 | `F4RHI_CONTACTSHADOWS_LEN`, `_REACH` | floats | 0, 1000 | — | — | March length and reach |
 | `F4RHI_GODRAYS` | 1 | 0 | 1 (ini) | restart | Sun shafts traced against the scene |
@@ -1599,9 +1779,17 @@ are missing from it.
 | `F4RHI_GODRAYS_PACK`, `_WARM`, `_DARK` | 0 / 1 | 0, 0, 0 | 1, 1, 1 (launcher) | — | Packed trace; pipelines on own threads; dark frames skipped |
 | `F4RHI_GODRAYS_STRIDE` | 4 | 2 | 4 (launcher) | — | One pixel in 16 traced |
 | `F4RHI_GODRAYS_OPAQUE`, `_OLD` | 1 | 0, 0 | — | — | Cut-outs stop shafts; the three above forced off |
-| `F4RHI_GODRAYS_STEPS`, `_DIST`, `_UNIT` | numbers | 8, 12000, 0.01428 | — | — | Shaft march tuning |
-| `F4RHI_AIR` | 0 to 3 | 0 | — | live | Ground fog carried by the shaft rays |
-| `F4RHI_AIR_HEIGHT`, `_SHADE`, `_GLOW`, `_WIND` | numbers | tuned | — | — | Ground fog tuning |
+| `F4RHI_GODRAYS_STEPS`, `_DIST`, `_UNIT` | numbers | 4 (8 without `F4RHI_GODRAYS_KEEP`), 12000, 0.01428 | — | — | Shaft march tuning |
+| `F4RHI_AIR` | 0 to 3 | 0 | 0.25 | live | Ground fog and the sun's beams in it, carried by the shaft rays |
+| `F4RHI_FOG_STYLE` | 0, 1 | 0 | 0 | live | 1: the outdoor air of version 1.0, no ground fog and the distance fog at 0.12; the rows of both keep their values and rest |
+| `F4RHI_AIR_WARM` | 0 / 0.5 / 1 | 0 | 0.5 | live | Beams in the ground fog are amber toward the sun, as the original game's |
+| `F4RHI_AIR_HEIGHT`, `_SUN`, `_SHADE`, `_GLOW`, `_WIND`, `_LEAST`, `_SKY` | numbers | tuned | — | — | Ground fog tuning (`water.md`) |
+| `F4RHI_GODRAYS_JITTER` | 0, 1 | 1 | — | — | The shaft rays' samples move every frame, for the upscaler to average |
+| `F4RHI_GODRAYS_KEEP` | frames | 16 | — | — | Shafts and ground fog averaged over that many frames, following the camera; 0: each frame by itself (`water.md`) |
+| `F4RHI_GODRAYS_LONE` | 0, 1 | 1 | — | live | That average is no longer thrown away by one unlucky frame, nor by things alone at their distance: no flicker behind beams (`water.md`) |
+| `F4RHI_GODRAYS_EDGES` | 0, 1 | 1 | — | live | Traced blocks that hold a near and a far surface take one of the two in a fixed pattern |
+| `F4RHI_SCENEHOLD` | 0, 1 | 1 | — | live | Large pieces (radius of 60 units or more) stay in the ray tracing scene for 900 frames after a view last drew them, out to 14,000 units: their shadows and bounced light no longer come and go. Returns of large pieces over the walk 1,830 -> 51, frame time unchanged |
+| `F4RHI_DITHER` | 0, 1 | 1 | — | — | Noise of less than one step before Ray Reconstruction's picture is rounded: no contour lines in dark haze |
 | `F4RHI_GRASS_FAR` | 0 / 3 / 4 | 0 | — | live | Grass beyond the loaded cells, from `f4rhi_grass.bin` |
 | `F4RHI_GRASS_BUILD` | `x0,y0,x1,y1[,World]` | off | — | — | Records `f4rhi_grass.bin` (a test run; never save in it) |
 | `F4RHI_AO` | 1 | 0 | — | restart (labelled "Contact shadows") | Ray-traced ambient occlusion |
@@ -1614,7 +1802,7 @@ are missing from it.
 |---|---|---|---|---|---|
 | `F4RHI_GI` | 0 / 1 / `restir` | 0 | 1 (ini) | restart (menus offer 0, 1) | One bounce of traced indirect light |
 | `F4RHI_GI_RESTIR` | 1 | 0 | — | — | Same as `F4RHI_GI=restir` |
-| `F4RHI_GI_SPP`, `_GI_BLEND`, `_GI_SUNSCALE`, `_GI_AMBSCALE`, `_GI_FLOOR`, `_GI_SUN` | numbers | 1, 1, 1, 1, auto, auto | — | — | Indirect pass tuning |
+| `F4RHI_GI_SPP`, `_GI_BLEND`, `_GI_AMBSCALE`, `_GI_FLOOR`, `_GI_SUN` | numbers | 1, 1, 1 (0.9), auto, auto | — | — | Indirect pass tuning |
 | `F4RHI_GI_LIGHTS`, `_GI_EMISSIVE`, `_GI_ALBEDO`, `_GI_LIT`, `_GI_BACKFACE` | numbers | 2, 1.0, 0.5, 0, 0 | — | — | What hits are lit by, and their colour |
 | `F4RHI_GI_BOUNCES` | N / `all` | 1 | — | — | Further bounces (2 or more switch the cache on) |
 | `F4RHI_GI_INDOORS` | 0 / 1 / 2 | 0 | — | live | Interiors only: further bounces added (2: brighter) |
@@ -1688,16 +1876,25 @@ Defaults are given as full profile / lite profile where they differ.
 | `F4RHI_BLASMS`, `F4RHI_SWEEPMS` | ms | 0; 1.5 and 0.5 with `SMOOTH` | — | — | Per-frame budgets for builds and the sweep |
 | `F4RHI_SCENERING` | 0 / 2..4 | 0; 3 with `SMOOTH` | — | — | Build buffers used in turn |
 | `F4RHI_STATICCHECK` | N | every frame | — | — | Unregistered instances looked at every Nth frame |
+| `F4RHI_SCENEEARLY` | 0 / 1 | 1 | — | — (read again while running) | The walk of the instance table runs on the scene threads from the frame's first draw on; the build collects it (`main_thread_cost.md`, last section) |
+| `F4RHI_SCENEDEFER` | 0 / 1 | 1 | — | — (read again while running) | Registered objects are only noted by the game's threads and looked at on the scene threads. Needs `F4RHI_SCENEEARLY` |
+| `F4RHI_FEEDLATE` | 0 / 1 | 1 | — | — (read again while running) | The poses of skinned casters no view shows are only noted before the scene build and made after it, up to the present (`main_thread_cost.md` 11). Needs `F4RHI_SCENEDEFER` |
+| `F4RHI_READMS` | ms; 0: no limit | 1 | — | — | Mesh read-backs of one frame stop after this long |
 | `F4RHI_CASTERCULL`, `_CASTERCULL_REACH` | 1; units | 0; 4000 | — | — | Casters culled by shadow direction |
 | `F4RHI_RELEASEMS` | 0..20 ms | 0 | 1 (ini) | restart | Freed objects destroyed within a budget a frame |
 | `F4RHI_RELEASETHREAD` | 0 / 1 | on with `PLACED=2` or `SMOOTH=1` | — (on in effect) | — | Releases on their own thread |
 | `F4RHI_PLACED` | 0 / 1 / 2 | 0 | 2 (ini) | restart | Textures and buffers placed in shared heaps (2: the pool) |
 | `F4RHI_PLACED_AHEAD`, `_NODATA`, `_UPLOAD`, `_ZEROED`, `_MB`, `_COMMITMB`, `_TRIMSEC` | numbers | 1, 1, 1, 0, 8192, 3072, 20 | — | — | Pool parts and budgets |
+| `F4RHI_VRAM_MB` | 2048 up | the card, at most just under 16 GB | — | — | Ceiling for our video memory. It can only lower the built-in one |
 | `F4RHI_LOADHOLD` | 0..30 s | 0 | 5 (ini) | restart | Loading screen stays until the scene has caught up |
 | `F4RHI_LOADHOLD_BLACK` | 0..20 s | off | — | — | A black hold after a load |
 | `F4RHI_LOAD` | bit 0 | 0 | — | — | The game's present barrier not raised |
 | `F4RHI_FRAMETIME` | bit mask (0xffff) | 0 | 0x8bf (built in) | — | Frame-rate corrections by bit (3.12) |
 | `F4RHI_GAME_TEXPACE`, `_GAME_TEXSWAPS`, `_GAME_LOADPOLL` | various | off | — | — | Game-side texture pace, swaps a frame, load poll |
+| `F4RHI_GAME_POSTLOAD` | 1 to 4 | off (the game's 5) | — | — | Milliseconds a frame for handing loaded files to the world (`hitches.md` 11.6) |
+| `F4RHI_REPORTS` | 1 | 0 | — | — | The scene census in the log. It costs 3 to 6 ms in the frame it runs in |
+| `F4RHI_HITCH_WHOLE` | 1 | 0 | — | — | The main thread's samples are kept for whole frames, sorted into long, loading and ordinary ones: which functions the time goes to |
+| `F4RHI_PROFILE_RAW` | 1 | 0 | — | — | The main thread's samples go to `f4rhi_prof.bin` for `devtools\prof_raw.py` |
 | `F4RHI_TEX_THREADS` | 0 to 12 | 0 | 4 | — | Streamed textures unpacked on helper threads |
 | `F4RHI_TEX_RANGE`, `_TEX_STATS` | 1 to 40; 0/1 | 1; 0 | — | — | Distance at which textures lose size; counts in the log |
 | `F4RHI_UMBRA_NOSHADOW` | 1 | 0 | 1 (launcher) | — | Visibility query skips the shadow view |
@@ -1724,6 +1921,7 @@ Defaults are given as full profile / lite profile where they differ.
 | `F4RHI_FRAMELIST` | 0 | Every frame's length to a file |
 | `F4RHI_SLOWLOG`, `F4RHI_SKIPLOG`, `F4RHI_MOVEKEEP_LOG`, `F4RHI_SUNLINE_LOG`, `F4RHI_MENUSCALE_LOG` | 0 | Extra log lines |
 | `F4RHI_GAME_SHIFTLOG` | off | Times each part of a loaded-area shift |
+| `F4RHI_GAME_JOBLOG` | off | Times every job of the game's frame job lists (`f4rhi_jobs.bin`; `devtools\prof_jobs.py`) |
 | `F4RHI_UMBRA_STATS` | 0 | Times the visibility query |
 | `F4RHI_LOADPROF` | 0 | Load profiler |
 | `F4RHI_PROFILE`, `F4RHI_PROFILE_BUCKETS`, `F4RHI_STACKS` | 0 | Sampling profiler |
@@ -1739,15 +1937,24 @@ Defaults are given as full profile / lite profile where they differ.
 | `F4RHI_HDR_PRETEND` | unset | `sdr`: the display is taken as SDR |
 | `F4RHI_CONSOLE`, `F4RHI_CONSOLE_MENU`, `F4RHI_CONSOLE_AFTER` | none | Console lists for unattended runs |
 | `F4RHI_TESTMENU`, `F4RHI_TESTMENU_AFTER` | off, 10 s | Opens the pause menu without input |
+| `F4RHI_PATH`, `F4RHI_PATH_HOUR`, `F4RHI_PATH_WEATHER` | off, 12, 2b52a | `record` or `play`: a walk for comparison films ([3.15](#315-comparison-films-a-recorded-walk-and-a-frame-counter)); the hour and the weather it is filmed in |
+| `F4RHI_PATH_AUTO`, `F4RHI_PATH_SECONDS` | off | Tests of it: starts without a key after N seconds; ends a recording after N |
+| `F4RHI_COUNTER` | off | 1 or a caption: frames a second, frame time and curve in the picture |
+| `F4RHI_PATH_KEYS` | off | While a walk is played: Space stops it, notes the second, a picture and 24 frames; Left and Right step half a second; Space goes on |
+| `F4RHI_PATH_UP` | off | `units[,second]`: the walk's camera that much higher, up to that second |
+| `F4RHI_BLINKLOG` | off | Objects that leave the ray tracing scene and come back, with the reason, to `f4rhi_blink.csv` |
+| `F4RHI_BURST_SRC` | off | With `burst`: also the upscaler's input, sun shadow, bounced light and reflections of the same frames (`*.src`) |
+| `F4RHI_FREEZE` | off, live | One finished picture shown over and over while the game runs on: what still flickers is the display's |
 
 ---
 
 ## 5. Known issues and open work
 
-### 5.1 Unfinished in 1.0
+### 5.1 Unfinished in 1.2
 
 | Item | State |
 |---|---|
+| **Other makers' cards** | FSR and XeSS are built in and were tried on an NVIDIA card. No run on an AMD or Intel card is known ([3.10](#310-dlss-ray-reconstruction-hdr-reflex)) |
 | **Reflections** | Shelved: off by default, still offered in the Display menu. Lite leaves a static speck pattern on chipped-paint dark metal; two switches that remove the blinking are in the code, off; three ideas untried ([3.7](#37-reflections)) |
 | **Pip-Boy light with shadows / flashlight mode** | Shadows is the default; the Display menu also offers "Game's own" and "Flashlight". Good with the power-armour headlamp; the real Pip-Boy light has not been tested, and with a stand-in for it the first-person hand was white ([3.6](#36-lamp-shadows-fill-lights-and-other-local-lights)) |
 | **Start from the game's own launcher** | `Fallout4.exe` started with nothing set and no `f4rhi.ini` comes up in the full play configuration (one unattended launch, 2026-12-25). A start through `Fallout4Launcher.exe` itself had not been made when this was written |
@@ -1762,6 +1969,7 @@ Defaults are given as full profile / lite profile where they differ.
 | Two lines of the offline reflection test (`refl_test`) fail | Far wall panel 950 of 1,290 pixels; floor around a car roof 1,518 of 250,735. A fix made a third line fail in the lite run; reverted, waiting (3.7) |
 | Black shapes on the ground seen up close by the project's owner | Never reproduced in a test picture; the ground change of 3.7 removes one candidate; the owner's confirmation is open |
 | Picture brighter under Ray Reconstruction than with the own denoiser | Cause open (3.10) |
+| Shadows of people who move outside the view move in steps of three frames | Their poses are kept current a third at a time ([3.4](#34-sun-shadows)); more often costs more |
 | Distant mist cards shimmer under Ray Reconstruction | Suspected cause only; a game-side change exists on a branch, uncompiled |
 | No flames visible at the Faneuil Hall fire | Open; no reference picture from the original renderer exists |
 | Pip-Boy, VATS and Display-row fixes not confirmed by a person | No test can open these menus (3.11, 3.13) |
@@ -1779,8 +1987,8 @@ Defaults are given as full profile / lite profile where they differ.
 ### 5.3 Open work
 
 - **The first start through the game's own launcher** (5.1).
-- **The comparison against the original renderer** on one scripted path at 3840 x 2160: deferred to the end of the
-  project, not yet run.
+- **`F4RHI_GAME_POSTLOAD`**, less time a frame for handing loaded files to the world at high frame rates: the job itself gets shorter, fewer long
+  frames were not shown in ten walks. Off until somebody has looked for things that appear late.
 - **Decisions waiting on the project's owner:** emissive lights on or off; which GGX set; whether the ground shapes are gone.
 - **Built and never run in the game:** the full reflection profile, ReSTIR GI outside Ray Reconstruction, the
   radiance cache as a default, NRD, light through thin surfaces, DLSS before post-processing, the motion-vector
@@ -1824,6 +2032,8 @@ None of the following is bundled, and none may be committed. Build scripts take 
 | Python 3.10 or newer, 7-Zip | The executable builder and `devtools/` | Yes | **T1** |
 | **NVIDIA DLSS SDK** (headers, `nvngx_dlss.dll`, `nvngx_dlssd.dll` for Ray Reconstruction, `nvngx_dlssg.dll` for frame generation) | DLSS, Ray Reconstruction, frame generation | For those features; `rhi/build.ps1 -NoRr` builds without Ray Reconstruction | Under NVIDIA's RTX SDKs licence. The runtime DLLs go beside the executable. Redistribution has conditions (**F9**) |
 | **AMD FSR SDK** 2.4 (headers, and its DLLs to run) | FSR upscaling, Ray Regeneration | Optional (`rhi/build.ps1 -Fsr`) | AMD's licence; `fsr.md` |
+| **AMD FidelityFX SDK** 2.4.0 (headers; `amd_fidelityfx_loader_dx12.dll` and `amd_fidelityfx_upscaler_dx12.dll` to run) | `F4RHI_UPSCALER=fsr` | Optional: without the folder the build says at run time that it has no FSR | AMD's licence: the signed DLLs may be passed on unchanged with its notice |
+| **Intel XeSS SDK** 3.0.2 (headers; `libxess.dll` to run) | `F4RHI_UPSCALER=xess` | Optional, the same | Intel Simplified Software License: may be passed on unchanged with its notice |
 | **NvAPI** | Reflex | Optional: stubs are built when it is absent | MIT licence |
 | **Direct3D 12 Agility SDK** | A newer Direct3D 12 runtime beside the executable | See note | `devtools/add_d3d12_exports.py` adds the two exports (`D3D12SDKVersion`, `D3D12SDKPath`) by which Windows loads the runtime from `.\D3D12\` beside the executable. The script writes SDK version 616 unless another is given. It is a development aid only (the Direct3D 12 debug layer on a machine without one): the renderer uses nothing newer than DXR 1.1, which Windows' own Direct3D 12 has, and the exports and the folder are **not needed to play**. A release executable should not be given the exports; without them, or without the folder, Windows' own runtime is used |
 | **NRD** (NVIDIA Real-Time Denoisers, v4.18.1) and **MathLib** (v11) | `F4RHI_RTDENOISE=nrd` | Optional (`rhi/build.ps1 -Nrd`); off in play | MathLib is MIT; NRD under its own licence. Built by `rhi/rt/nrd/build_nrd.ps1` |
@@ -1841,6 +2051,7 @@ Already part of the game, not of this project, and still running through the lay
 | `Fallout4.exe` | Built from this source by the builder (`devtools/build_custom.ps1`, which ends with `devtools/add_dpi_manifest.py`: the original executable does not say that it handles display scaling, so in a folder without a HIGHDPIAWARE registry flag Windows at 150 % made a 5760 x 3240 window on a 3840 x 2160 screen) |
 | `f4rhi.dll` | `rhi/build.ps1` |
 | `nvngx_dlss.dll`, `nvngx_dlssd.dll` (and `nvngx_dlssg.dll` for frame generation) | The DLSS SDK |
+| `amd_fidelityfx_loader_dx12.dll`, `amd_fidelityfx_upscaler_dx12.dll`; `libxess.dll` | The FidelityFX SDK; the XeSS SDK (each optional) |
 | `f4rhi_shaders.bin` | Generated from the builder's own game files by `devtools/shaders/` (needed for `F4RHI_DXIL=1`) |
 | `f4rhi_grass.bin` | Recorded from the builder's own game by `devtools/build_grass.ps1` (3.8); optional, only for "Grass distance"; never pass it on |
 | `f4rhi.ini` | Written by the options menu; optional |
@@ -1849,6 +2060,6 @@ Already part of the game, not of this project, and still running through the lay
 ### 6.4 Requirements of the result
 
 Windows with a GPU that supports DXR 1.1 inline ray tracing; for DLSS, Ray Reconstruction and Reflex an NVIDIA RTX
-card. All testing was on an RTX 5090 at 3840 x 2160; video memory in play was 9.8 to 12.4 GB there. Lower
-resolutions and smaller cards were not tested. Script extenders and address-based plug-ins are assumed not to work
+card. All testing was on an RTX 5090 at 3840 x 2160; video memory in play was 9.8 to 12.4 GB there, and
+the module keeps it under 16 GB on any card. At 1920 x 1080 it was 6.6 to 8.7 GB (`system_requirements.md`); smaller cards were not tested. Script extenders and address-based plug-ins are assumed not to work
 with a rebuilt executable (**G5**).

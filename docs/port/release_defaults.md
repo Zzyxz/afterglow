@@ -1,5 +1,11 @@
 # Release defaults: the play configuration without a batch file
 
+> **Afterglow** (after the merge of Fallout4-RT 1.2) keeps its own look where the tables below give 1.2's: `F4RHI_GI_SUNSCALE` 1, `F4RHI_GI_SHADE` 0,
+> `F4RHI_GI_COLOUR` 100, `F4RHI_FAR_COLOUR` 1, `F4RHI_AIR` 0 (no ground fog), `F4RHI_FOG_FAR` 0.12. `F4RHI_SMOKE` is 1 ([smoke.md](smoke.md)).
+> The upscalers are DLSS and FSR ([fsr.md](fsr.md)); XeSS and `rhi/upscale` of 1.2 are not taken over.
+
+State: version 1.2.
+
 ## 1. What it is
 
 During development `f4rhi.dll` did nothing unasked: every feature was an `F4RHI_*` environment variable set by a
@@ -105,9 +111,16 @@ All read through `f4opt::Env` (directly or by `EnvIs`).
 | `F4RHI_REFLEX` | 0 | 1 |
 | `F4RHI_WAVES` | 0 | 1 |
 | `F4RHI_FOG_BRIGHT` | 1 | 0.6 |
-| `F4RHI_FOG_FAR` | 1 | 0.12 |
+| `F4RHI_FOG_FAR` | 1 | 0.04 |
+| `F4RHI_DLSS_RR_HUE` | 60 | 60 (offered in the menu as "True colours in shade (%)") |
+| `F4RHI_GI_COLOUR` | 50 | 55 ("Bounced light colour (%)") |
+| `F4RHI_GI_SUNSCALE` | 1 | 2.3 ("Bounced light strength", 0 to 4) |
+| `F4RHI_HDR_COLOUR` | 100 | 100 ("HDR colour match (%)") |
+| `F4RHI_FAR_COLOUR` | 1.25 | 1.25 ("Distant colour strength"; 1 is the game's) |
 | `F4RHI_FOV_FIRST`, `_HANDS`, `_THIRD` | unset | unset (the game's own field of view) |
-| `F4RHI_AIR` | 0 | 0 (offered in the menu as "Ground fog") |
+| `F4RHI_AIR` | 0 | 0.25 (menu: "Ground fog", 0 to 3) |
+| `F4RHI_FOG_STYLE` | 0 | 0 (menu: "Fog and sunbeams": Soft beams, Clear air) |
+| `F4RHI_AIR_WARM` | 0 | 0.5 (menu: "Sunbeam colour": White, Half amber, Amber) |
 | `F4RHI_GRASS_FAR` | 0 | 0 (offered in the menu as "Grass distance"; needs `f4rhi_grass.bin`) |
 | `F4RHI_SMOOTH` | 0 | 1 |
 | `F4RHI_RELEASEMS` | 0 | 1 |
@@ -123,9 +136,13 @@ sliders.
 Also off and in neither list: `F4RHI_DLSS_RR_FIREFLY`, `F4RHI_DLSS_RR_KNEE`, `F4RHI_DLSS_RR_DUMP`,
 `F4RHI_RTREFLECT_STEADY`, `F4RHI_RTREFLECT_SOFTGATE`.
 
-`PlayOptions` has 29 entries and `PlaySwitches` 23 (the store's `seeded` array holds 32).
+`PlayOptions` has 33 entries and `PlaySwitches` 23 (the store's `seeded` array holds 32).
 
-The table has 35 rows; 20 of them are handed to the game's Settings > Display menu. The row "Ambient occlusion
+On without being in either list, because the code's own default is on: `F4RHI_SCENEEARLY`, `F4RHI_SCENEDEFER`, `F4RHI_FEEDLATE`, `F4RHI_SCENEHOLD`,
+`F4RHI_SKINFEED`, `F4RHI_GODRAYS_JITTER`, `F4RHI_GODRAYS_KEEP` (16), `F4RHI_GODRAYS_LONE`, `F4RHI_GODRAYS_EDGES`, `F4RHI_DITHER`, `F4RHI_READMS` (1),
+`F4RHI_UPSCALER` (`dlss`). Each is set to 0 (the upscaler: to another name) to change it.
+
+The table has 53 rows; 39 of them are handed to the game's Settings > Display menu, in the order of `f4opt::MenuOrder`. The row "Ambient occlusion
 (ray-traced)" is `F4RHI_AO`; "Contact shadows" is `F4RHI_CONTACTSHADOWS`. The GGX row offers Off and On in the menu;
 its third value (`F4RHI_GGX=2`, a comparison mode for development) can only be set by hand.
 
@@ -147,6 +164,7 @@ mode as failed, to try the Direct3D 11 fallback.
 | `f4rhi_shaders.bin`, `f4rhi_pipelines.bin*`, `f4rhi_lightclass.txt` (optional lamp list) | beside the executable |
 | NGX's own log folder | beside the executable |
 | `nvngx_dlss.dll`, `nvngx_dlssd.dll` | NVIDIA's loader; the application path handed to NGX is the executable's folder |
+| `amd_fidelityfx_loader_dx12.dll`, `amd_fidelityfx_upscaler_dx12.dll`, `libxess.dll` | beside the executable, never from elsewhere |
 | `f4rhi_frames.txt` (`F4RHI_FRAMELIST=1`), `f4rhi_shots\mask*.bmp` (`F4RHI_MASKSHOT=1`) | working directory (diagnostics only) |
 
 Nothing a normal run needs depends on the working directory.
@@ -161,7 +179,7 @@ The message box and play beyond the start-up were not seen.
 |---|---|
 | No Direct3D 12 device, or the swap chain fails | The play defaults are taken back (`f4opt::StopDefaults`), `F4RHI_MODE` becomes `dx11` and the game runs on plain Direct3D 11. The log says why in a sentence, and one message box says the same, once per install (remembered as `F4RHI_NOTICE_NATIVE=1` in `f4rhi.ini`; never under `F4RHI_BACKGROUND`). Limits: values in an existing `f4rhi.ini` stay asked; if the flip-model swap chain had already been made on the window before the failure, Direct3D 11 may be refused it. |
 | Card without DXR 1.1 | The ray view fails once and is not retried; the scene is switched off. Sun shadows, lamp shadows, indirect light, reflections and sun shafts are the game's own. Log only, no box. The game's tiled lighting stays held off under `F4RHI_LIGHTSHADOWS=1` (a cost, not a wrong picture). |
-| No `nvngx_dlss.dll`, or not an NVIDIA card | `DLSS: NGX init failed` in the log, the game's TAA runs, no render scale is applied. A DLSS failure later in the run still leaves the scale on. |
+| No `nvngx_dlss.dll`, or not an NVIDIA card | `DLSS: NGX init failed` in the log; XeSS on an Intel card or FSR on any other takes its place if its file is there (`upscaler:` lines), otherwise the game's TAA runs and no render scale is applied. A DLSS failure later in the run still leaves the scale on. |
 | No `nvngx_dlssd.dll` (Ray Reconstruction) | Super Resolution with our own denoisers. |
 | `F4RHI_HDR=1`, display without HDR or Windows HDR off | `HDR output: off: ...`; SDR. |
 | `F4RHI_REFLEX=1` without an NVIDIA driver, or a build without NvAPI | `reflex: not available`; nothing else. |
@@ -184,6 +202,6 @@ These load the real DLL and set `F4RHI_DEFAULTS=0` unless the caller set it:
 | `rhi\options\test\dll_test.cpp` | switches soft shadows on from "off" and expects "saved for a restart" |
 | `devtools\run_game_test.ps1` (and through it `native_run.ps1`, `load_test.ps1`) | every A/B launch names its switches and means "the rest off". To launch the built-in defaults: `-Env @{ F4RHI_DEFAULTS = '1' }` and nothing else |
 
-One unattended launch checked the defaults themselves (2026-12-25, `F4RHI_DEFAULTS=1`, no `f4rhi.ini`: all 35
-options and 18 switches as listed here). No offline test does. A second pass of `dll_test` without `F4RHI_DEFAULTS=0` that checks
+One unattended launch checked the defaults themselves (2026-12-25, version 1.0, `F4RHI_DEFAULTS=1`, no `f4rhi.ini`: all 35
+options and 18 switches as they were then). No offline test does. A second pass of `dll_test` without `F4RHI_DEFAULTS=0` that checks
 `F4RHI_OptionGet` of `F4RHI_SHADOWS` is `1` with source 0, and that an `f4rhi.ini` line still wins, would do it.

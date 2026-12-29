@@ -1,7 +1,7 @@
 # System requirements
 
 For players who want to know whether a PC can run this build of Fallout 4 (1.10.163 with the Direct3D 12 renderer,
-ray-traced lighting, DLSS and HDR).
+ray-traced lighting, DLSS, FSR or XeSS, and HDR). State: version 1.2.
 
 **Please read first:** the build has only been run on one PC (GeForce RTX 5090, Ryzen 7 9800X3D, 32 GB, 3840 x 2160).
 What the software needs is certain. Which cards are fast enough is an estimate from those measurements and published
@@ -28,15 +28,23 @@ All three columns assume ray tracing on. The frame rates and the choice of card 
 | The game | Your own copy of Fallout 4 for PC, version 1.10.163 | Nothing runs |
 | Direct3D 12 renderer | A card and driver with Direct3D 12 | The game runs on its original Direct3D 11 renderer, and says so once |
 | Ray-traced shadows, lamps and indirect light | DirectX Raytracing 1.1: GeForce RTX, Radeon RX 6000 or newer, Intel Arc | The game's own lighting |
-| DLSS and Ray Reconstruction | GeForce RTX, driver 537.20 or newer | The game's own anti-aliasing at full resolution, and the build's own noise filter |
+| DLSS and Ray Reconstruction | GeForce RTX, driver 537.20 or newer | FSR or XeSS where its file is there, otherwise the game's own anti-aliasing at full resolution; and the build's own noise filter |
+| FSR | Any card that runs the Direct3D 12 renderer; AMD's two files | The next upscaler that can run |
+| XeSS | Shader model 6.4: GeForce RTX, Radeon RX 6000 or newer, Intel Arc; Intel's file | The next upscaler that can run |
 | Reflex | GeForce card and driver | No effect |
 | HDR | An HDR display with HDR switched on in Windows | Normal picture |
 
 ## AMD and Intel cards
 
-They have what the renderer and the ray tracing ask for, but the build has never been run on one. There is no FSR or
-XeSS, so they draw every pixel at full resolution and need more power for the same frame rate. As a first guess, a
-Radeon RX 6700 XT (12 GB) for 1920 x 1080 with ray tracing. A slower card should do better with ray tracing off.
+They have what the renderer and the ray tracing ask for, but the build has never been run on one. In place of DLSS there
+is AMD's FSR (any card with Direct3D 12) and Intel's XeSS (shader model 6.4 or newer), chosen under Settings > Display >
+"Upscaler" and tried here on a GeForce card only. If DLSS is the choice and the card has none, the build takes XeSS on an
+Intel card and FSR on any other. Each needs its maker's file beside the game (`docs/port/upscalers.md`); without one,
+every pixel is drawn at full resolution, which needs more power for the same frame rate.
+
+The noise in the traced light is then removed by the build's own filter, as Ray Reconstruction is NVIDIA's. As a first
+guess, a Radeon RX 6700 XT (12 GB) for 1920 x 1080 with ray tracing. A slower card should do better with ray tracing
+off.
 
 ## What was measured
 
@@ -50,7 +58,15 @@ At 3840 x 2160 with DLSS Quality (drawn at 2561 x 1440) and every default on, in
 | Memory in use | 4.1 GB, with 16 GB reserved |
 | Loading an outdoor area | 9 seconds |
 
-At 1920 x 1080 with DLSS Quality (drawn at 1280 x 720), same place and settings:
+Over a recorded walk of 81 seconds from Bunker Hill to Goodneighbor, same settings, noon, no frame generation, one run each:
+
+| | Original renderer (all 3840 x 2160 pixels drawn) | Version 1.2 (DLSS Quality) |
+|---|---|---|
+| Average | 14.5 ms, 69 fps | 7.4 ms, 136 fps |
+| Slowest 1 % of the frames, average | 42.2 ms, 24 fps | 10.4 ms, 96 fps |
+| Longest frame | 45.7 ms | 15.0 ms |
+
+At 1920 x 1080 with DLSS Quality (drawn at 1280 x 720), same place and settings as the first table:
 
 | | With the high-resolution texture pack | Without it |
 |---|---|---|
@@ -64,6 +80,8 @@ At 1920 x 1080 with DLSS Quality (drawn at 1280 x 720), same place and settings:
   Three places were measured; others may need more.
 - **Frame rate limit:** Reflex holds the frame rate just under the display's refresh rate, 157 fps on the test PC's
   165 Hz display. The 1920 x 1080 runs reached that limit, so they do not show how fast the PC could go.
+- **Video memory ceiling:** the build keeps the whole game under 94 % of the card's video memory, and under 16 GB on any card, by
+  holding textures at a lower size farther away. `F4RHI_VRAM_MB` in `f4rhi.ini` lowers the ceiling, for example when another program needs memory.
 - **Memory:** because the game reserves about 16 GB, leave the Windows page file on, above all with 16 GB.
 - **First start:** the first run on a new card or driver prepares its shaders as it meets them and can stutter. Later
   runs do not repeat this.
@@ -72,7 +90,7 @@ At 1920 x 1080 with DLSS Quality (drawn at 1280 x 720), same place and settings:
 
 In Settings > Display, in this order (a restart of the game is needed for each):
 
-1. **DLSS** from Quality to Balanced or Performance.
+1. **Upscaler quality** from Quality to Balanced or Performance.
 2. **Ray Reconstruction** off: frees about 0.7 GB of video memory at 4K. The build's own noise filter takes over.
 3. **Indirect light** off: more than half of what the ray tracing costs outdoors. Shaded places look flatter.
 4. **Ray-traced sun shadows** off: the game's own shadows return. This saves work on the card but costs the processor more.

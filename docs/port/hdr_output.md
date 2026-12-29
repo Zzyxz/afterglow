@@ -119,6 +119,13 @@ between the shoulder and white the picture is brighter than SDR (at the default,
 becomes 1.05 on a 1000-nit display with paper white 200), which is where the extra range comes from. The table in
 7.1 gives the numbers. A higher shoulder keeps more of the SDR picture and makes the highlights steeper.
 
+**The colour of highlights** (`F4RHI_HDR_COLOUR`, 100). The game's curve flattens the channels towards each other and its
+picture clips at 1: a bright orange is shown yellow, a bright red paler. The enlarged curve does neither, so under HDR
+amber and orange lights leaned to orange (up to 41 degrees of hue) and reds were up to three times as saturated as in
+SDR. So where a channel is over the shoulder the picture the game would have shown gives the colour and the enlarged
+curve the luminance; the switch (percent, live) says how much of that is done. 0 is the older picture. The value comes
+to the shader in pixel constant slot b11, which no shader of the game declares (`N11_SetTuning`, `rhi/native/n11_draw.h`).
+
 Per channel, like the game: bright saturated lights keep the game's hue shifts towards white (fire goes yellow to
 white as it does in SDR, only later).
 
@@ -190,6 +197,7 @@ the HUD is given in the swap chain's encoding. Treat as untested.
 | `F4RHI_HDR_PEAK` | the display's reported peak (1000 if it reports none) | nits the highlights extend to |
 | `F4RHI_HDR_UI` | paper white | nits of interface white |
 | `F4RHI_HDR_SHOULDER` | 0.5 | output level (linear, of paper white) up to which the game's curve is kept, 0.05 to 0.95 |
+| `F4RHI_HDR_COLOUR` | 100 | percent: how far a highlight keeps the hue and saturation of the SDR picture (3.3); live |
 | `F4RHI_HDR_GAMUT` | 0 | 0 to 1: share of the colour read as BT.2020 |
 | `F4RHI_HDR_GAMMA` | 2.2 power | `srgb`: decode with the sRGB curve (what Windows does to SDR windows on an HDR desktop: lifted shadows) |
 | `F4RHI_HDR_TONEMAP` | 1 | `0`: no shader is replaced: the SDR picture in the HDR signal at paper white |

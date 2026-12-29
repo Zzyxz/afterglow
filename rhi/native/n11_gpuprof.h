@@ -34,7 +34,7 @@ struct GpuProf {
     enum { kRing = 8, kSlots = 8192, kBuckets = 768, kStageNames = 16, kRows = 64 };
     enum Kind : UINT { kDraw, kCompute, kClear, kCopy, kPresent, kGap, kKinds };
     struct Key { const void* target; const void* depth; UINT64 shader; UINT kind, stage, count, pad; };
-    struct Bucket { Key key; char label[20], depthLabel[12]; UINT w, h, format, depthFormat, vpW, vpH; UINT64 ticks, draws, marks, frame; std::vector<UINT> samples; };   // frame: the ticks of the frame being added up; samples: ticks of each measured frame since the last table (empty until the pass is first seen)
+    struct Bucket { Key key; char label[20], depthLabel[12]; UINT w, h, format, depthFormat, vpW, vpH; UINT64 ticks, draws, marks, frame; std::vector<UINT> samples; UINT idle; };   // frame: the ticks of the frame being added up; samples: ticks of each measured frame since the last table (empty until the pass is first seen)
     struct Batch { UINT count = 0; UINT64 fence = 0; bool pending = false; std::vector<unsigned short> bucket; };
 
     int mode = 1; UINT every = 600;
@@ -86,10 +86,19 @@ struct GpuProf {
     UINT Find(const Key& k, const ResourceCore* core, const ResourceCore* depthCore)
     {
         for (UINT i = (UINT)buckets.size(); i-- > 1;) if (!memcmp(&buckets[i].key, &k, sizeof k)) return i;
-        if (buckets.size() >= kBuckets) return 0;
-        Bucket b = {}; b.key = k; LabelOf(core, b.label, sizeof b.label); LabelOf(depthCore, b.depthLabel, sizeof b.depthLabel);
+        if (buckets.size() >= kBuckets) {   // full (every texture uploaded while the world loads is a pass of its own): one that the whole last table did not see is given up
+            for (UINT i = 1; i < buckets.size(); ++i) {
+                Bucket& o = buckets[i]; if (!o.idle || i == cur || o.ticks || o.draws || o.marks || o.frame) continue;
+                std::vector<UINT> keep = std::move(o.samples); std::fill(keep.begin(), keep.end(), 0u); o = Bucket(); o.samples = std::move(keep); Name(o, k, core, depthCore); return i;
+            }
+            return 0;
+        }
+        Bucket b = {}; Name(b, k, core, depthCore); buckets.push_back(b); return (UINT)buckets.size() - 1;
+    }
+    void Name(Bucket& b, const Key& k, const ResourceCore* core, const ResourceCore* depthCore)
+    {
+        b.key = k; LabelOf(core, b.label, sizeof b.label); LabelOf(depthCore, b.depthLabel, sizeof b.depthLabel);
         if (core) { b.w = core->width; b.h = core->height; b.format = (UINT)core->format; } if (depthCore) b.depthFormat = (UINT)depthCore->format;
-        buckets.push_back(b); return (UINT)buckets.size() - 1;
     }
     // A timestamp in `list`; the time from it to the next one belongs to `bucket`.
     void Stamp(ID3D12GraphicsCommandList* list, UINT bucket)
@@ -138,7 +147,7 @@ inline void GpuProf::Report()
             frames ? (double)b.draws / frames : 0, measured ? (double)b.marks / measured : 0, b.label, size, b.key.count, depth, vp, shader);
     }
     if (rest) Log("gpuprof: %7.3f       -       - %6.2f  (the %zu smaller passes not listed)", rest * perFrame, total ? 100.0 * rest / total : 0, order.size() - shown);
-    for (Bucket& b : buckets) { b.ticks = b.draws = b.marks = 0; std::fill(b.samples.begin(), b.samples.end(), 0u); } std::fill(totals.begin(), totals.end(), 0u);
+    for (Bucket& b : buckets) { b.idle = b.ticks || b.draws || b.marks ? 0 : 1; b.ticks = b.draws = b.marks = 0; std::fill(b.samples.begin(), b.samples.end(), 0u); } std::fill(totals.begin(), totals.end(), 0u);
     frames = measured = skipped = overflow = 0;
 }
 

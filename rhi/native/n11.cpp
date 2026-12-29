@@ -162,6 +162,15 @@ extern "C" int N11_CreateStats(unsigned long long* out, int reset, unsigned long
                  pool[8] = d->upload.bytes; pool[9] = d->upload.pagesInline.load(); pool[10] = p.overBudget.load(); pool[11] = p.zeroFilled.load(); } }
     return n11::kCsCount;
 }
+// Video memory of the process, told by the renderer every few frames (VramTick): what is in use, the ceiling, whether it is near.
+// out[0..2]: bytes of heaps, bytes of them in use, heaps refused at the ceiling. Returns 1 when the pool is on.
+extern "C" int N11_VideoMemory(unsigned long long usage, unsigned long long ceiling, int nearIt, unsigned long long* out)
+{
+    out[0] = out[1] = out[2] = 0; n11::Device* d = n11::g_device ? &n11::g_device->core : nullptr; if (!d || d->pool.level != 2) return 0;
+    n11::HeapPool& p = d->pool; if (ceiling) p.Outside(usage, ceiling, nearIt != 0);
+    out[0] = p.heapBytes.load(); out[1] = p.unitsNow.load() * n11::HeapPool::kUnit; out[2] = p.overCeiling.load(); return 1;
+}
+extern "C" int N11_VideoCeilingMb(double cardMb) { return n11::HeapPool::CeilingMb(cardMb); }
 extern "C" const char* N11_CreateStepName(int step) { return step >= 0 && step < n11::kCsCount ? n11::kCreateStepNames[step] : ""; }
 // GPU time per pass (n11_gpuprof.h; F4RHI_GPUPROF). N11_GpuProf: 1 when it is on. N11_GpuProfStage: the name the passes
 // recorded from now on are listed under (a string that stays valid; the thread that draws). N11_GpuProfLabel: the name a
@@ -170,5 +179,8 @@ extern "C" int N11_GpuProf() { return n11::g_device && n11::g_device->immediate 
 extern "C" void N11_GpuProfStage(const char* name) { n11::Context* c = n11::g_device ? n11::g_device->immediate : nullptr; if (c && c->prof && name) c->prof->stage = c->prof->Stage(name); }
 extern "C" void N11_GpuProfLabel(ID3D11Resource* r, const char* name) { n11::Context* c = n11::g_device ? n11::g_device->immediate : nullptr; n11::ResourceCore* core = c && c->prof && r && name ? n11::CoreOf(r) : nullptr; if (core) c->prof->SetLabel(core, name); }
 extern "C" void N11_SetConstantsHook(unsigned bytes, void (*hook)(void*)) { n11::g_cbHookBytes = bytes; n11::g_cbHook = hook; }
+// Constants of the module's own for its replacement shaders (pixel shader register b11): 16 floats, all 0 at the start. A new
+// value is in the shaders' next read, which may be a frame already recorded.
+extern "C" void N11_SetTuning(int index, float value) { n11::Device* d = n11::g_device ? &n11::g_device->core : nullptr; if (d && d->tune.cpu && index >= 0 && index < 16) static_cast<volatile float*>(static_cast<void*>(d->tune.cpu))[index] = value; }
 extern "C" int N11_LoadStatCount() { return n11::kLsCount; }
 extern "C" void N11_SetPresentBegin(void (*begin)()) { n11::g_presentBegin = begin; }

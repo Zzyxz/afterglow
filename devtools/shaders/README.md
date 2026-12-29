@@ -8,9 +8,48 @@ Everything the tools write is game data (bytecode, decompiled HLSL, rebuilt byte
 which `.gitignore` covers, and must never be committed or uploaded. `extract.py` refuses an output folder inside
 the repository that git does not ignore.
 
+## The package, in one go
+
+The renderer can use the game's shaders rebuilt as DXIL: `f4rhi_shaders.bin`, a file you make yourself from your own copy
+of the game. It is optional: without it the game's own shaders are used, and the water keeps the game's look ("Water
+waves" in Settings > Display does nothing then).
+
+Needs:
+
+- Fallout 4, version 1.10.163. Only `Data\Fallout4 - Shaders.ba2` is read; nothing in the game's folder is changed. The
+  script stops if the archive is not the one of that version.
+- Python 3.10 or newer on the path; no packages.
+- The Windows 10/11 SDK with `fxc.exe`, `dxc.exe` and `dxil.dll` (it comes with Visual Studio 2022's C++ tools). The newest
+  one installed is used; it must know shader model 6.5, which the script checks.
+- Not needed: a C++ compiler, Git, a download, a graphics card. The game need not run.
+
+From the root of the repository:
+
+    powershell -ExecutionPolicy Bypass -File devtools\shaders\build_package.ps1 -Game "<your Fallout 4 folder>" -Work "<a new folder outside the repository>"
+
+At the end it says where the package is (`f4rhi_shaders.bin` in the work folder; `-Out <file>` puts it elsewhere). **Copy it
+beside `Fallout4.exe`, under that name.** Nothing has to be switched on. When it is in use, `f4rhi.log` has the line
+`native: shader package <path>: 2013 entries, ...`. To go back, delete the file.
+
+- Time: about one minute (measured: 0.9 minutes with `-Jobs 4` at idle priority on a processor with 16 threads).
+- Size: the package 17.7 MB; the work folder about 210 MB, which can be deleted afterwards.
+- What comes out: 2,013 shaders (512 vertex, 1,406 pixel, 95 compute), 6 of them water shaders with our edits. The 14 hull
+  and domain shaders stay the game's own.
+- The same SDK gives the same file, byte for byte. With dxc 1.9.2602.17 (SDK 10.0.26100) the line of `package.py` says
+  `content 85eba709be41f5cc`, and that is the package version 1.2 was tested with. Another dxc may give other bytes; that has
+  not been tried.
+- The package and the work folder are made from the game's data. Do not commit, upload or share them.
+
+What it runs, for doing it by hand (set `$env:F4SHADER_WORK` to the work folder first; without it the tools use
+`.local\shaders`): `extract.py --game <folder>`, `pipeline.py decompile`, `pipeline.py compile`, `fwd.py write --families Water`,
+`fwd.py compile`, `fwd.py static`, `package.py build --fwd fwd/dxil`. `--families Water` matters: `fwd.py` alone edits the effect
+shaders too (`docs\port\rt_forward.md`), and they are not in the package of version 1.2. `named.py` and `mv.py` have no part in it.
+
 ## Run
 
-    python -I devtools\shaders\extract.py                    # blobs\, manifest.json, unique.json
+The single steps, and the comparison of the rebuilt shaders with the originals (the package does not need it):
+
+    python -I devtools\shaders\extract.py --game "<your Fallout 4 folder>"   # blobs\, manifest.json, unique.json
     python -I devtools\shaders\pipeline.py decompile         # hlsl\, meta\
     python -I devtools\shaders\pipeline.py compile           # fxc\, dxil\ (dxc -Od; + listing .txt)
     python -I devtools\shaders\pipeline.py failures          # classes of decompile / compile failures
@@ -62,6 +101,7 @@ build tools for the harness. Nothing is downloaded and no third-party code is us
 
 | File | What |
 | --- | --- |
+| `build_package.ps1` | The package, in one go (above) |
 | `extract.py` | Reads `Data\Fallout4 - Shaders.ba2` (BTDX GNRL archive, one file), walks `ShadersFX\Shaders011.fxp` with `devtools\shader_inventory.py` and writes one `.dxbc` per distinct blob plus the manifest. The package format and the loader functions it follows (0x142891450, 0x141d10580 ...) are in `docs\shader_inventory.md` |
 | `dxbc.py` | DXBC container, signature chunks (also the DXIL container's ISG1 / OSG1 / PSG1) and the shader-model-5 token stream. As a script: opcode histogram over a folder |
 | `decompile.py` | DXBC to HLSL |

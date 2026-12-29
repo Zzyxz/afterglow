@@ -21,7 +21,7 @@ static bool OptionApply(int, const char* name, const char* value)
     if (!strcmp(n, "LOADSCALE")) { g_loadScale.asked = -1; return true; }       // (a bracket already open closes on its own state: stage 2 looks at `saved`)
     if (!strcmp(n, "PIPBOYSCALE")) { g_menuScale.pipAsked = -1; return true; }
     if (!strcmp(n, "POSTSCALE")) { g_menuScale.postAsked = -1; return true; }
-    for (const char* k : { "GI_SHADE", "GI_SUNSCALE", "WAVES", "FOG_BRIGHT", "FOG_FAR", "AIR", "GRASS_FAR" }) if (!strcmp(n, k)) return true;   // (read again within half a second, through f4opt::Env)
+    for (const char* k : { "SMOKE", "WAVES", "FOG_BRIGHT", "FOG_FAR", "FOG_STYLE", "AIR", "AIR_WARM", "GRASS_FAR", "HDR_COLOUR", "FAR_COLOUR", "GI_COLOUR", "GI_SUNSCALE", "GI_SHADE", "DLSS_RR_HUE" }) if (!strcmp(n, k)) return true;   // (read again within half a second, through f4opt::Env)
     if (!strncmp(n, "FOV_", 4)) { fovopt::again = true; return true; }
     if (!strcmp(n, "FLARESCALE")) { g_flareAsked = -1; return true; }
     return false;
@@ -70,8 +70,9 @@ extern "C" __declspec(dllexport) int __cdecl F4RHI_OptionSet(int index, const ch
 // docs/port/options_menu.md section 5: text, movieType (0 slider with a value of 0..1, 1 stepper with `options` and an
 // index, 2 checkbox with 0 / 1), ID, value, defaultVal. Both need the executable rebuilt.
 //
-// The rows come from the table: first EVERY option of class LIVE, in table order (so an option that becomes live gets
-// its row by itself), then the restart options named in kIngameRestart, marked "(restart)". kIngameLook only says how
+// Which options have a row: EVERY option of class LIVE that menus offer (so an option that becomes live gets its row by
+// itself) and the restart options named in kIngameRestart, marked "(restart)". Their order is f4opt::MenuOrder (options.h):
+// the most noticeable first; an option it does not name comes at the end. kIngameLook only says how
 // a row reads in the game's menu (a player's label, a narrower slider range, or named steps in place of a slider);
 // an option without an entry there is shown with the table's label, range and step.
 struct F4RhiMenuRow { unsigned size; unsigned id; int movieType; int choiceCount; double value; const char* text; const char* choices[8]; };
@@ -99,13 +100,17 @@ static const IngameLook kIngameLook[] = {
 static const char* const kIngameRestart[] = { "F4RHI_DLSS", "F4RHI_UPSCALER", "F4RHI_DLSS_RR", "F4RHI_SHADOWS", "F4RHI_SOFTSHADOWS", "F4RHI_GI", "F4RHI_CONTACTSHADOWS", "F4RHI_AO", "F4RHI_LIGHTSHADOWS", "F4RHI_RTREFLECT", "F4RHI_GODRAYS" };
 static bool IngameAsked() { static int v = -1; if (v < 0) v = EnvIs("F4RHI_OPTIONS_INGAME", "1") ? 1 : 0; return v == 1; }
 
-// The option of menu row `row` (-1 past the end): the live ones in table order, then kIngameRestart's that are not live.
+// The option of menu row `row` (-1 past the end): f4opt::MenuOrder's, then those it leaves out (live ones in table order, then kIngameRestart's).
 static int IngameOption(int row)
 {
     const f4opt::Table& t = f4opt::T(); if (row < 0) return -1;
     auto offered = [&t](int i) { return !t.o[i].offer || t.o[i].offer[0]; };   // (the table's "not offered in menus" mark)
-    for (int i = 0; i < t.count; ++i) if (t.o[i].cls == f4opt::LIVE && offered(i) && row-- == 0) return i;
-    for (const char* name : kIngameRestart) { const int i = f4opt::IndexOf(name); if (i >= 0 && t.o[i].cls != f4opt::LIVE && offered(i) && row-- == 0) return i; }
+    auto shown = [&](int i) { if (i < 0 || !offered(i)) return false; if (t.o[i].cls == f4opt::LIVE) return true; for (const char* name : kIngameRestart) if (!strcmp(name, t.o[i].name)) return true; return false; };
+    int n = 0; const f4opt::MenuPlace* k = f4opt::MenuOrder(&n);
+    auto placed = [&](int i) { for (int p = 0; p < n; ++p) if (!strcmp(k[p].name, t.o[i].name)) return true; return false; };
+    for (int p = 0; p < n; ++p) { const int i = f4opt::IndexOf(k[p].name); if (shown(i) && row-- == 0) return i; }
+    for (int i = 0; i < t.count; ++i) if (t.o[i].cls == f4opt::LIVE && shown(i) && !placed(i) && row-- == 0) return i;
+    for (const char* name : kIngameRestart) { const int i = f4opt::IndexOf(name); if (i >= 0 && t.o[i].cls != f4opt::LIVE && shown(i) && !placed(i) && row-- == 0) return i; }
     return -1;
 }
 

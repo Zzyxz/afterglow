@@ -75,7 +75,7 @@ inline const PlayValue* PlayOptions(int* count)
         { "F4RHI_GI", "1" }, { "F4RHI_GODRAYS", "1" }, { "F4RHI_GODRAYS_SCALE", "20" }, { "F4RHI_GGX", "1" },   // (F4RHI_RTREFLECT stays at the code's 0: reflections are a choice in the Display menu, Off / On / Lite)
         { "F4RHI_LIGHTSHADOWS", "1" }, { "F4RHI_LIGHTFILL", "2" }, { "F4RHI_LIGHTFILL_SCALE", "0.5" }, { "F4RHI_LIGHTSHADOWS_SHADE", "40" },
         { "F4RHI_PIPBOYLIGHT_MODE", "1" },   // the player's own light casts shadows; the Display row offers Game's own / Shadows / Flashlight
-        { "F4RHI_FG", "2" }, { "F4RHI_LOWLATENCY", "auto" }, { "F4RHI_WAVES", "1" }, { "F4RHI_FOG_BRIGHT", "0.6" }, { "F4RHI_FOG_FAR", "0.12" },
+        { "F4RHI_SMOKE", "1" }, { "F4RHI_FG", "2" }, { "F4RHI_LOWLATENCY", "auto" }, { "F4RHI_WAVES", "1" }, { "F4RHI_FOG_BRIGHT", "0.6" }, { "F4RHI_FOG_FAR", "0.12" },
         { "F4RHI_SMOOTH", "1" }, { "F4RHI_RELEASEMS", "1" }, { "F4RHI_PLACED", "2" }, { "F4RHI_LOADHOLD", "5" },
         { "F4RHI_LOADSCALE", "1" }, { "F4RHI_PIPBOYSCALE", "0" }, { "F4RHI_POSTSCALE", "1" }, { "F4RHI_FLARESCALE", "1" },
     };
@@ -106,6 +106,30 @@ inline const PlayValue* PlaySwitches(int* count)
     *count = (int)(sizeof k / sizeof k[0]); return k;
 }
 
+// The order of our rows in the game's Settings > Display: what a player notices most comes first, so that it is found quickly.
+// Frame rate first (measured at 3840 x 2160; the figures are in docs/port/options_menu.md section 6), then how much the picture
+// changes. `under`: the option this one belongs to or needs; such a row stands below it, with nothing between but its like.
+// The table's own order (f4rhi.ini, the row ids, the F10 panel) does not depend on this. An offered option that is not named
+// here still gets its row, at the end.
+struct MenuPlace { const char* name; const char* under; };
+inline const MenuPlace* MenuOrder(int* count)
+{
+    static const MenuPlace k[] = {
+        { "F4RHI_DLSS", "" }, { "F4RHI_UPSCALER", "F4RHI_DLSS" }, { "F4RHI_DLSS_RR", "F4RHI_DLSS" }, { "F4RHI_DLSS_RR_HUE", "F4RHI_DLSS_RR" },
+        { "F4RHI_FG", "" }, { "F4RHI_LOWLATENCY", "" }, { "F4RHI_FPSCAP", "" },
+        { "F4RHI_SHADOWS", "" }, { "F4RHI_SOFTSHADOWS", "F4RHI_SHADOWS" }, { "F4RHI_CASTER_RANGE", "F4RHI_SHADOWS" },
+        { "F4RHI_GI", "" }, { "F4RHI_GI_SUNSCALE", "F4RHI_GI" }, { "F4RHI_GI_SHADE", "F4RHI_GI" }, { "F4RHI_GI_INDOORS", "F4RHI_GI" }, { "F4RHI_GI_COLOUR", "F4RHI_GI" },
+        { "F4RHI_LIGHTSHADOWS", "" }, { "F4RHI_LIGHTFILL_SCALE", "F4RHI_LIGHTSHADOWS" }, { "F4RHI_PIPBOYLIGHT_MODE", "F4RHI_LIGHTSHADOWS" }, { "F4RHI_LIGHTSHADOWS_SHADE", "F4RHI_LIGHTSHADOWS" },
+        { "F4RHI_AO", "" },
+        { "F4RHI_SMOKE", "" }, { "F4RHI_GODRAYS", "" }, { "F4RHI_GODRAYS_SCALE", "F4RHI_GODRAYS" }, { "F4RHI_FOG_STYLE", "F4RHI_GODRAYS" }, { "F4RHI_AIR", "F4RHI_GODRAYS" }, { "F4RHI_AIR_WARM", "F4RHI_AIR" },
+        { "F4RHI_FOV_FIRST", "" }, { "F4RHI_FOV_THIRD", "" }, { "F4RHI_FOV_HANDS", "" },
+        { "F4RHI_RTREFLECT", "" }, { "F4RHI_FOG_FAR", "" }, { "F4RHI_FOG_BRIGHT", "" }, { "F4RHI_WAVES", "" }, { "F4RHI_GRASS_FAR", "" }, { "F4RHI_CONTACTSHADOWS", "" },
+        { "F4RHI_FAR_COLOUR", "" }, { "F4RHI_HDR_COLOUR", "" },
+        { "F4RHI_POSTSCALE", "" }, { "F4RHI_FLARESCALE", "" }, { "F4RHI_LOADSCALE", "" },   // repairs under a render scale: on in play, seldom touched
+    };
+    *count = (int)(sizeof k / sizeof k[0]); return k;
+}
+
 #define F4OPT(name, label, group, type, cls, lo, hi, step, choices, labels, builtin, text) { name, label, group, type, cls, lo, hi, step, choices, labels, builtin, text, "", false, "", false, "", false, false }
 struct Table
 {
@@ -114,9 +138,12 @@ struct Table
         F4OPT("F4RHI_DLSS", "Upscaling", "Upscaling", CHOICE, RESTART, 0, 0, 0, "0|quality|balanced|performance|dlaa", "Off|Quality|Balanced|Performance|Native (DLAA / FSR native)", "0", "DLSS or FSR (see Upscaler) in place of the game's anti-aliasing, and the resolution the world is rendered at."),
         F4OPT("F4RHI_UPSCALER", "Upscaler", "Upscaling", CHOICE, RESTART, 0, 0, 0, "auto|dlss|fsr", "Auto|DLSS|FSR", "auto", "Auto: NVIDIA DLSS where the card has it, else AMD FSR."),
         F4OPT("F4RHI_DLSS_RR", "Ray Reconstruction", "Upscaling", TOGGLE, RESTART, 0, 1, 1, "", "", "0", "DLSS Ray Reconstruction denoises the ray-traced light in place of our own denoisers. Needs DLSS."),
+        F4OPT("F4RHI_DLSS_RR_HUE", "True colours in shade (%)", "Upscaling", SLIDER, LIVE, 0, 100, 5, "", "", "60", "How closely light bounced into the shade keeps the colour of the surface it falls on. Lower is more vivid: yellows turn orange and reds go deep. Needs Ray Reconstruction."),
         F4OPT("F4RHI_HDR", "HDR output", "Display", CHOICE, RESTART, 0, 0, 0, "0|1|scrgb", "Off|HDR10|scRGB", "0", "HDR output. Windows' HDR setting must be on for the display."),
         F4OPT("F4RHI_HDR_PAPERWHITE", "HDR paper white (nits)", "Display", SLIDER, RESTART, 40, 1000, 10, "", "", "200", "Brightness of white in the scene under HDR."),
         F4OPT("F4RHI_HDR_PEAK", "HDR peak (nits, 0 = as the display reports)", "Display", SLIDER, RESTART, 0, 10000, 50, "", "", "0", "Brightest value sent to the display under HDR."),
+        F4OPT("F4RHI_HDR_COLOUR", "HDR colour match (%)", "Display", SLIDER, LIVE, 0, 100, 5, "", "", "100", "How far bright colours under HDR keep the hue and strength they have without it. At 0 bright yellows lean to orange and bright reds are deeper."),
+        F4OPT("F4RHI_FAR_COLOUR", "Distant colour strength", "Display", SLIDER, LIVE, 0.5, 1.5, 0.05, "", "", "1", "Colour of sunlit surfaces far away (100 m and more). 1 is the game's own. Needs GGX lighting."),
         F4OPT("F4RHI_SHADOWS", "Ray-traced sun shadows", "Ray tracing", TOGGLE, RESTART, 0, 1, 1, "", "", "0", "The sun's shadows from rays in place of shadow maps."),
         F4OPT("F4RHI_SOFTSHADOWS", "Soft sun shadows", "Ray tracing", TOGGLE, RESTART, 0, 1, 1, "", "", "0", "Sun shadows that soften with distance from the caster."),
         F4OPT("F4RHI_SUNCASCADES", "Sun cascade plan (advanced)", "Ray tracing", SLIDER, RESTART, 0, 95, 1, "", "", "0", "Which of the game's own sun shadow work is left out under ray-traced sun shadows (a bit mask; 95 in the play configuration)."),
@@ -124,6 +151,7 @@ struct Table
         F4OPT("F4RHI_GI_SHADE", "Shade brightness", "Ray tracing", SLIDER, LIVE, 0, 1, 0.05, "", "", "0", "Outdoors, with ray-traced indirect light: how much of the game's own sky light is added in the shade. 0 is the traced light alone."),
         F4OPT("F4RHI_GI", "Indirect light", "Ray tracing", CHOICE, RESTART, 0, 0, 0, "0|1|restir", "Off|On|ReSTIR", "0", "One bounce of ray-traced indirect light."),
         F4OPT("F4RHI_GI_INDOORS", "Indoor light bounces", "Ray tracing", CHOICE, LIVE, 0, 0, 0, "0|1|2", "One|Many|Many, brighter", "0", "Inside buildings light bounces on from surface to surface. Needs indirect light."),
+        F4OPT("F4RHI_GI_COLOUR", "Bounced light colour (%)", "Ray tracing", SLIDER, LIVE, 0, 100, 5, "", "", "100", "Colour of light bounced into the shade. High: true to life, walls look redder and more orange. Low: the hues of the original game, just as bright."),
         F4OPT("F4RHI_AO", "Ambient occlusion (ray-traced)", "Ray tracing", TOGGLE, RESTART, 0, 1, 1, "", "", "0", "Short-range ray-traced occlusion of the ambient light."),
         F4OPT("F4RHI_CONTACTSHADOWS", "Contact shadows", "Ray tracing", TOGGLE, RESTART, 0, 1, 1, "", "", "0", "Small shadows where things touch, marched through the depth buffer for the sun and the lamps."),
         F4OPT("F4RHI_GODRAYS", "God rays", "Ray tracing", TOGGLE, RESTART, 0, 1, 1, "", "", "0", "The sun's shafts traced against the scene."),
@@ -152,7 +180,10 @@ struct Table
         F4OPT("F4RHI_FOG_BRIGHT", "Fog brightness", "Water and fog", SLIDER, LIVE, 0.3, 1, 0.05, "", "", "1", "Brightness of the outdoor distance fog. 1 is the game's own."),
         F4OPT("F4RHI_FOG_FAR", "Fog amount", "Water and fog", SLIDER, LIVE, 0.04, 1, 0.04, "", "", "1", "How thick the outdoor distance fog is. 1 is the game's own."),
         F4OPT("F4RHI_GRASS_FAR", "Grass distance", "Water and fog", CHOICE, LIVE, 0, 0, 0, "0|3|4", "Game's own|Far|Farthest", "0", "Grass beyond the cells the game has loaded. Needs f4rhi_grass.bin beside the game; loads nothing else there."),
-        F4OPT("F4RHI_AIR", "Ground fog", "Water and fog", SLIDER, LIVE, 0, 3, 0.25, "", "", "0", "Fog that lies near the ground, drifts, and is lit by the sun only where the sun reaches it. 0 is off; 1 is as thick as the weather's own fog. Needs God rays."),
+        F4OPT("F4RHI_FOG_STYLE", "Fog and sunbeams", "Water and fog", CHOICE, LIVE, 0, 0, 0, "0|1", "Soft beams|Clear air", "0", "Soft beams: sunbeams in a thin ground fog, as the rows Ground fog, Fog amount and Sunbeam colour set them. Clear air: the look of version 1.0, no ground fog; those three rows then rest."),
+        F4OPT("F4RHI_SMOKE", "Volumetric smoke", "Water and fog", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "Smoke and steam as a volume with ray-traced sunlight and firelight in it, instead of flat pictures. Needs ray-traced indirect light."),
+        F4OPT("F4RHI_AIR", "Ground fog", "Water and fog", SLIDER, LIVE, 0, 3, 0.25, "", "", "0", "Fog that lies near the ground, drifts, and is lit by the sun only where the sun reaches it. 0 is off; 1 is about the street haze of the original game. Below 1 the sunbeams in it stay as strong. Needs God rays."),
+        F4OPT("F4RHI_AIR_WARM", "Sunbeam colour", "Water and fog", CHOICE, LIVE, 0, 0, 0, "0|0.5|1", "White|Half amber|Amber", "0", "Colour of the sunbeams in the ground fog when you look toward the sun. Amber is close to the original game's; just as bright. Needs Ground fog."),
         F4OPT("F4RHI_FOV_FIRST", "First-person FOV (70 to 130)", "Camera", SLIDER, LIVE, 70, 130, 1, "", "", "", "Field of view of the world in first person, in degrees. Not set: the game's own (fDefault1stPersonFOV)."),
         F4OPT("F4RHI_FOV_HANDS", "Hands and weapon FOV (70 to 130)", "Camera", SLIDER, LIVE, 70, 130, 1, "", "", "", "Field of view the hands and the weapon are drawn with. Larger makes them smaller. Not set: what the save holds."),
         F4OPT("F4RHI_FOV_THIRD", "Third-person FOV (70 to 130)", "Camera", SLIDER, LIVE, 70, 130, 1, "", "", "", "The view in third person, in degrees. Not set: the game's own (fDefaultWorldFOV)."),

@@ -20,6 +20,10 @@
 //   hitch_test stress [-n 6000] [-volatile 3000] [-frames 1500]  a second thread destroys geometries no view registers, overwrites
 //                                                                their memory and makes them again, as fast as it can, while the
 //                                                                frames run: no read of ours may land in a destroyed one (hitch-s1b)
+//   hitch_test notes                                             registrations noted now and looked at later (F4RHI_SCENEDEFER): the
+//                                                                geometry destroyed, or made again at its address, in every order round
+//                                                                the scan that takes the list of the destroyed; no old note may be read,
+//                                                                no new one may be lost
 //   hitch_test moved  [-n 4000] [-frames 300]                    the padding floats of every world transform rewritten each frame:
 //                                                                instances dropped as "moved" (F4RHI_MOVEDTOL)
 //   hitch_test hold   [-new 12000]                               the new cell built behind the loading screen (F4RHI_LOADHOLD)
@@ -395,6 +399,21 @@ int main(int argc, char** argv)
             g[5] ? "on" : "OFF", frames, ctx.cycles, g[0], g[1], g[2], topMin, topMax, all.Max(), all.Pct(0.5), g[2] == 0 ? "PASS" : g[5] ? "FAILED" : "faults, as expected without the guard");
         if (PrintChecks(phase)) return 1;
         if (g[2] && g[5]) return 1;
+    }
+    else if (!strcmp(phase, "notes")) {
+        for (int i = 0; i < 400; ++i) MakeObj(3000, false, true);
+        const int took = Settle(0xffffffffu, 200, &frame);
+        // n noted, d destroyed and written over, b made again there, t the feed's scan, T the same without the feed, x thrown away at a present, r the notes gone through; how many notes may be read
+        static const struct { const char* steps; int read; } cases[] = { { "nr", 1 }, { "ntr", 1 }, { "ndr", 0 }, { "ndtr", 0 }, { "ndTr", 0 }, { "ndttr", 0 }, { "ndbr", 0 }, { "ndbtr", 0 }, { "ndbTr", 0 }, { "ndtbr", 0 }, { "ndtbtr", 0 }, { "ndtbdr", 0 }, { "ndtbdtr", 0 },
+            { "ndbnr", 1 }, { "ndbntr", 1 }, { "ndbnTr", 1 }, { "ndtbnr", 1 }, { "ndTbnr", 1 }, { "ndtbntr", 1 }, { "nndtbnnr", 2 }, { "ndtbndbnr", 1 }, { "ndtbndtbntr", 1 }, { "ndtxbnr", 1 }, { "ndtrbnr", 1 }, { "ndbnrnr", 2 } };
+        int bad = 0; std::string wrong;
+        for (const auto& c : cases) {
+            const size_t k = MakeObj(3000, false, true); g_objs[k].inView = g_objs[k].moving = false; char keep[0x190]; memcpy(keep, g_objs[k].geo, sizeof keep); void* q[2] = { g_objs[k].geo, keep };
+            const int got = F_Test(22, (void*)c.steps, q); if (got != c.read) { ++bad; char t[80]; sprintf(t, " %s: %s%d instead of %d;", c.steps, got == -2 ? "A READ FAULTED, " : got == -1 ? "not on, " : "", got, c.read); wrong += t; } if (g_objs[k].geo[8] == (char)0xff) g_objs[k].alive = false;
+            Frame(frame++); RegisterViews(frame); Build(); PresentMs(); Pump();
+        }
+        printf("RESULT notes: %zu orders of noting, destroying, making again, the scan and the reading, after %d frames: %d wrong%s%s -> %s\n", std::size(cases), took, bad, bad ? ":" : "", wrong.c_str(), bad ? "FAILED" : "PASS");
+        if (PrintChecks(phase) || bad) return 1;
     }
     else if (!strcmp(phase, "moved")) {
         const int n = ArgInt(argc, argv, "-n", 4000), frames = ArgInt(argc, argv, "-frames", 300);

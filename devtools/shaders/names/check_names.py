@@ -36,7 +36,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
-LOCAL = os.path.join(ROOT, ".local", "shaders")
+LOCAL = os.environ.get("F4SHADER_WORK") or os.path.join(ROOT, ".local", "shaders")
 FAMILIES = ["DFLight", "DFComposite", "DFTiledLighting", "DFPrepass", "Utility", "Lighting"]
 COMPS = "xyzw"
 TYPE_ROWS = {"float": 1, "float2": 1, "float3": 1, "float4": 1, "float3x4": 3, "float4x4": 4, "float4x3": 3,

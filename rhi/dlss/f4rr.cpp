@@ -172,7 +172,7 @@ NVSDK_NGX_Result Rr::Evaluate(ID3D12GraphicsCommandList* list, const f4dlss::Inp
     const D3D12_RESOURCE_STATES kRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, kWrite = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
     if (!in.color || !in.output || in.baseX || in.baseY) return NVSDK_NGX_Result_FAIL_InvalidParameter;
     if (!Texture(linear_, in.renderW, in.renderH, DXGI_FORMAT_R16G16B16A16_FLOAT, "linear colour") || !Texture(linearOut_, in.outW, in.outH, DXGI_FORMAT_R16G16B16A16_FLOAT, "linear output")) return NVSDK_NGX_Result_FAIL_OutOfGPUMemory;
-    GuideCb c = {}; c.headroom = in.rrHeadroom; if (in.rrKnee >= 0) { c.pad0[0] = in.rrKnee; c.pad0[1] = 1; } c.pad0[2] = in.depth ? in.rrFirefly : 0; c.flags = 4; c.size[0] = (float)in.renderW; c.size[1] = (float)in.renderH; c.invSize[0] = 1.0f / c.size[0]; c.invSize[1] = 1.0f / c.size[1];
+    GuideCb c = {}; c.headroom = in.rrHeadroom; if (in.rrKnee >= 0) { c.pad0[0] = in.rrKnee; c.pad0[1] = 1; } c.pad0[2] = in.depth ? in.rrFirefly : 0; const UINT hue = in.rrHue > 0 ? 32u | (UINT)((1 - (in.rrHue < 1 ? in.rrHue : 1)) * 255 + 0.5f) << 24 : 0u; c.flags = 4 | hue; c.size[0] = (float)in.renderW; c.size[1] = (float)in.renderH; c.invSize[0] = 1.0f / c.size[0]; c.invSize[1] = 1.0f / c.size[1];
     { ID3D12Resource* srv[kSrvs] = { in.color, nullptr, nullptr, c.pad0[2] > 0 ? in.depth : nullptr }; const DXGI_FORMAT f[kSrvs] = { ReadFormat(in.color->GetDesc().Format, false), DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN, in.depth ? ReadFormat(in.depth->GetDesc().Format, false) : DXGI_FORMAT_UNKNOWN }; ID3D12Resource* uav[kUavs] = { linear_.Get() };   // (the depth only for the firefly limit: it leaves the sky alone)
       Barrier(list, linear_.Get(), kRead, kWrite); Pass(list, srv, f, uav, &c, in.renderW, in.renderH); Barrier(list, linear_.Get(), kWrite, kRead); }
     f4dlss::Inputs x = in; x.color = linear_.Get(); x.output = linearOut_.Get(); x.hdr = true;
@@ -181,7 +181,8 @@ NVSDK_NGX_Result Rr::Evaluate(ID3D12GraphicsCommandList* list, const f4dlss::Inp
     const NVSDK_NGX_Result r = NGX_D3D12_EVALUATE_DLSSD_EXT(list, handle_, params_, &e);
     Barrier(list, linearOut_.Get(), kWrite, kRead);
     if (NVSDK_NGX_FAILED(r)) return r;
-    c.flags = 8; c.size[0] = (float)in.outW; c.size[1] = (float)in.outH; c.invSize[0] = 1.0f / c.size[0]; c.invSize[1] = 1.0f / c.size[1];
+    c.flags = 8 | hue; c.size[0] = (float)in.outW; c.size[1] = (float)in.outH; c.invSize[0] = 1.0f / c.size[0]; c.invSize[1] = 1.0f / c.size[1];
+    if (in.dither >= 0) { c.cameraPos[0] = in.dither; c.cameraPos[1] = in.output->GetDesc().Format == DXGI_FORMAT_R11G11B10_FLOAT ? 1.0f : 0.0f; phase_ = (phase_ + 159) & 255; c.cameraPos[2] = phase_ / 256.0f; }
     { ID3D12Resource* srv[kSrvs] = { linearOut_.Get() }; const DXGI_FORMAT f[kSrvs] = { DXGI_FORMAT_R16G16B16A16_FLOAT }; ID3D12Resource* uav[kUavs] = { in.output };
       Pass(list, srv, f, uav, &c, in.outW, in.outH); }
     return r;

@@ -45,10 +45,10 @@ struct Size {
     ComPtr<ID3D12Resource> depth, normal, motion, albedo, material, color, colorLdr, lit;
     NVSDK_NGX_Handle* sr = nullptr; f4dlss::FeatureKey srKey = {}; f4rr::Rr rr;
 };
-struct Mode { const char* name; bool denoise, white, giFull, rayReconstruction, toneMapFirst, inverse; UINT spp = 1, giSplit = 0; };   // toneMapFirst: the colour goes through the display transform into an R11G11B10 texture first, as the game's does before its present hook; inverse: and f4rr takes it to linear light and back around the model (Inputs::rrLinearize), which is what the game's hook uses
+struct Mode { const char* name; bool denoise, white, giFull, rayReconstruction, toneMapFirst, inverse; UINT spp = 1, giSplit = 0; bool hue = false; };   // hue: F4RHI_DLSS_RR_HUE. toneMapFirst: the colour goes through the display transform into an R11G11B10 texture first, as the game's does before its present hook; inverse: and f4rr takes it to linear light and back around the model (Inputs::rrLinearize), which is what the game's hook uses
 static const Mode kOwnSr = { "own denoiser + SR", true, false, false, false, false, false }, kRawSr = { "raw + SR", false, true, true, false, false, false },
                   kRr = { "RR", false, true, true, true, false, false }, kRrHalf = { "RR, half-res GI", false, true, false, true, false, false },
-                  kRrLdr = { "RR after tone mapping", false, true, true, true, true, false }, kRrInv = { "RR, tone map undone", false, true, true, true, true, true };
+                  kRrLdr = { "RR after tone mapping", false, true, true, true, true, false }, kRrInv = { "RR, tone map undone", false, true, true, true, true, true }, kRrHue = { "RR, undone, one factor", false, true, true, true, true, true, 1, 0, true };
 
 static bool gDark = false;   // -specks: no sun, 3 % of the sky, the glowing box the only light worth the name, the game's clamp of 8 (a dark room lit by rare bright samples)
 static float gSplitK = -1; static int gSplitRank = -1, gSplitWhere = -1;   // -specks -k K -rank R: the split's two numbers, for trying others than the defaults of rtp::Settings
@@ -116,7 +116,7 @@ static void Trace(Size& s, const Camera& cam, const Camera& prev, float sx, floa
 static bool Upscale(Size& s, const Camera& cam, float sx, float sy, const Mode& m, bool reset)
 {
     const bool display = m.toneMapFirst;   // the upscaler is handed display-referred colour (and f4rr undoes that around the model when asked: rrLinearize, as in the game)
-    f4dlss::Inputs in; in.rrLinearize = m.inverse; in.color = display ? s.colorLdr.Get() : s.color.Get(); in.depth = s.depth.Get(); in.motion = s.motion.Get(); in.output = outTex.Get();
+    f4dlss::Inputs in; in.rrLinearize = m.inverse; in.rrHue = m.hue; in.color = display ? s.colorLdr.Get() : s.color.Get(); in.depth = s.depth.Get(); in.motion = s.motion.Get(); in.output = outTex.Get();
     in.renderW = s.w; in.renderH = s.h; in.outW = kOutW; in.outH = kOutH; in.jitterX = jitterSign * sx; in.jitterY = jitterSign * sy;
     in.mvScaleX = (float)s.w; in.mvScaleY = (float)s.h; in.reset = reset; in.hdr = !display; in.mvAtOutputSize = false;
     NVSDK_NGX_Result r;
@@ -360,11 +360,11 @@ int main(int argc, char** argv)
       Expect(std::fabs(err[0] - err[1]) > 0.02 * (std::min)(err[0], err[1]), "the two jitter signs can be told apart on edges (%.3f against %.3f); used from here on: %+.0f", err[0], err[1], jitterSign); }
 
     // ---- the pipelines -----------------------------------------------------------------------------------------------
-    enum { kModes = 6 }; struct Row { const char* size; const Mode* m; Result r; }; std::vector<Row> rows;
+    enum { kModes = 7 }; struct Row { const char* size; const Mode* m; Result r; }; std::vector<Row> rows;
     Size* sizes[2] = { &quality, &native }; const char* sizeNames[2] = { "2560x1440 -> 3840x2160", "3840x2160 -> 3840x2160" };
     for (int si = 0; si < 2; ++si) {
         printf("\n%s\n", sizeNames[si]);
-        const Mode* modes[kModes] = { &kOwnSr, &kRawSr, &kRr, &kRrHalf, &kRrLdr, &kRrInv };
+        const Mode* modes[kModes] = { &kOwnSr, &kRawSr, &kRr, &kRrHalf, &kRrLdr, &kRrInv, &kRrHue };
         for (int mi = 0; mi < kModes; ++mi) { char tag[64]; snprintf(tag, sizeof tag, "%s_%d", si ? "native" : "quality", mi);
             Row row = { sizeNames[si], modes[mi], RunMode(*sizes[si], *modes[mi], ref, out, tag, quick) };
             Expect(row.r.ok, "%s, %s: every evaluate succeeded", sizeNames[si], modes[mi]->name); rows.push_back(row); }

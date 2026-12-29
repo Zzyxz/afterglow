@@ -47,6 +47,7 @@
 #include <deque>
 #include <condition_variable>
 #include <unordered_set>
+static void SpaceNote(UINT64 frame);   // (f4rhi.cpp)
 namespace scenejobs {
 
 static bool g_loadPump = false, g_loadNoFeed = false; static double g_loadPumpMs = 0;   // hitch\load_hold.inl: this build runs behind the loading screen
@@ -77,6 +78,10 @@ static bool BlasBatch() { static const bool v = Opt("F4RHI_BLASBATCH", 1) >= 1; 
 static bool BlasNear() { static const bool v = Opt("F4RHI_BLASNEAR", 1) >= 1; return v; }
 static bool PrepOn() { static const bool v = Opt("F4RHI_SCENEPREP", 1) >= 1; return v; }
 static double SweepMs() { static const double v = [] { double b = Opt("F4RHI_SWEEPMS", 0.5); return b > 0 && b < 1000 ? b : 0; }(); return v; }
+// F4RHI_READMS=<ms> (1): the read-backs of one frame, new copies and finished ones, stop after this long; never before two
+// copies and one finished one. 0: twelve new ones a frame with a buffer made for each, as before 2026-12-27.
+static double ReadMs() { static const double v = [] { double b = Opt("F4RHI_READMS", 1.0); return b > 0 && b < 1000 ? b : 0; }(); return v; }
+static bool OneCopyAFrame() { return ReadMs() > 0 && !g_loadPump; }   // (sun\lodcasters.inl)
 static bool ReadAsync() { static const bool v = Opt("F4RHI_READASYNC", 1) >= 1; return v; }
 static int StaticCheck() { static const int v = [] { double n = Opt("F4RHI_STATICCHECK", 0); return n < 2 ? 1 : n > 64 ? 64 : (int)n; }(); return v; }
 static bool CasterCull() { static const bool v = Opt("F4RHI_CASTERCULL", 0) >= 1; return v; }
@@ -94,12 +99,31 @@ static void PoolRest() { g_pool.Rest(); }
 
 // ---- the caster feed on a thread of its own ---------------------------------------------------------------------------
 // lock: the instance table (scene.instances) and the feed's own state, between the frame thread and the feed's thread.
+// F4RHI_SCENEEARLY=1 (default; 0: as before; read again every 30 frames): once the frame's registrations are in (the first draw
+// packets after them, F4RHI_GeoBegin), the feed's thread applies them and walks the instance table with the pool, while the
+// main thread records the depth pass. RayViewBuild takes the result instead of doing it, and only goes over the parts again
+// that something has changed since (a registration that came later, a mesh whose structure was built in between).
+static bool EarlyOn()   // main thread
+{
+    static bool on = true; static UINT64 readAt = ~0ull; if (readAt == ~0ull || scene.frame - readAt >= 30) { readAt = scene.frame; on = !EnvIs("F4RHI_SCENEEARLY", "0"); } return on;
+}
+static std::atomic<bool> g_deferOn{ false };   // F4RHI_SCENEDEFER (further down); set at the present
+static void RegDrop();
+#pragma comment(lib, "synchronization.lib")   // WaitOnAddress, WakeByAddressAll
+static void EarlyWalk(); static void FedRun(); static void FedStop();   // (below, after the walk itself)
 struct SceneFeed {
     SRWLOCK lock = SRWLOCK_INIT; HANDLE tick = nullptr, thread = nullptr; std::atomic<DWORD> id{ 0 };
-    std::atomic<int> armed{ 0 }, stop{ 0 }, wanted{ 0 }, ran{ 0 };   // armed: the next registration starts the scan; stop: the frame thread is building; wanted: it wants the table now; ran: this frame's scan took place on the thread
+    std::atomic<int> armed{ 0 }, stop{ 0 }, wanted{ 0 }, ran{ 0 }, scan{ 0 }, mayAsk{ 0 }, asked{ 0 }, walking{ 0 };   // scan: the tick is for a scan; mayAsk: F4RHI_GeoBegin may ask for the early walk; asked: it has; walking: it is under way; armed: the next registration starts the scan; stop: the frame thread is building; wanted: it wants the table now; ran: this frame's scan took place on the thread
+    std::atomic<double> begun{ 0 }; long lateNone = 0; double lateGap = 0, lateMs = 0, lateSum = 0; std::atomic<long> wakes{ 0 }, wakesLong{ 0 }, wakesBusy{ 0 }; std::atomic<double> wakeSum{ 0 }, wakeWorst{ 0 }; std::atomic<long> naps{ 0 }; std::atomic<double> napSum{ 0 }, napWorst{ 0 };   // F4RHI_FEEDLATE's line: when the frame's first registration came; of the builds that came before the feed's thread: how many had no registration at all, the time from the first one to the build, the scan's cost to the frame thread
     std::atomic<long> runs{ 0 }, cut{ 0 }, onFrameThread{ 0 }, timeouts{ 0 };   // hitch-s1c: timeouts: waits for the table given up
 };
-static SceneFeed g_feed;
+static SceneFeed g_feed; static_assert(sizeof g_feed.wanted == sizeof(int), "waited on by its address");
+// test ("feedtrace" in F4RHI_CONSOLE): what the feed's thread and the frame thread did, in order, over a few frames
+struct FeedMarkEntry { double at; const char* what; DWORD thread; };
+static FeedMarkEntry g_feedMarks[600]; static std::atomic<int> g_feedMarkCount{ 1 << 20 };
+static inline void FeedMark(const char* what) { if (g_feedMarkCount.load(std::memory_order_relaxed) >= 600) return; const int k = g_feedMarkCount.fetch_add(1); if (k < 600) g_feedMarks[k] = { NowMs(), what, GetCurrentThreadId() }; }
+static void FeedTraceTick() { static bool said = true; const int n = g_feedMarkCount.load(); if (n < 600) { said = false; return; } if (said) return; said = true; double t = g_feedMarks[0].at; for (int k = 0; k < 600; ++k) { Log("feedtrace %8.3f +%.3f [%lu] %s", g_feedMarks[k].at - g_feedMarks[0].at, g_feedMarks[k].at - t, g_feedMarks[k].thread, g_feedMarks[k].what); t = g_feedMarks[k].at; } }
+static inline void FeedGiven() { g_feed.wanted.store(0); WakeByAddressAll(&g_feed.wanted); }   // the frame thread has the table (or gave up): FeedBreath may ask for it again
 // hitch-s1c: the table's lock for a thread that must not wait for good: tried, then yields, then 1 ms sleeps, for at most
 // `ms`. False: the feed's thread has not let go (it is held up inside a geometry's read or a pool pass); the caller
 // goes on without the table (the frame keeps the last scene) and a line is logged.
@@ -121,9 +145,12 @@ static DWORD WINAPI FeedThread(void*)
 {
     g_feed.id = GetCurrentThreadId();
     for (;;) {
-        WaitForSingleObject(g_feed.tick, INFINITE);
+        FeedMark("feed: waits"); WaitForSingleObject(g_feed.tick, INFINITE); FeedMark("feed: wakes"); const double begun = g_feed.begun.load(std::memory_order_relaxed), woke = begun > 0 && g_feed.scan.load(std::memory_order_relaxed) ? NowMs() - begun : -1;
         AcquireSRWLockExclusive(&g_feed.lock);
-        if (!g_feed.stop.load()) { g_feed.ran = 1; CasterFeed(); ++g_feed.runs; if (g_feed.stop.load()) ++g_feed.cut; }   // (woken too late, the build already under way: the frame thread does this frame's scan itself)
+        if (woke >= 0) { ++g_feed.wakes; g_feed.wakeSum.store(g_feed.wakeSum.load() + woke); if (woke > g_feed.wakeWorst.load()) g_feed.wakeWorst.store(woke); if (woke > 0.3) ++g_feed.wakesLong; if (NowMs() - begun - woke > 0.1) ++g_feed.wakesBusy; }
+        if (!g_feed.stop.load() && g_feed.scan.exchange(0)) { g_feed.ran = 1; FeedMark("feed: scan"); CasterFeed(); FeedMark(g_feed.stop.load() ? "feed: scan stopped" : g_feed.asked.load() ? "feed: scan left for the walk" : "feed: scan done"); ++g_feed.runs; if (g_feed.stop.load() || g_feed.asked.load()) ++g_feed.cut; }   // (woken too late, the build already under way: the frame thread does this frame's scan itself)
+        if (g_feed.asked.exchange(0) && !g_feed.stop.load() && g_feed.ran.load()) { g_feed.walking.store(1); FeedMark("feed: early walk"); EarlyWalk(); FeedMark("feed: early walk done"); g_feed.walking.store(0); if (!g_feed.stop.load()) CasterFeed(true); }   // F4RHI_SCENEEARLY
+        FedRun();   // F4RHI_FEEDLATE
         ReleaseSRWLockExclusive(&g_feed.lock);
     }
 }
@@ -135,18 +162,26 @@ static void FeedArm()
     // hitch-s1b: the present ends the feed's window. A frame without a scene build (nothing stopped the scan) would let it
     // read the scene graph while the game's update changes it: the scan is told to stop and waited for (it lets go between
     // two geometries; a read-ahead run in flight is a fraction of a millisecond).
+    FedStop();
     if (g_feed.ran.load(std::memory_order_relaxed) || !g_feed.stop.load(std::memory_order_relaxed)) {
-        g_feed.armed.store(0); g_feed.stop.store(1); g_feed.wanted.store(1);
+        g_feed.armed.store(0); g_feed.mayAsk.store(0); g_feed.stop.store(1); g_feed.wanted.store(1);
         const bool got = FeedLockFor(2000, "the present");   // hitch-s1c: was a wait without end
-        g_feed.wanted.store(0); if (got) ReleaseSRWLockExclusive(&g_feed.lock);
+        FeedGiven(); if (got) { RegDrop(); ReleaseSRWLockExclusive(&g_feed.lock); }
     }
-    g_feed.armed.store(1, std::memory_order_release);
+    { static UINT64 readAt = ~0ull; static bool on = false; if (readAt == ~0ull || scene.frame - readAt >= 30) { readAt = scene.frame; on = !EnvIs("F4RHI_SCENEDEFER", "0") && Helpers() > 0 && LifeGuardOn(); } g_deferOn.store(on && EarlyOn() && scene.on.load(std::memory_order_relaxed)); }
+    FeedMark("present: armed"); FeedTraceTick(); g_feed.armed.store(1, std::memory_order_release);
 }
 // F4RHI_Geometry, any thread: one load when not armed.
 static inline void FeedFirstRegistration()
 {
     if (!g_feed.armed.load(std::memory_order_relaxed) || !g_feed.armed.exchange(0)) return;
-    g_feed.stop.store(0); SetEvent(g_feed.tick);
+    FeedMark("first registration"); g_feed.begun.store(NowMs(), std::memory_order_relaxed); g_feed.asked.store(0); g_feed.scan.store(1); g_feed.stop.store(0); g_feed.mayAsk.store(1, std::memory_order_release); SetEvent(g_feed.tick);
+}
+// F4RHI_GeoBegin, main thread: one load unless the frame's registrations have just begun. Should some come after this, the build finds them.
+static inline void EarlyAsk()
+{
+    if (!g_feed.mayAsk.load(std::memory_order_relaxed) || !g_feed.mayAsk.exchange(0)) return;
+    if (EarlyOn() && Helpers() > 0) { FeedMark("early walk asked"); g_feed.asked.store(1); SetEvent(g_feed.tick); }
 }
 static bool FeedOnOwnThread() { return GetCurrentThreadId() == g_feed.id.load(std::memory_order_relaxed); }
 // Called by the feed's loops (sun\casters.inl) between two geometries: the table is handed to the frame thread when it
@@ -157,10 +192,15 @@ static bool FeedBreath()
     if (g_feed.wanted.load(std::memory_order_acquire)) {
         ReleaseSRWLockExclusive(&g_feed.lock);
         const ULONGLONG t0 = GetTickCount64();   // hitch-s1c: the frame thread takes the lock and clears `wanted` in microseconds; should it not, the lock itself is waited for (a wait, not a spin)
-        for (int n = 0; g_feed.wanted.load(std::memory_order_acquire); ++n) { if (n < 256) SwitchToThread(); else { Sleep(1); if (GetTickCount64() - t0 > 2000) break; } }
+        bool napped = false; const double nap0 = NowMs();
+        for (int n = 0; g_feed.wanted.load(std::memory_order_acquire); ++n) {
+            if (n < 256) { SwitchToThread(); continue; }
+            napped = true; int one = 1; WaitOnAddress(&g_feed.wanted, &one, sizeof one, 100);   // (FeedGiven wakes it. A Sleep(1) here lasted up to 15 ms, the system's timer step, and the thread missed the next frame or two)
+            if (GetTickCount64() - t0 > 2000) break; }
+        if (napped) { ++g_feed.naps; const double took = NowMs() - nap0; g_feed.napSum.store(g_feed.napSum.load() + took); if (took > g_feed.napWorst.load()) g_feed.napWorst.store(took); }
         AcquireSRWLockExclusive(&g_feed.lock);
     }
-    return g_feed.stop.load(std::memory_order_acquire) != 0;
+    return g_feed.stop.load(std::memory_order_acquire) != 0 || g_feed.asked.load(std::memory_order_relaxed) != 0;
 }
 // RayViewBuild: the instance table is the frame thread's from here until Release. ScanHere: the scan did not run on its
 // thread this frame, the frame thread has to.
@@ -168,14 +208,17 @@ struct TableHold {
     bool on, scanHere = true, got = true;   // hitch-s1c: got false: the feed's thread did not let go within 2 s, the caller builds nothing this frame
     explicit TableHold(bool mayGiveUp = false) : on(FeedThreadOn() && g_feed.thread)
     {
-        if (!on) return;
-        g_feed.armed.store(0); g_feed.stop.store(1); g_feed.wanted.store(1);
+        if (!on) return; FeedMark("build: wants the table");
+        g_feed.armed.store(0); g_feed.mayAsk.store(0); g_feed.stop.store(1); g_feed.wanted.store(1);
         if (!TryAcquireSRWLockExclusive(&g_feed.lock)) { hitch::Scope w(hitch::kLockScene);
+            // F4RHI_SCENEEARLY: the walk (or a read-ahead of the scan) is not through yet: this thread takes chunks of it too
+            bool have = false; for (int n = 0; !have && (n < 2000 || (n < 200000 && g_feed.walking.load(std::memory_order_acquire))); ++n) { g_pool.Work(); have = TryAcquireSRWLockExclusive(&g_feed.lock) != 0; if (!have) YieldProcessor(); }
+            if (have) {} else
             if (!mayGiveUp) AcquireSRWLockExclusive(&g_feed.lock);
-            else if (!FeedLockFor(2000, "the scene build")) { g_feed.wanted.store(0); got = false; on = false; return; } }
-        g_feed.wanted.store(0); scanHere = !g_feed.ran.exchange(0); if (scanHere) ++g_feed.onFrameThread;
+            else if (!FeedLockFor(2000, "the scene build")) { FeedGiven(); got = false; on = false; return; } }
+        FeedGiven(); scanHere = !g_feed.ran.exchange(0); const double begun = g_feed.begun.exchange(0, std::memory_order_relaxed); FeedMark(scanHere ? "build: has it, SCANS ITSELF" : "build: has it"); if (scanHere) { ++g_feed.onFrameThread; if (begun > 0) g_feed.lateGap += NowMs() - begun; else ++g_feed.lateNone; }
     }
-    void Release() { if (on) { ReleaseSRWLockExclusive(&g_feed.lock); on = false; } }
+    void Release() { if (on) { FeedMark("build: lets the table go"); ReleaseSRWLockExclusive(&g_feed.lock); on = false; } }
     ~TableHold() { Release(); }
 };
 
@@ -274,66 +317,94 @@ static void MeshBound(const MeshCpu& m, float* out)
 // THE RULES HERE ARE A COPY of RayViewBuild's two loops ("kept a few frames ..." and "this frame's instances -> the
 // top-level structure"): a change to either there has to be made here as well. F4RHI_HitchTest op 3 compares the two
 // paths' output record by record (rhi\hitch\test).
+// F4RHI_BLINKLOG=1 (a diagnostic, off): every object that leaves the top-level structure and is back in it within 600 frames, i.e. whose
+// shadow, reflection and bounced light go out and come on again. An object is known by its place and vertex count, so one that the game
+// made anew at the same place counts too. f4rhi_blink.csv: the second of the played walk, frames away, why it left, how far, how large.
+static bool BlinkOn() { static const bool v = EnvIs("F4RHI_BLINKLOG", "1"); return v; }
+static const char* const kBlinkWhy[12] = { "in", "beyond range", "destroyed", "detached", "hidden", "another mesh", "moved", "never kept", "no depth hint", "bad transform", "no structure", "culled" };
+struct BlinkSee { UINT64 key; const void* g; float at[3], radius; UINT vertices; unsigned char why; bool caster; };
+static void BlinkAdd(std::vector<BlinkSee>& v, const void* g0, const SceneInstance& i, int why)
+{
+    BlinkSee b; b.g = g0; memcpy(b.at, &i.xf[12], 12); b.radius = i.radius; b.vertices = i.key.vertices; b.why = (unsigned char)why; b.caster = i.caster;
+    UINT64 h = 1469598103934665603ull; for (int k = 0; k < 3; ++k) h = (h ^ (UINT)(int)floorf(b.at[k] + 0.5f)) * 1099511628211ull; b.key = (h ^ b.vertices) * 1099511628211ull; v.push_back(b);
+}
+static void BlinkMerge(const std::vector<BlinkSee>& v)   // frame thread, the instance table held
+{
+    struct Rec { UINT64 in = 0; unsigned char why = 0; }; static std::unordered_map<UINT64, Rec> seen; static FILE* f = nullptr; static long back = 0, byWhy[12] = {}, byGap[5] = {};
+    if (!f && !fopen_s(&f, "f4rhi_blink.csv", "wb") && f) fprintf(f, "second,frame,away,why,distance,radius,caster,vertices,x,y,z,name\n");
+    LifeRead life; const UINT64 now = scene.frame;
+    for (const BlinkSee& b : v) { if (!b.why) continue; auto it = seen.find(b.key); if (it != seen.end() && it->second.in != now) it->second.why = b.why; }
+    for (const BlinkSee& b : v) { if (b.why) continue; Rec& r = seen[b.key];
+        if (r.in && r.in + 1 < now && r.in + 600 >= now) { const UINT64 away = now - r.in - 1; ++back; ++byWhy[r.why]; ++byGap[away <= 2 ? 0 : away <= 8 ? 1 : away <= 30 ? 2 : away <= 120 ? 3 : 4];
+            if (f) { char name[48] = ""; if (!LifeDead(b.g)) ReadName(static_cast<const char*>(b.g), name, sizeof name); for (char* c = name; *c; ++c) if (*c == ',') *c = ';'; const float d[3] = { b.at[0] - g_cameraPos[0], b.at[1] - g_cameraPos[1], b.at[2] - g_cameraPos[2] };
+                fprintf(f, "%.3f,%llu,%llu,%s,%.0f,%.0f,%d,%u,%.0f,%.0f,%.0f,%s\n", g_pathSecond, now, away, kBlinkWhy[r.why], sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]), b.radius, b.caster ? 1 : 0, b.vertices, b.at[0], b.at[1], b.at[2], name); } }
+        r.in = now; r.why = 0; }
+    if (now % 600 == 0) { if (f) fflush(f); for (auto it = seen.begin(); it != seen.end();) if (it->second.in + 600 < now) it = seen.erase(it); else ++it; char s[400]; int n = 0; for (int k = 0; k < 12; ++k) if (byWhy[k]) n += snprintf(s + n, sizeof s - n, " %s %ld", k ? kBlinkWhy[k] : "gone from the table", byWhy[k]);
+        Log("blink log: %ld objects left the ray scene and came back (away 1-2 frames %ld, 3-8 %ld, 9-30 %ld, 31-120 %ld, longer %ld);%s", back, byGap[0], byGap[1], byGap[2], byGap[3], byGap[4], n ? s : ""); back = 0; memset(byWhy, 0, sizeof byWhy); memset(byGap, 0, sizeof byGap); }
+}
 struct FillOut {
+    std::vector<BlinkSee> see;   // F4RHI_BLINKLOG
     std::vector<const void*> drop; std::vector<D3D12_RAYTRACING_INSTANCE_DESC> desc; std::vector<rtp::Instance> rec; std::vector<UINT> info;
     long persisted = 0, cut = 0, glass = 0, emit = 0, table = 0, thin = 0, listed = 0, culled = 0, unchecked = 0; unsigned long long why[2][7] = {}; UINT base = 0;
+    std::vector<MeshKey> missed;   // instances whose mesh has no structure yet (F4RHI_SCENEEARLY)
     std::vector<EmissiveShape> glow;   // the kept instances that give off light (the light classes: f4rhi.cpp, lcls.glow)
 };
 struct FillJob {
     // a chunk is a run of the instance table's buckets (no list of the instances is made first)
-    size_t buckets = 0, perChunk = 1; std::vector<FillOut> out; const RayViewArgs* a = nullptr; bool persist = true, records = false, infos = false; float rtAlbedo = 0.5f, rtEmissive = 1; int chunk = 512, every = 1; CullView cull; bool geoCheck = true; int transmit = 0; float thinShare = 0;   // transmit, thinShare: F4RHI_RTTRANSMIT and its _STRENGTH, read on the frame thread
+    size_t buckets = 0, perChunk = 1; std::vector<FillOut> out; const RayViewArgs* a = nullptr; bool persist = true, records = false, infos = false; float rtAlbedo = 0.5f, rtEmissive = 1; int chunk = 512, every = 1; CullView cull; bool geoCheck = true; int transmit = 0; float thinShare = 0; UINT64 frame = 0; int chunks = 0; const RayViewArgs* late = nullptr; std::vector<int> again;   // transmit, thinShare: F4RHI_RTTRANSMIT and its _STRENGTH, read on the frame thread
 };
 static long long g_culled = 0, g_cullSeen = 0, g_unchecked = 0;
 static bool g_fillGlow = false; static float g_fillEmitMin = 0;   // the light classes are on: which kept instances glow (RayViewBuild's first loop collects the same); set by WalkAndFill before its chunks run
 static void FillChunk(int c, void* p)
 {
-    FillJob& j = *static_cast<FillJob*>(p); FillOut& o = j.out[c]; const RayViewArgs& a = *j.a;
+    FillJob& j = *static_cast<FillJob*>(p); FillOut& o = j.out[c]; const UINT64 frame = j.frame;   // the frame the scene is built for (frame; one more in the early walk)
     const size_t from = (size_t)c * j.perChunk, to = std::min(j.buckets, from + j.perChunk);
-    o.drop.clear(); o.desc.clear(); o.rec.clear(); o.info.clear(); o.glow.clear(); o.persisted = o.cut = o.glass = o.emit = o.table = o.thin = o.listed = o.culled = o.unchecked = 0; memset(o.why, 0, sizeof o.why);
-    LifeRead life;   // hitch-s1b: no geometry is destroyed while this chunk looks at it (sun\casters.inl, the invariant)
+    o.drop.clear(); o.desc.clear(); o.rec.clear(); o.info.clear(); o.glow.clear(); o.see.clear(); o.missed.clear(); const bool blink = BlinkOn(); o.persisted = o.cut = o.glass = o.emit = o.table = o.thin = o.listed = o.culled = o.unchecked = 0; memset(o.why, 0, sizeof o.why);
+    LifeHot life;   // hitch-s1b: no geometry is destroyed while this chunk looks at it (sun\casters.inl, the invariant)
     for (size_t bucket = from; bucket < to; ++bucket) for (auto at = scene.instances.begin(bucket), end = scene.instances.end(bucket); at != end; ++at) {
         const void* const geometry = at->first; const SceneInstance& i = at->second;
         // -- kept or dropped (RayViewBuild, first loop) --
-        bool keep = i.lastSeen + 4 >= scene.frame;
+        bool keep = i.lastSeen + 4 >= frame; int left = 7;
         if (!keep && j.persist && i.vtable) {
             float d[3] = { i.xf[12] - g_cameraPos[0], i.xf[13] - g_cameraPos[1], i.xf[14] - g_cameraPos[2] };
-            const float reach = i.caster ? cf.range : 6000.f;
+            const bool hold = SceneHold(i, frame); float reach = i.caster ? cf.range : 6000.f; if (hold && reach < kHoldReach) reach = kHoldReach;   // F4RHI_SCENEHOLD (f4rhi.cpp)
             const bool near_ = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < reach * reach;
-            const bool look = j.every <= 1 || (i.id + scene.frame) % (UINT64)j.every == 0;   // F4RHI_STATICCHECK: its turn?
-            int why = !near_ ? 1 : LifeDead(geometry) ? 2 /* hitch-s1b: destroyed, its event not read yet */ : look ? GeometryWhyNot(geometry, i.vtable, i.xf, i.key.shape) : 0; if (why == 0 || why == 6) { const int above = KeepAbove(geometry, i, scene.frame); if (above) why = above; }   // F4RHI_KEEPABOVE (f4rhi.cpp)
+            const bool look = j.every <= 1 || (i.id + frame) % (UINT64)j.every == 0;   // F4RHI_STATICCHECK: its turn?
+            int why = !near_ ? 1 : life.Dead(geometry) ? 2 /* hitch-s1b: destroyed, its event not read yet */ : look ? GeometryWhyNot(geometry, i.vtable, i.xf, i.key.shape) : 0; if (why == 0 || why == 6) { const int above = KeepAbove(geometry, i, frame); if (above && !(above == 4 && hold)) why = above; }   // F4RHI_KEEPABOVE (f4rhi.cpp)
             keep = why == 0 || (why == 6 && MovedKeep(geometry, at->second)); if (near_ && !look) ++o.unchecked;   // (MovedKeep: f4rhi.cpp; this chunk alone touches the bucket)
-            if (keep) ++o.persisted; else ++o.why[i.caster ? 1 : 0][why];
+            if (keep) ++o.persisted; else { ++o.why[i.caster ? 1 : 0][why]; left = why; }
         } else if (!keep) ++o.why[i.caster ? 1 : 0][0];
-        if (!keep) { o.drop.push_back(geometry); continue; }
+        if (!keep) { if (blink) BlinkAdd(o.see, geometry, i, left); o.drop.push_back(geometry); continue; }
         ++o.listed;
         if (SceneSkip(geometry, i)) continue;   // F4RHI_SCENE_SKIP (a diagnostic; nothing when unset)
         // (every kept instance, as RayViewBuild's first loop: before anything below leaves one out of the records. Only the
         // table's own copy is read, no game memory.)
         if (g_fillGlow && 0.2126f * i.emissive[0] + 0.7152f * i.emissive[1] + 0.0722f * i.emissive[2] > g_fillEmitMin) o.glow.push_back({ { i.xf[12], i.xf[13], i.xf[14] }, i.radius, geometry });
         // -- its records (RayViewBuild, second loop) --
-        if (scene.depthWritersOnly && !i.glass && !i.caster && !(i.hints & (3u << 25)) && !(i.depthHintAt && scene.frame + 1 - i.depthHintAt <= 8)) continue;
-        if (j.geoCheck && !XfSane(i.xf)) { ++g_geoRejected[3]; continue; }   // hitch-s1b: F4RHI_GEOCHECK, as RayViewBuild
+        if (scene.depthWritersOnly && !i.glass && !i.caster && !(i.hints & (3u << 25)) && !(i.depthHintAt && frame + 1 - i.depthHintAt <= 8)) { if (blink) BlinkAdd(o.see, geometry, i, 8); continue; }
+        if (j.geoCheck && !XfSane(i.xf)) { ++g_geoRejected[3]; if (blink) BlinkAdd(o.see, geometry, i, 9); continue; }   // hitch-s1b: F4RHI_GEOCHECK, as RayViewBuild
         auto it = scene.blas.find(i.key);
-        if (it == scene.blas.end()) continue;
-        it->second.lastSeen = scene.frame;   // (several threads may write the same number to the same mesh)
+        if (it == scene.blas.end()) { if (blink) BlinkAdd(o.see, geometry, i, 10); if (!j.a) o.missed.push_back(i.key); continue; }
+        it->second.lastSeen = frame;   // (several threads may write the same number to the same mesh)
         const float* xf = i.xf; float s = xf[15];
         D3D12_RAYTRACING_INSTANCE_DESC d = {};
         for (int r = 0; r < 3; ++r) {
             for (int cc = 0; cc < 3; ++cc) d.Transform[r][cc] = (scene.transposeRotation ? xf[cc * 4 + r] : xf[r * 4 + cc]) * s;
-            d.Transform[r][3] = xf[12 + r] - (scene.usePosAdjust ? a.posAdjust[r] : 0);
+            d.Transform[r][3] = xf[12 + r] - (j.a && scene.usePosAdjust ? j.a->posAdjust[r] : 0);   // (the early walk does not know this frame's PosAdjust yet: CopyChunk takes it off)
         }
         if (SunLineOn()) {   // F4RHI_SUNLINE_LOG=1 (a diagnostic; nothing when unset)
             static const float none[4] = { 0, 0, 0, 0 }; const bool has = it->second.bound[3] > 0; const float nb[4] = { 0, 0, 0, i.radius > 0 ? i.radius : 1e5f };   // (no bound of the mesh: the object's origin and radius; neither: taken as huge, so that it is listed)
             const float* b = has ? it->second.bound : nb; float wc[3]; float sc = 0; (void)none;
             for (int r = 0; r < 3; ++r) { wc[r] = d.Transform[r][0] * b[0] + d.Transform[r][1] * b[1] + d.Transform[r][2] * b[2] + d.Transform[r][3] - (scene.usePosAdjust ? 0 : g_cameraPos[r]); const float l = sqrtf(d.Transform[0][r] * d.Transform[0][r] + d.Transform[1][r] * d.Transform[1][r] + d.Transform[2][r] * d.Transform[2][r]); if (l > sc) sc = l; }
-            SunLineSee(geometry, i, scene.frame, a.toSun, wc, b[3] * sc, it->second.address, &d.Transform[0][0]);
+            SunLineSee(geometry, i, frame, j.a->toSun, wc, b[3] * sc, it->second.address, &d.Transform[0][0]);
         }
         if (j.cull.on && it->second.bound[3] > 0) {   // F4RHI_CASTERCULL: the mesh's bound through the instance's transform; the structure stays in use (lastSeen above) either way
             const float* b = it->second.bound; float wc[3]; float sc = 0;
             for (int r = 0; r < 3; ++r) { wc[r] = d.Transform[r][0] * b[0] + d.Transform[r][1] * b[1] + d.Transform[r][2] * b[2] + d.Transform[r][3]; const float l = sqrtf(d.Transform[0][r] * d.Transform[0][r] + d.Transform[1][r] * d.Transform[1][r] + d.Transform[2][r] * d.Transform[2][r]); if (l > sc) sc = l; }
-            if (!CullNeeded(j.cull, wc, b[3] * sc)) { ++o.culled; continue; }
+            if (!CullNeeded(j.cull, wc, b[3] * sc)) { ++o.culled; if (blink) BlinkAdd(o.see, geometry, i, 11); continue; }
         }
-        d.InstanceMask = !g_playerGeoms.empty() && g_playerGeoms.count(geometry) ? rtp::MASK_PLAYERBODY : g_pipTagNow && PipboyOwn(geometry, &i.xf[12]) ? rtp::MASK_PLAYER /* F4RHI_PIPBOYSHADOW, as RayViewBuild */ : !g_lodGeoms.empty() && g_lodGeoms.count(geometry) ? rtp::MASK_LOD : 0xff; d.InstanceID = i.id & 0xffffff; d.AccelerationStructure = it->second.address;   // (as RayViewBuild: the player's own body in first person)
+        if (blink) BlinkAdd(o.see, geometry, i, 0);
+        d.InstanceMask = !g_playerGeoms.empty() && g_playerGeoms.count(geometry) ? rtp::MASK_PLAYERBODY : g_pipTagNow && !life.Dead(geometry) && PipboyOwn(geometry, &i.xf[12]) ? rtp::MASK_PLAYER /* F4RHI_PIPBOYSHADOW, as RayViewBuild */ : !g_lodGeoms.empty() && g_lodGeoms.count(geometry) ? rtp::MASK_LOD : 0xff; d.InstanceID = i.id & 0xffffff; d.AccelerationStructure = it->second.address;   // (as RayViewBuild: the player's own body in first person)
         const bool lodCut = d.InstanceMask == rtp::MASK_LOD && i.alphaRef > 0;   // F4RHI_LODCASTERS_TREES=1 (as RayViewBuild): cut out by the LOD atlas copy, or not in the scene
         if (lodCut) { if (!j.records || !g_lodAlpha.ready.load(std::memory_order_relaxed) || it->second.attrBase == ~0u || !it->second.attrUv) { ++g_lodCutSkipped; continue; } d.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE; }
         const UINT tile = i.tile; UINT info[4] = {};
@@ -381,21 +452,166 @@ static void FillChunk(int c, void* p)
 static void CopyChunk(int c, void* p)
 {
     FillJob& j = *static_cast<FillJob*>(p); FillOut& o = j.out[c]; if (o.desc.empty()) return;
+    if (j.late && scene.usePosAdjust) for (D3D12_RAYTRACING_INSTANCE_DESC& d : o.desc) for (int r = 0; r < 3; ++r) d.Transform[r][3] -= j.late->posAdjust[r];   // F4RHI_SCENEEARLY: into the frame's camera-relative space
     memcpy(&scene.instanceAt[o.base], o.desc.data(), o.desc.size() * sizeof(D3D12_RAYTRACING_INSTANCE_DESC));
     if (j.records) memcpy(&scene.instAt[o.base], o.rec.data(), o.rec.size() * sizeof(rtp::Instance));
     if (j.infos) memcpy(scene.infoAt + (size_t)o.base * 4, o.info.data(), o.info.size() * 4);
 }
 // In place of RayViewBuild's two loops. Returns the number of records written; `listed` gets the instances kept. The
 // caller holds the instance table (TableHold) and has made the buffers large enough for every instance of the table.
-static UINT WalkAndFill(const RayViewArgs& a, float rtAlbedo, float rtEmissive, UINT* listed)
+// The colour of every surface without a texture in the rhi\rt passes' table (rt_next.md 4.2), and the scale of what surfaces give off at hits (0: nothing).
+static float RtAlbedo() { static const float v = [] { char e[32]; float f = GetEnvironmentVariableA("F4RHI_GI_ALBEDO", e, sizeof e) ? (float)atof(e) : 0.5f; return f > 0 && f <= 1 ? f : 0.5f; }(); return v; }
+static float RtEmissive() { static const float v = [] { char e[32]; float f = GetEnvironmentVariableA("F4RHI_GI_EMISSIVE", e, sizeof e) ? (float)atof(e) : 1.0f; return f >= 0 && f < 1000 ? f : 1.0f; }(); return v; }
+static FillJob g_fill;
+// a null: the early walk (no camera of this frame yet).
+static void WalkSetup(const RayViewArgs* a, UINT64 frame)
 {
-    static FillJob j; static const bool persist = !EnvIs("F4RHI_PERSIST", "0");
+    FillJob& j = g_fill; static const bool persist = !EnvIs("F4RHI_PERSIST", "0");
     j.buckets = scene.instances.bucket_count(); j.perChunk = std::max<size_t>(1, (size_t)(j.buckets * (double)j.chunk / (double)std::max<size_t>(1, scene.instances.size())));
-    j.a = &a; j.persist = persist; j.records = scene.instAt != nullptr; j.infos = scene.infoAt != nullptr; j.rtAlbedo = rtAlbedo; j.rtEmissive = rtEmissive; j.every = StaticCheck(); j.transmit = j.records ? RtTransmit() : 0; j.thinShare = j.transmit ? RtTransmitStrength() : 0; j.geoCheck = GeoCheck() != 0;
-    j.cull = CullView(); if (CasterCull()) MakeCullView(a, &j.cull);
+    j.a = a; j.late = nullptr; j.frame = frame; j.persist = persist; j.records = scene.instAt != nullptr; j.infos = scene.infoAt != nullptr; j.rtAlbedo = RtAlbedo(); j.rtEmissive = RtEmissive(); j.every = StaticCheck(); j.transmit = j.records ? RtTransmit() : 0; j.thinShare = j.transmit ? RtTransmitStrength() : 0; j.geoCheck = GeoCheck() != 0;
+    j.cull = CullView(); if (a && CasterCull()) MakeCullView(*a, &j.cull);
     g_fillGlow = GlowWanted(); g_fillEmitMin = lcls.emitMin;
     const int chunks = scene.instances.empty() ? 0 : (int)((j.buckets + j.perChunk - 1) / j.perChunk); if ((int)j.out.size() < chunks) j.out.resize(chunks);
-    g_pool.Run(chunks, FillChunk, &j);
+    j.chunks = chunks;
+}
+// ---- the registrations, noted now and looked at later (F4RHI_SCENEDEFER) ------------------------------------------------
+// F4RHI_SCENEDEFER=1 (default; 0: as before; read again every 30 frames; needs F4RHI_SCENEEARLY): the hook in the game's
+// RegisterObject_Standard only notes which geometry was registered. SceneGeometry (what it is, its mesh's key, its material, a
+// skinned one's pose) runs for the whole frame's list at once, on the pool: at the start of the early walk, or, for what came
+// after it or without it, in RayViewBuild. In between nothing of the scene graph moves (the game is drawing), and a geometry
+// destroyed meanwhile is left out (LifeDead). A list nobody asked for by the present is thrown away there: no scene was built.
+// Noted, destroyed, and the set of the destroyed emptied (LifeTake: the scan runs before the notes are read) used to be read as
+// if it were alive: an access violation in ReadGeometry (2026-12-27), or whatever now lies at that address in the scene for a
+// frame. So a note carries the construction count (LifeSeq), and LifeTake hands every address that died to RegDied with the
+// count at its death: a note not younger than that is struck, one of a new object at the same address stays.
+struct RegNote { const void* accumulator; const void* geometry; const void* mainAccumulator; UINT renderMode, hints; int mergeInstanced; unsigned long long seq; };
+struct RegBuffer { SRWLOCK lock = SRWLOCK_INIT; std::vector<RegNote> items; };
+static SRWLOCK g_regListLock = SRWLOCK_INIT; static std::vector<RegBuffer*> g_regBuffers;   // one per thread that ever registered; never freed
+static std::vector<RegNote> g_regNow; static long long g_regCount = 0; static double g_regMs = 0; static long g_regPasses = 0, g_regLost = 0;   // the table's holder
+static std::unordered_map<const void*, LifeDeath> g_regDied; static std::atomic<long long> g_regStruck{ 0 };   // written by the table's holder, read by the pool in between; until the notes have been gone through or thrown away
+static void RegDied(std::unordered_map<const void*, LifeDeath>& was)
+{
+    if (!g_deferOn.load(std::memory_order_relaxed)) return;
+    if (g_regDied.empty()) { g_regDied.swap(was); return; }
+    for (const auto& e : was) { LifeDeath& d = g_regDied[e.first]; if (e.second.at >= d.at) d = e.second; }
+}
+static bool RegLater(const void* accumulator, const void* geometry, const void* mainAccumulator, UINT renderMode, int mergeInstanced, UINT hints)   // any thread
+{
+    if (!g_deferOn.load(std::memory_order_relaxed)) return false;
+    static thread_local RegBuffer* mine = nullptr;
+    if (!mine) { mine = new RegBuffer; mine->items.reserve(8192); AcquireSRWLockExclusive(&g_regListLock); g_regBuffers.push_back(mine); ReleaseSRWLockExclusive(&g_regListLock); }
+    AcquireSRWLockExclusive(&mine->lock); mine->items.push_back({ accumulator, geometry, mainAccumulator, renderMode, hints, mergeInstanced, LifeSeq() }); ReleaseSRWLockExclusive(&mine->lock); return true;
+}
+static void RegChunk(int c, void*)
+{
+    LifeHot life; const size_t to = (std::min)(g_regNow.size(), (size_t)(c + 1) * 32);
+    for (size_t k = (size_t)c * 32; k < to; ++k) { const RegNote& n = g_regNow[k]; bool gone = life.Dead(n.geometry, n.seq); if (!gone && !g_regDied.empty()) { const auto it = g_regDied.find(n.geometry); gone = it != g_regDied.end() && n.seq <= it->second.at; } if (gone) g_regStruck.fetch_add(1, std::memory_order_relaxed); else SceneGeometry(n.accumulator, n.geometry, n.mainAccumulator, n.renderMode, n.mergeInstanced, n.hints); }
+}
+// F4RHI_FEEDLATE=1 (default; 0: as before; read again every 30 frames). The feed's thread looks after the skinned casters
+// first, a third of them a frame, and did it one after the other: the pose of each. Where many people and bodies are about
+// (2026-12-28, the Financial District: 1880 skinned meshes, 630 a frame) that took 6 ms: past the scene build, past the
+// present - while the game's update was already moving the bones it read - and into the next frame, whose scan it missed; the
+// frame thread then did that frame's scan itself, the same poses included: one frame in three was 6 to 8 ms longer.
+// Now the loop only says whose turn it is (RegFed), and the pool makes the poses after the build (FedRun). And should a build still come before the feed's
+// thread had its turn, the frame thread does what cannot wait - the destroyed and the new geometries, the skinned ones by
+// notes - and a short piece of the round over the statics (kLateScan), which goes on in the next frame.
+static bool LateOn() { static UINT64 readAt = ~0ull; static bool on = true; if (readAt == ~0ull || scene.frame - readAt >= 30) { readAt = scene.frame; on = !EnvIs("F4RHI_FEEDLATE", "0"); } return on && g_deferOn.load(std::memory_order_relaxed); }   // the holder of the table
+static double g_fedMs = 0; static long long g_fedCount = 0; static std::vector<RegNote> g_regFed;   // the table's holder
+static void RegFed(const void* geometry) { g_regFed.push_back({ nullptr, geometry, nullptr, 16, 1u << 25, -1, LifeSeq() }); }
+static void RegTake()
+{
+    static std::vector<RegBuffer*> buffers; g_regNow.clear();
+    AcquireSRWLockShared(&g_regListLock); buffers = g_regBuffers; ReleaseSRWLockShared(&g_regListLock);
+    for (RegBuffer* b : buffers) { AcquireSRWLockExclusive(&b->lock); g_regNow.insert(g_regNow.end(), b->items.begin(), b->items.end()); b->items.clear(); ReleaseSRWLockExclusive(&b->lock); }
+}
+// Whoever holds the table, before SceneApplyTouches.
+static void RegWork()
+{
+    RegTake(); if (g_regNow.empty()) { g_regDied.clear(); return; }
+    const double t0 = NowMs(); g_pool.Run((int)((g_regNow.size() + 31) / 32), RegChunk, nullptr); g_regMs += NowMs() - t0; g_regCount += (long long)g_regNow.size(); ++g_regPasses; g_regDied.clear();
+}
+// The caster feed's own notes (F4RHI_FEEDLATE), after the build: from there to the present the game only draws, the bones stand
+// still, and the feed's thread and the helpers have nothing to do. (Before the build, where the poses were first made, they kept
+// the early walk waiting, and in half of the frames the frame thread walked the table itself.) A pose is in the next build. The
+// present stops the pass between two poses; what it did not get to is done first in the next frame (RegFedKeep).
+static std::atomic<int> g_poseState{ 0 }, g_poseOver{ 0 };   // state: 0 nothing, 1 asked for, 2 under way; over: the present
+static std::vector<unsigned char> g_fedDone; static long g_fedCut = 0, g_fedLeft = 0;
+static void FedChunk(int c, void*)
+{
+    LifeHot life; const size_t to = (std::min)(g_regFed.size(), (size_t)(c + 1) * 8);
+    for (size_t k = (size_t)c * 8; k < to && !g_poseOver.load(std::memory_order_acquire); ++k) { const RegNote& n = g_regFed[k]; g_fedDone[k] = 1; if (life.Dead(n.geometry, n.seq)) g_regStruck.fetch_add(1, std::memory_order_relaxed); else { SceneGeometry(n.accumulator, n.geometry, n.mainAccumulator, n.renderMode, n.mergeInstanced, n.hints); CasterSkinnedFed(n.geometry); } }
+}
+static void FedRun()   // the feed's thread, the table held
+{
+    int asked = 1; if (!g_poseState.compare_exchange_strong(asked, 2)) return;
+    if (!g_regFed.empty()) {
+        FeedMark("feed: poses"); const double t0 = NowMs(); g_fedDone.assign(g_regFed.size(), 0); g_pool.Run((int)((g_regFed.size() + 7) / 8), FedChunk, nullptr); g_pool.Rest();
+        size_t left = 0; for (size_t k = 0; k < g_regFed.size(); ++k) if (!g_fedDone[k]) g_regFed[left++] = g_regFed[k];
+        g_fedMs += NowMs() - t0; g_fedCount += (long long)(g_regFed.size() - left); if (left) { ++g_fedCut; g_fedLeft += (long)left; } g_regFed.resize(left); FeedMark("feed: poses done");
+    }
+    g_poseState.store(0, std::memory_order_release);
+}
+static void FedAsk() { if (g_regFed.empty()) return; g_poseOver.store(0); g_poseState.store(1, std::memory_order_release); if (g_feed.thread && !g_loadPump) { SetEvent(g_feed.tick); return; } AcquireSRWLockExclusive(&g_feed.lock); FedRun(); ReleaseSRWLockExclusive(&g_feed.lock); /* no feed's thread, or behind the loading screen: here and now */ }   // the frame thread at the end of the build (it has given the table back, and the feed's thread, told to stop, writes no notes)
+static void FedStop()   // the present
+{
+    int s = 1; if (g_poseState.compare_exchange_strong(s, 0) || s == 0) return;
+    g_poseOver.store(1, std::memory_order_release); const double t0 = NowMs(); for (int n = 0; g_poseState.load(std::memory_order_acquire); ++n) { YieldProcessor(); if ((n & 255) == 255) { if (n > 20000) SwitchToThread(); if (NowMs() - t0 > 2000) { Log("caster feed: the present waited 2 s for a pose and went on"); break; } } }
+}
+// Step 3 of the scan, before it notes: last frame's leavings, without the ones destroyed since (LifeTake has just handed those over).
+static void RegFedKeep(bool notes)
+{
+    if (g_regFed.empty()) return; if (!notes) { g_regFed.clear(); return; } size_t kept = 0;
+    for (const RegNote& n : g_regFed) { const auto it = g_regDied.find(n.geometry); if (it == g_regDied.end() || n.seq > it->second.at) g_regFed[kept++] = n; } g_regFed.resize(kept);
+}
+static bool FeedStopped() { return g_feed.stop.load(std::memory_order_acquire) != 0; }
+static void RegDrop() { RegTake(); g_regLost += (long)g_regNow.size(); g_regNow.clear(); g_regFed.clear(); g_regDied.clear(); }
+
+// ---- the walk ahead of the build (F4RHI_SCENEEARLY) --------------------------------------------------------------------
+// What RayViewBuild has done since: meshes that got a structure (built), one of them in place of an older structure of the
+// same mesh (replaced: records may name the old one), registrations that came after the walk (late).
+struct EarlyState { bool ready = false; size_t buckets = 0; std::vector<MeshKey> built; std::vector<const void*> late; bool replaced = false;
+                    long walks = 0, used = 0, whole = 0, lateSeen = 0; long long againChunks = 0, chunks = 0; double ms = 0; };
+static EarlyState g_early;
+// The feed's thread, the instance table held, this frame's scan done or cut short.
+static void EarlyWalk()
+{
+    g_early.ready = false;
+    if (!scene.ok || !scene.on.load(std::memory_order_relaxed) || scene.frame < 8 || g_loadPump || BlinkOn() || SunLineOn() || CasterCull() || CullStarted()) return;   // (the culling's answer comes with the lights and changes the table)
+    static const bool pick = GetEnvironmentVariableA("F4RHI_PICK", nullptr, 0) > 0; if (pick) return;
+    const double t0 = NowMs();
+    RegWork(); LodCasters(); SceneApplyTouches(); CasterFeedLanded(); SpaceNote(scene.frame + 1);
+    g_pipTagNow = PipboyTagging(); g_pipTaggedLast = g_pipTagged.exchange(0, std::memory_order_relaxed);
+    WalkSetup(nullptr, scene.frame + 1);
+    g_pool.Run(g_fill.chunks, FillChunk, &g_fill); g_pool.Rest();
+    g_early.buckets = scene.instances.bucket_count(); g_early.ready = true; ++g_early.walks; g_early.ms += NowMs() - t0;
+}
+// RayViewBuild, the table held, scene.frame counted up: is there a walk for this very build?
+static bool EarlyTake()
+{
+    const bool r = g_early.ready && g_fill.frame == scene.frame; g_early.ready = false; g_early.built.clear(); g_early.late.clear(); g_early.replaced = false; return r;
+}
+static void AgainChunk(int k, void* p) { FillJob& j = *static_cast<FillJob*>(p); FillChunk(j.again[k], p); }
+// The early walk brought up to date. False: not possible (the table was laid out anew, ...), the walk is to be done now.
+static bool EarlyMend(const RayViewArgs& a)
+{
+    FillJob& j = g_fill; EarlyState& e = g_early;
+    if (scene.instances.bucket_count() != e.buckets || j.records != (scene.instAt != nullptr) || j.infos != (scene.infoAt != nullptr) || e.replaced) { ++e.whole; return false; }
+    static std::vector<unsigned char> dirty; dirty.assign(j.chunks, 0);
+    for (const void* g0 : e.late) dirty[scene.instances.bucket(g0) / j.perChunk] = 1;
+    e.lateSeen += (long)e.late.size();
+    if (!e.built.empty()) {
+        static std::unordered_set<MeshKey, MeshKeyHash> built; built.clear(); built.insert(e.built.begin(), e.built.end());
+        for (int c = 0; c < j.chunks; ++c) if (!dirty[c]) for (const MeshKey& k : j.out[c].missed) if (built.count(k)) { dirty[c] = 1; break; }
+    }
+    j.again.clear(); for (int c = 0; c < j.chunks; ++c) if (dirty[c]) j.again.push_back(c);
+    if (!j.again.empty()) g_pool.Run((int)j.again.size(), AgainChunk, &j);
+    e.againChunks += (long long)j.again.size(); e.chunks += j.chunks; ++e.used; j.late = &a; return true;
+}
+static UINT WalkAndFill(const RayViewArgs& a, bool early, UINT* listed)
+{
+    FillJob& j = g_fill;
+    if (!early || !EarlyMend(a)) { WalkSetup(&a, scene.frame); g_pool.Run(j.chunks, FillChunk, &j); }
+    const int chunks = j.chunks;
     UINT n = 0, kept = 0; long cut = 0, glass = 0, emit = 0, table = 0, thin = 0;
     for (int c = 0; c < chunks; ++c) {
         FillOut& o = j.out[c]; o.base = n; if (n + o.desc.size() > scene.instanceCapacity) { const size_t room = scene.instanceCapacity - n; o.desc.resize(room); if (j.records) o.rec.resize(room); if (j.infos) o.info.resize(room * 4); }
@@ -408,6 +624,7 @@ static UINT WalkAndFill(const RayViewArgs& a, float rtAlbedo, float rtEmissive, 
     // classifier knew of no glowing shape at all ("0 glowing shapes in the scene", every bare light "unknown").
     { std::lock_guard<std::mutex> hold(lcls.lock); lcls.glow.clear(); lcls.glowKnown = g_fillGlow;
       if (g_fillGlow) for (int c = 0; c < chunks; ++c) lcls.glow.insert(lcls.glow.end(), j.out[c].glow.begin(), j.out[c].glow.end()); }
+    if (BlinkOn()) { static std::vector<BlinkSee> all; all.clear(); for (int c = 0; c < chunks; ++c) all.insert(all.end(), j.out[c].see.begin(), j.out[c].see.end()); BlinkMerge(all); }
     for (int c = 0; c < chunks; ++c) for (const void* g0 : j.out[c].drop) scene.instances.erase(g0);
     g_pool.Rest();
     scene.cutoutInstances = cut; scene.glassInstances = glass; scene.emissiveInstances = emit; scene.tableInstances = table; scene.thinInstances = thin; *listed = kept;
@@ -545,6 +762,27 @@ static void SweepStep()
 // ---- read-backs that never wait ---------------------------------------------------------------------------------------
 struct ReadJob { ReadbackRequest q; std::shared_ptr<Readback> entry; ComPtr<ID3D11Buffer> sv, si; UINT vBytes = 0, iBytes = 0; UINT64 begun = 0; std::vector<unsigned char> v, i; bool vDone = false, iDone = false; };
 static std::vector<ReadJob> g_reads; static long long g_readPolls = 0;
+// The staging buffers of finished read-backs, used again (F4RHI_READMS above 0): making one costs 0.2 ms, and after a cell
+// crossing 24 a frame were made for several frames on end (4.5 ms each). By size, powers of two from 4 KB; 32 MB kept at most.
+static std::vector<ComPtr<ID3D11Buffer>> g_stage[16]; static UINT64 g_stageBytes = 0; static long g_stageMade = 0, g_stageUsedAgain = 0;
+static int StageClass(UINT bytes) { int c = 0; while (c < 15 && (4096u << c) < bytes) ++c; return c; }   // (15: 128 MB; ReadBegin11 takes 64 MB at most)
+static void StageBack(ComPtr<ID3D11Buffer>& b)
+{
+    if (!b) return; D3D11_BUFFER_DESC d; b->GetDesc(&d); const int c = StageClass(d.ByteWidth);
+    if (ReadMs() > 0 && d.ByteWidth == 4096u << c && g_stageBytes + d.ByteWidth <= 32u << 20) { g_stageBytes += d.ByteWidth; g_stage[c].push_back(std::move(b)); }
+    b.Reset();
+}
+static bool ReadBegin(ID3D11Buffer* source, UINT offset, UINT size, ComPtr<ID3D11Buffer>& staging, UINT& bytes)
+{
+    if (!(ReadMs() > 0)) return ReadBegin11(source, offset, size, staging, bytes);
+    D3D11_BUFFER_DESC d; source->GetDesc(&d); if (offset >= d.ByteWidth) return false;
+    if (!size || size > d.ByteWidth - offset) size = d.ByteWidth - offset;
+    if (size > (64u << 20)) return false;
+    const int c = StageClass(size);
+    if (!g_stage[c].empty()) { staging = std::move(g_stage[c].back()); g_stage[c].pop_back(); g_stageBytes -= 4096u << c; ++g_stageUsedAgain; }
+    else { D3D11_BUFFER_DESC s = {}; s.ByteWidth = 4096u << c; s.Usage = D3D11_USAGE_STAGING; s.CPUAccessFlags = D3D11_CPU_ACCESS_READ; if (FAILED(g.device11->CreateBuffer(&s, nullptr, &staging))) return false; ++g_stageMade; }
+    D3D11_BOX box = { offset, 0, 0, offset + size, 1, 1 }; g.context11->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, source, 0, &box); bytes = size; return true;
+}
 static int TryRead(ID3D11Buffer* staging, UINT bytes, std::vector<unsigned char>& out, bool wait)   // 1 read, 0 not yet, -1 failed
 {
     D3D11_MAPPED_SUBRESOURCE m; const HRESULT hr = g.context11->Map(staging, 0, D3D11_MAP_READ, wait ? 0 : D3D11_MAP_FLAG_DO_NOT_WAIT, &m);
@@ -553,23 +791,27 @@ static int TryRead(ID3D11Buffer* staging, UINT bytes, std::vector<unsigned char>
 }
 static void ReadbackAsync()   // frame thread, in place of ReadbackService's body
 {
+    const double budget = g_loadPump ? 0 : ReadMs(), t0 = budget > 0 ? NowMs() : 0; int took = 0;   // (behind the loading screen: no budget)
     for (int n = 0; n < 12 && g_reads.size() < 64; ++n) {   // this frame's new copies
+        if (budget > 0 && n >= 2 && NowMs() - t0 > budget * 0.6) break;
         ReadJob j;
         { std::lock_guard<SceneLock> hold(scene.lock); if (g_readbackQueue.empty()) break; j.q = std::move(g_readbackQueue.back()); g_readbackQueue.pop_back();
           auto it = g_readback.find(j.q.key); if (it != g_readback.end()) j.entry = it->second; }
         if (!j.entry) continue;
         hitch::Count(hitch::kRtReadback, 1);
-        const bool begun = ReadBegin11(j.q.vb.Get(), j.q.vbOffset, j.q.vbSize, j.sv, j.vBytes) && ReadBegin11(j.q.ib.Get(), j.q.ibOffset, j.q.ibSize, j.si, j.iBytes);
+        const bool begun = ReadBegin(j.q.vb.Get(), j.q.vbOffset, j.q.vbSize, j.sv, j.vBytes) && ReadBegin(j.q.ib.Get(), j.q.ibOffset, j.q.ibSize, j.si, j.iBytes);
         if (!begun) { std::lock_guard<SceneLock> hold(scene.lock); j.entry->failed = true; ++g_readbackFailed; continue; }
         j.begun = scene.frame; g_reads.push_back(std::move(j));
     }
     for (size_t k = 0; k < g_reads.size();) {   // the ones the GPU has written by now
+        if (budget > 0 && took && NowMs() - t0 > budget) break;
         ReadJob& j = g_reads[k]; const bool wait = scene.frame > j.begun + 600; int bad = 0; ++g_readPolls;   // (600 frames and still not there: one wait, so that no mesh stays out for ever)
         if (!j.vDone) { const int r = TryRead(j.sv.Get(), j.vBytes, j.v, wait); if (r > 0) j.vDone = true; else if (r < 0) bad = 1; }
         if (!bad && j.vDone && !j.iDone) { const int r = TryRead(j.si.Get(), j.iBytes, j.i, wait); if (r > 0) j.iDone = true; else if (r < 0) bad = 1; }
         if (!bad && !(j.vDone && j.iDone)) { ++k; continue; }
         const bool ok = !bad && j.i.size() >= (size_t)j.q.key.indices * 2;
         { std::lock_guard<SceneLock> hold(scene.lock); if (ok) { j.entry->vertices.swap(j.v); j.entry->indices.swap(j.i); j.entry->ready = true; ++g_readbackDone; } else { j.entry->failed = true; ++g_readbackFailed; } }
+        if (!bad) { StageBack(j.sv); StageBack(j.si); } ++took;   // (both have been mapped: the GPU is through with them)
         if (k + 1 != g_reads.size()) g_reads[k] = std::move(g_reads.back()); g_reads.pop_back();
     }
 }
@@ -588,6 +830,15 @@ static void LogLine(size_t waitingInScene)
     Log("ray view: off the main thread / budgeted: %d helper threads for the instance records (F4RHI_SCENEJOBS); caster feed on its own thread %d (%ld scans, %ld cut short by the build, %ld done by the frame thread instead); new structures %.1f ms a frame at most (F4RHI_BLASMS), nearest first %d; worker (F4RHI_SCENEPREP) %d: %lld meshes prepared, %lld shapes flattened (%lld gone before their turn), %.0f ms of its time, %zu waiting there and %zu prepared but not built; sweep %.1f ms a frame: %lld freed over %lld frames, %zu listed; read-backs without waiting %d: %zu in flight",
         Helpers(), (int)FeedThreadOn(), g_feed.runs.load(), g_feed.cut.load(), g_feed.onFrameThread.load(), BlasMs(), (int)BlasNear(), (int)PrepOn(), g_prep.prepared.load(), g_prep.flattened.load(), g_prep.flattenDropped.load(), g_prep.microseconds.load() / 1000.0, PrepOn() ? PrepWaiting() : (size_t)0, waitingInScene,
         SweepMs(), g_sweepFreed, g_sweepFrames, g_sweep.size() - g_sweepAt, (int)ReadAsync(), g_reads.size());
+    if (FeedThreadOn()) { static long was = 0; const long now = g_feed.onFrameThread.load(), n = now - was, timed = n - g_feed.lateNone; was = now;
+        if (n > 0) Log("ray view: builds that came before the feed's thread (F4RHI_FEEDLATE=%d): %ld since the last line, %ld of them without any registration, the others %.3f ms after the frame's first; the scan cost the frame thread %.2f ms each", (int)LateOn(), n, g_feed.lateNone, g_feed.lateGap / (timed > 0 ? timed : 1), g_feed.lateMs / n);
+        { const long w = g_feed.wakes.exchange(0); Log("ray view: the feed's thread woke %ld times, %.3f ms after the frame's first registration (the longest %.2f ms), %ld times later than 0.3 ms; the table was taken for more than 0.1 ms %ld times; it dozed off %ld times while handing the table over, %.2f ms each (the longest %.2f)", w, w ? g_feed.wakeSum.exchange(0) / w : 0.0, g_feed.wakeWorst.exchange(0), g_feed.wakesLong.exchange(0), g_feed.wakesBusy.exchange(0), g_feed.naps.load(), g_feed.napSum.exchange(0) / (g_feed.naps.load() ? g_feed.naps.load() : 1), g_feed.napWorst.exchange(0)); g_feed.naps = 0; }
+        Log("ray view: the feed's skinned casters: %lld posed by the pool in %.1f ms together since the last line; the present cut %ld passes short, %ld poses left for the next frame; skinned casters that dropped out of the scene and came back within 60 frames (a shadow that blinks): %ld", g_fedCount, g_fedMs, g_fedCut, g_fedLeft, g_skinBlinks); g_skinBlinks = 0; g_fedCount = 0; g_fedMs = 0; g_fedCut = g_fedLeft = 0;
+        g_feed.lateNone = 0; g_feed.lateGap = g_feed.lateMs = 0; }
+    if (Helpers() > 0) { const long w = g_early.walks > 0 ? g_early.walks : 1; Log("ray view: the instance walk ahead of the build (F4RHI_SCENEEARLY): %ld walks of %.2f ms on the feed's thread, %ld used; gone over again %.2f %% of the chunks, %ld registrations came after it, %ld builds did the whole walk again (all since the last line)",
+        g_early.walks, g_early.ms / w, g_early.used, g_early.chunks ? 100.0 * g_early.againChunks / g_early.chunks : 0.0, g_early.lateSeen, g_early.whole); g_early.walks = g_early.used = g_early.whole = g_early.lateSeen = 0; g_early.againChunks = g_early.chunks = 0; g_early.ms = 0;
+        Log("ray view: registrations noted by the game's threads and looked at by the pool (F4RHI_SCENEDEFER): %lld in %ld passes of %.2f ms, %ld thrown away at a present without a scene (since the last line); since the start %lld struck because their geometry had been destroyed, guarded reads that faulted %lld", g_regCount, g_regPasses, g_regMs / (g_regPasses > 0 ? g_regPasses : 1), g_regLost, g_regStruck.load(), g_life.faults.load()); g_regCount = 0; g_regPasses = g_regLost = 0; g_regMs = 0; }
+    if (ReadMs() > 0) Log("ray view: read-backs within %.1f ms a frame (F4RHI_READMS): staging buffers made %ld, used again %ld, %.1f MB kept", ReadMs(), g_stageMade, g_stageUsedAgain, g_stageBytes / 1048576.0);
     if (PrepOn() && BlasPool::On()) Log("ray view: chunks of the structure pool made ahead by the worker: %ld taken, %ld times none was ready", g_spareTaken, g_spareMissed);
     if (RingSize()) Log("ray view: buffer sets in turn (F4RHI_SCENERING=%d): %ld builds without a wait for last frame's lists, %ld that had to wait for the oldest set; %zu resources kept for the GPU to finish with", RingSize(), g_ringTaken, g_ringWaits, g_sceneRetired.size());
     if (Helpers() && (CasterCull() || StaticCheck() > 1)) { Log("ray view: shadow-direction culling %d (F4RHI_CASTERCULL, reach %.0f): %lld of %lld instance records left out since the last line; instances kept without a look this frame (F4RHI_STATICCHECK=%d): %lld", (int)CasterCull(), CullReach(), g_culled, g_cullSeen, StaticCheck(), g_unchecked); g_culled = g_cullSeen = g_unchecked = 0; }

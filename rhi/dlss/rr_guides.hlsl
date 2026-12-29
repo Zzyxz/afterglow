@@ -29,6 +29,7 @@ cbuffer GuideCb : register(b0)
 // Ray Reconstruction needs linear light, so t0 -> u0 through an invertible stand-in for "tone mapping undone" before it,
 // and back after it. The pair cancels exactly, so the picture's look is the game's; only the model sees the other space.
 #define GUIDE_TO_LINEAR    4u   // u0 = x / (1 - x), x = min(t0, 0.996)^2.2
+#define GUIDE_HUE         32u   // with the two: one factor for the three channels (see ToLinear; F4RHI_DLSS_RR_HUE)
 #define GUIDE_TO_DISPLAY   8u   // u0 = (t0 / (1 + t0))^(1 / 2.2)
 
 Texture2D<float4> t_albedo   : register(t0);
@@ -61,8 +62,18 @@ float3 EnvBRDFApprox2(float3 specularColor, float alpha, float nov)
 // as before (x / (1 - x) ~ x for small x) and values up to 0.996 h survive the round trip.
 // F4RHI_DLSS_RR_KNEE (g_pad0.y set, g_pad0.x the knee a in 0..1): linear = k c / (1 - a c), c = min(x / h, 0.996)^2.2. a = 1 is the old curve, a = 0 a plain
 // power curve. x / (1 - x) makes a white pixel 113 (with headroom up to 836) against a paper white near 1; a smaller a bounds that ratio at 1 / (1 - 0.991 a).
+// GUIDE_HUE: the curve above taken of each channel by itself changes the colour of what the model averages. Bounced light
+// reaches a shaded wall as rare bright samples; in those the wall's strongest channel is near white, x / (1 - x) makes it
+// many times what it was and the others not, and the mean comes out in that one channel: ochre paint turned orange and
+// brick deep red (measured in the game on a wall whose samples average 0.45 0.33 0.11: shown as 0.90 0.32 0.05). With the
+// flag all three are multiplied by the curve's factor for the pixel's luminance Y: linear = k c / (1 - a Y(c)), undone by
+// c = l / (k + a Y(l)). The game's own curve bleaches the rare bright samples before they get here, so with the one factor alone
+// saturated paint comes out paler than the original game shows it. The top 8 bits of g_flags are the share s (of 255) that each
+// channel still has of its own: linear = k c / (1 - a ((1 - s) Y(c) + s c)), undone below in closed form. Exact both ways as before, so a surface without noise is unchanged; shade is as bright as before.
+static const float3 kLuma = float3(0.2126, 0.7152, 0.0722);
 float3 ToLinear(float3 c)
 {
+    if (g_flags & GUIDE_HUE) { const float h = max(g_headroom, 1), k = pow(h, 2.2), a = g_pad0.y > 0.5 ? g_pad0.x : 1, s = (g_flags >> 24) / 255.0; c = pow(min(c / h, 0.996), 2.2); return k * c / (1 - a * lerp(dot(c, kLuma).xxx, c, s)); }
     if (g_pad0.y > 0.5) { const float h = max(g_headroom, 1), k = pow(h, 2.2), a = g_pad0.x; c = pow(min(c / h, 0.996), 2.2); return k * c / (1 - a * c); }
     if (g_headroom > 1) { const float h = g_headroom, k = pow(h, 2.2); c = pow(min(c / h, 0.996), 2.2); return k * c / (1 - c); }
     c = pow(min(c, 0.996), 2.2); return c / (1 - c);
@@ -88,9 +99,21 @@ void main(uint3 id : SV_DispatchThreadID)
                 float lim = max(g_pad0.z * m, 0.02); if (l > lim) c *= lim / l;
             }
         } else {
-            if (g_pad0.y > 0.5) { const float h = max(g_headroom, 1), k = pow(h, 2.2), a = g_pad0.x; c = c / (k + a * c); c = h * pow(c, 1 / 2.2); }
+            if (g_flags & GUIDE_HUE) { const float h = max(g_headroom, 1), k = pow(h, 2.2), a = g_pad0.y > 0.5 ? g_pad0.x : 1, s = (g_flags >> 24) / 255.0;
+                const float3 q = 1 / (k + a * s * c); const float S = dot(c * q, kLuma), y = S / (1 + a * (1 - s) * S); c = h * pow(c * q * (1 - a * (1 - s) * y), 1 / 2.2); }
+            else if (g_pad0.y > 0.5) { const float h = max(g_headroom, 1), k = pow(h, 2.2), a = g_pad0.x; c = c / (k + a * c); c = h * pow(c, 1 / 2.2); }
             else if (g_headroom > 1) { const float h = g_headroom, k = pow(h, 2.2); c /= k; c = h * pow(c / (1 + c), 1 / 2.2); }
             else c = pow(c / (1 + c), 1 / 2.2);
+            // F4RHI_DITHER (g_cameraPos.x: the step of the picture that is shown, 1 / 255 without HDR output, else 0; y: u0 is R11G11B10_FLOAT; z: 0..1, another number each frame;
+            // all 0: off). A dark smooth surface (haze in shade) spans a few of the 255 steps: it came out as contour lines, at another place in each channel.
+            // Less than one step of fine noise before the rounding turns each line into a gradual change; the mean stays what it was.
+            if (g_cameraPos.x > 0 || g_cameraPos.y > 0) {
+                const float2 at = float2(px) + g_cameraPos.z * float2(397, 211);
+                const float3 n = frac(52.9829189 * frac(float3(dot(at, float2(0.06711056, 0.00583715)), dot(at + float2(47, 17), float2(0.06711056, 0.00583715)), dot(at + float2(19, 71), float2(0.06711056, 0.00583715)))));
+                c += (n - 0.5) * min(g_cameraPos.x, 2 * c);
+                if (g_cameraPos.y > 0) c += frac(n * 7 + n.zxy * 3) * exp2(floor(log2(max(c, 1e-4)))) / float3(64, 64, 32);   // that format keeps 6, 6 and 5 bits below the leading one and cuts the rest off
+                c = max(c, 0);
+            }
         }
         u_diffuse[px] = float4(c, 1); return;
     }

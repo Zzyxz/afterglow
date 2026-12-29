@@ -61,6 +61,22 @@ inline double ExtendedCurve(double c, double E, double P, double s)
     const double k = (P - s) / (1 - s); return s + k * (GameCurve(cs + (c - cs) / k, E) - s);
 }
 
+// The colour of a highlight (kHdrTonemap): `wide` is the pixel with the extended curve, `game` with the game's own, both
+// graded. keep = 1: the hue and saturation of the game's clipped picture at the luminance of `wide`; 0: `wide` as it is.
+inline void MatchColour(const double wide[3], const double game[3], double keep, double out[3])
+{
+    const double w[3] = { 0.2126, 0.7152, 0.0722 }; double lw = 0, lg = 0, g[3];
+    for (int i = 0; i < 3; ++i) { g[i] = game[i] < 0 ? 0 : game[i] > 1 ? 1 : game[i]; lg += w[i] * g[i]; lw += w[i] * (wide[i] > 0 ? wide[i] : 0); }
+    for (int i = 0; i < 3; ++i) out[i] = wide[i] + keep * (g[i] * (lw / (lg > 1e-4 ? lg : 1e-4)) - wide[i]);
+}
+// Oklab (B. Ottosson) of a linear BT.709 colour: lightness, chroma, hue in degrees. For the tests and the document's figures.
+inline void OkLch(const double c[3], double* L, double* C, double* H)
+{
+    const double l = cbrt(0.4122214708 * c[0] + 0.5363325363 * c[1] + 0.0514459929 * c[2]), m = cbrt(0.2119034982 * c[0] + 0.6806995451 * c[1] + 0.1073969566 * c[2]), s = cbrt(0.0883024619 * c[0] + 0.2817188376 * c[1] + 0.6299787005 * c[2]);
+    const double a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s, b = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+    *L = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s; *C = sqrt(a * a + b * b); *H = atan2(b, a) * 57.29577951308232; if (*H < 0) *H += 360;
+}
+
 // ---- the picture the game draws its interface into (the float back buffer) ---------------------------------------------
 // V = (display-linear value relative to interface white)^(1/2.2): what the 8-bit back buffer held, without the clip at 1.
 inline double DecodeGamma(double v, bool srgb) { if (v <= 0) return 0; return srgb ? (v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)) : pow(v, 2.2); }

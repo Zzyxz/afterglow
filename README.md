@@ -38,17 +38,23 @@ An ongoing modernisation of Fallout 4 (PC, 1.10.163): ray-traced lighting, frame
 
 <p align="center"><b><a href="https://github.com/local-ai-demon/afterglow/releases/download/comparison-video-1/afterglow-comparison.mp4">Watch the full video</a></b><br><sub>81 seconds, 1440p, 79 MB. Vanilla on the left, Afterglow on the right. <a href="docs/images/afterglow_comparison.jpg">Still picture</a></sub></p>
 
-The same 70-second walk through Boston, with live numbers on both sides. Averages:
+The same 70-second walk through Boston. Averages:
 
 | | FPS | FPS with frame generation | Latency |
 |---|---|---|---|
-| Vanilla (Direct3D 11, TAA) | 137 | - | 7.5 ms |
-| Afterglow, ray-traced lighting (in the video) | 107 | **214** | 20.6 ms |
-| Afterglow, with extra bounces and reflections | 87 | **173** | 24.7 ms |
+| **3840 x 2160** | | | |
+| Vanilla (Direct3D 11, TAA, native 4K) | 163 | - | 7.7 ms |
+| Afterglow, ray-traced lighting (FSR, 1440p to 4K) | 67 | **134** | 31.0 ms |
+| **2560 x 1440** | | | |
+| Vanilla (Direct3D 11, TAA) | 158 | - | 7.0 ms |
+| Afterglow, ray-traced lighting | 115 | **230** | 16.8 ms |
+| Afterglow, with extra bounces and reflections | 100 | **200** | 21.9 ms |
 
-<sub>Afterglow uses FSR 4 upscaling (Quality), FSR frame generation and Anti-Lag 2 here. Latency is the time from the start of a
-frame, when input is read, to the finished picture, without mouse and monitor: ray tracing and frame generation both add to
-it. The vanilla side also has the game speed and loading fixes, so that the two walks match. One run each, characters frozen.</sub>
+<sub>Radeon RX 7900 XTX, Core i9-13900KF, Linux with Proton. Afterglow uses FSR 4 upscaling (Quality), FSR frame generation and
+Anti-Lag 2 here. Latency is the time from the start of a frame, when input is read, to the finished picture, without mouse and
+monitor: ray tracing and frame generation both add to it. The vanilla side also has the game speed and loading fixes, so that the
+two walks match. One run each, characters frozen, nothing recorded: recording costs frame rate, so the numbers in the 1440p video
+above, measured while it was recorded, are 7 to 15% lower. Measured before volumetric smoke was added.</sub>
 
 ## Features
 
@@ -57,17 +63,23 @@ What Afterglow adds so far:
 | Area | What it does |
 |---|---|
 | **Lighting** | ReSTIR indirect light, extra light bounces and ray-traced reflections with much less noise. |
+| **Volumetric smoke** | Smoke from fires has depth and is lit by ray-traced sunlight and by the fire. Its own toggle in Settings > Display. [How it works](docs/port/smoke.md) |
+| **Shade sliders** | "Bounced light strength" and "Shade brightness" set how dark shaded streets are, while playing. |
+| **Smoother frames** | Scene building off the main thread, steadier shadows and a video memory limit, from Fallout4-RT 1.2. |
 | **Frame generation** | AMD FSR, or NVIDIA DLSS on RTX 40 and newer when the build includes NVIDIA's SDK. Output is held just under the display's refresh rate. |
 | **Low latency** | AMD Anti-Lag 2, NVIDIA Reflex (needs NVIDIA's SDK in the build) or Intel XeLL, by graphics card. |
 | **Settings** | Frame generation and low latency are both toggles in the game's own Settings > Display and switch while playing. |
 | **High frame rates** | Game speed and jump height no longer change with the frame rate. |
 | **Card setup** | [`tools/get-gpu-files.sh`](tools/get-gpu-files.sh) finds the graphics card (Linux) and fetches the files its maker publishes for it. |
 
+![The same fire with flat smoke (left) and volumetric smoke (right), by day and at night](docs/images/smoke.jpg)
+
 ### Roadmap
 
 - [x] Ray-traced lighting
 - [x] Frame generation and low latency
-- [ ] Volumetric smoke and explosions
+- [x] Volumetric smoke
+- [ ] Volumetric explosions
 - [ ] Better water
 - [ ] Fewer loading screens
 - [ ] 4K textures
@@ -342,9 +354,10 @@ need an NVIDIA card; some need files made from your game data in `.local\`.
 ## Credits
 
 - [theSchizz92/Fallout4-RT](https://github.com/theSchizz92/Fallout4-RT), by theSchizz92 and the f4rhi contributors: the
-  Direct3D 12 renderer, the ray tracing and everything else this version starts from.
+  Direct3D 12 renderer, the ray tracing and everything else this version starts from, up to version 1.2.
 - [momusdigital/f4_decomp](https://github.com/momusdigital/f4_decomp), by momusdigital and the contributors named in
   [`CREDITS.md`](CREDITS.md): the decompiled source.
+- StarMrGamer: the idea of one shared ray query for all rays of a shader (Fallout4-RT 1.3), used here in our own form.
 - The changes for AMD cards were written with Claude Code.
 
 ## Licence

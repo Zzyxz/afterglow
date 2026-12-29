@@ -38,7 +38,9 @@ struct Inputs {
     bool hdr = false;                    // colour is linear and unbounded (before tone mapping); false: 0..1, display-referred
     bool rrLinearize = false;            // Ray Reconstruction only, with hdr false: f4rr undoes a display transform around the model (it needs linear light; measured in rr_test)
     float rrFirefly = 0;                 // with rrLinearize: above 0, a pixel of the model's input brighter than this many times the brightest of its eight neighbours is brought down to that (not on the sky)
+    float rrHue = 0;                     // 0 to 1: how far; with rrLinearize: the round trip scales a pixel's three channels by one factor (from its luminance) instead of each by its own (F4RHI_DLSS_RR_HUE)
     float rrKnee = -1;                   // with rrLinearize: 0..1, how far the round trip expands values near white (linear = c / (1 - knee c)); below 0: the old curve (knee 1)
+    float dither = 0;                    // with rrLinearize: the step of the picture that is shown (1 / 255; 0 with HDR output); fine noise of that size goes on before the rounding. Below 0: none at all (F4RHI_DITHER=0)
     float rrHeadroom = 1;                // with rrLinearize: the signal level (1 = paper white) the round trip keeps; 1: clips at 0.996 (SDR). HDR output: (peak / paper white)^(1 / 2.2)
     bool mvJittered = false;             // motion vectors contain the jitter (the game's do not)
     bool mvAtOutputSize = false;         // motion vectors are at output size (the game's are at render size)

@@ -49,6 +49,7 @@ cbuffer PassCb : register(b1) { uint p_a, p_b, p_c, p_d; }   // per dispatch; me
 #define RT_FLAG_AMB_GAMMA  8u   // the ambient rows are gamma-encoded as the game stores them: pow 2.2 after the sum
 #define RT_FLAG_LIT        16u  // hits visible last frame take ALL their light from last frame's lit picture (t_b of the trace) instead of being lit again
 #define RT_FLAG_BACKSUN    32u  // shadow pass: surfaces facing away from the sun are traced too, from their sunward side (thin two-sided things keep the sun the game's shader gives their back)
+#define RT_FLAG_BACK_SHEETS 0x8000u // with BACKSUN: every thin sheet passes the sun to its back (the older behaviour); without it leaves and other cut-outs alone, and a wall made of one sheet keeps the sun off its back, as in the game's own shadow map
 #define RT_FLAG_BACK_BLACK 64u  // a ray that meets the back of a one-sided surface sees no light (it is looking at the world from outside)
 #define RT_FLAG_ALL_LIGHTS 128u // every light gets a shadow ray at every hit (reference pictures)
 #define RT_FLAG_STATIC_HISTORY 256u // the denoiser's reprojection test assumes nothing moves (the older behaviour, for comparison)
@@ -288,6 +289,8 @@ float3 ThinShown(float3 through, uint layers) { return (layers && (g_flags & RT_
 // each glass surface on the way, and by each thin one (ThinPass). Neither may be counted twice: their bottom-level
 // geometry carries D3D12_RAYTRACING_GEOMETRY_FLAG_NO_DUPLICATE_ANYHIT_INVOCATION.
 // The local lights' shadow rays (LightShadow) and the sun at hits of the indirect light come through here too.
+static float g_ownSheet = 0;   // rt_shadow.hlsl alone: up to this distance along the ray cut-outs and thin things do not count (the leaf the pixel itself lies on)
+bool OwnSheet(RtInstance i, float t) { return t < g_ownSheet && ((i.flags & RT_INST_CUTOUT) || ((g_flags & RT_FLAG_TRANSMIT) && (i.flags & RT_INST_THIN))); }
 float3 Visibility(float3 o, float3 d, float tMin, float tMax)
 {
     RayDesc r; r.Origin = o; r.Direction = d; r.TMin = tMin; r.TMax = tMax;
@@ -296,7 +299,7 @@ float3 Visibility(float3 o, float3 d, float tMin, float tMax)
     float3 through = 1; uint layers = 0;
     while (q.Proceed()) {
         if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
-        RtInstance i = g_instances[q.CandidateInstanceIndex()];
+        RtInstance i = g_instances[q.CandidateInstanceIndex()]; if (OwnSheet(i, q.CandidateTriangleRayT())) continue;
         const float corner = CornerAlpha(i, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics()); if ((i.flags & RT_INST_CUTOUT) && corner < i.alphaRef) continue;   // faded out whatever the texture holds: no read
         float4 m = Material(i, HitUv(i, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics())); m.a *= corner;
         if (i.flags & RT_INST_GLASS) {
@@ -320,7 +323,7 @@ float3 VisibilityT(float3 o, float3 d, float tMin, float tMax, out float t)
     float3 through = 1; float tGlass = kRtNoOccluder; uint layers = 0;
     while (q.Proceed()) {
         if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
-        RtInstance i = g_instances[q.CandidateInstanceIndex()];
+        RtInstance i = g_instances[q.CandidateInstanceIndex()]; if (OwnSheet(i, q.CandidateTriangleRayT())) continue;
         const float corner = CornerAlpha(i, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics()); if ((i.flags & RT_INST_CUTOUT) && corner < i.alphaRef) continue;   // faded out whatever the texture holds: no read
         float4 m = Material(i, HitUv(i, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics())); m.a *= corner;
         if (i.flags & RT_INST_GLASS) { through *= lerp(1, m.rgb, saturate(i.alphaRef * m.a)); tGlass = min(tGlass, q.CandidateTriangleRayT()); }

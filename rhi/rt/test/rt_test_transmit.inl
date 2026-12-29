@@ -162,7 +162,9 @@ static int TransmitTests(const std::string& out, bool withNrd)
       Opt o = base; o.shadowSpp = 16; Img a = shot(o, bc), d2 = ReadBack(gDepth.Get()); o.flags |= kOn; Img b = shot(o, bc); SavePng(out + "transmit_back.png", b, 2);
       double offA[3], offB[3], onA[3], onB[3]; long nA = RegionMean(a, d2, bc, part(8, 38), offA), nB = RegionMean(a, d2, bc, part(55, 92), offB); RegionMean(b, d2, bc, part(8, 38), onA); RegionMean(b, d2, bc, part(55, 92), onB);
       printf("        behind the other sheet (%ld pixels): %.3f with the flag clear, %.3f set; in the open (%ld pixels): %.3f, %.3f\n", nA, offA[1], onA[1], nB, offB[1], onB[1]);
-      Expect(nA > 1000 && nB > 1000 && grey(onB, 1, 1e-3) && grey(offB, 1, 1e-3), "the sheet does not dim its own back: %.3f of the sun where nothing else is in the way (1)", onB[1]);
+      Expect(nA > 1000 && nB > 1000 && grey(onB, 1, 1e-3), "the sheet does not dim its own back: %.3f of the sun where nothing else is in the way (1)", onB[1]);
+      o = base; o.shadowSpp = 16; o.flags |= rtp::FLAG_BACK_SHEETS; Img c = shot(o, bc); double oldB[3]; RegionMean(c, d2, bc, part(55, 92), oldB);
+      Expect(grey(offB, 0, 1e-3) && grey(oldB, 1, 1e-3), "with the flag clear it is a wall like any other and its back dark: %.3f (0; with FLAG_BACK_SHEETS, the older way, %.3f)", offB[1], oldB[1]);
       Expect(grey(offA, 0, 1e-6) && grey(onA, kThinShare, 0.004), "behind a second thin sheet the back gets that sheet's share, once: %.3f (%.2f; 0 with the flag clear)", onA[1], kThinShare); }
 
     // ---- 4. a local light's shadow ray ------------------------------------------------------------------------------

@@ -33,21 +33,29 @@ float4 main(float4 pos : SV_Position) : SV_Target
     if (steps & 0x10000) { uint sh = 1 + ((steps >> 17) & 3); float s = float(1u << sh); cell = px; px = px << sh; at = pos.xy * s - (s * 0.5 - 0.5); }
     else { if ((px.x | px.y) & 1) discard; cell = px >> 1; }
     float2 size = float2(sizePacked & 0xffff, sizePacked >> 16);
+    // bit 21 (F4RHI_GODRAYS_EDGES): where the 4 x 4 pixels of the block are not at one distance, the farthest or the nearest of them (GodRayPicksFar)
+    if ((steps & 0x230000) == 0x230000) {
+        uint2 first = px, low = px, high = px, end = uint2(size) - 1; float a = 2, b = -1;
+        for (uint i = 0; i < 16; ++i) { uint2 q = min(first + uint2(i & 3, i >> 2), end); float d = depthTex.Load(int3(q, 0)); if (d < a) { a = d; low = q; } if (d > b) { b = d; high = q; } }
+        if (1.0001 - a > 1.1 * (1.0001 - b)) { px = GodRayPicksFar(cell) ? high : low; at = float2(px) + 0.5; }
+    }
     float2 ndc = float2(at.x / size.x * 2 - 1, 1 - at.y / size.y * 2);
     float3 eye = Unproject(ndc, 0), dir = normalize(Unproject(ndc, 1) - eye);
     float raw = depthTex.Load(int3(px, 0)), len = reach;
     if (raw < 0.99999) len = min(len, length(Unproject(ndc, saturate((raw - depthMin) / (1 - depthMin))) - eye));
+    const float phase = (steps >> 24) / 256.0;   // F4RHI_GODRAYS_JITTER
     if (airSigma > 0) {   // F4RHI_AIR: the same rays also give the haze's mean density along the view ray (green, as a square root of half of it) and how much of it is lit (blue)
         len = min(len, AirWater(eye.z + origin.z, dir.z, airBase));
-        float sum = 0, weights = 0, air = 0, airLit = 0, seen = 0; uint count = steps & 0xffff; float offset = GodRayOffset(cell), deep = 0;
+        float sum = 0, weights = 0, air = 0, airLit = 0, seen = 0; uint count = steps & 0xffff; float offset = GodRayOffset(cell, phase), deep = 0;
         for (uint i = 0; i < count; ++i) {
             float t = len * (float(i) + offset) / float(count), w = exp(-sigma * t); float3 p = eye + dir * t;
-            float on = SunReaches(p, toSun), d = AirDensity(p + origin, airDrift, airBase, airHeight);
+            float on = 0; [branch] if (!(steps & 0x100000)) on = SunReaches(p, toSun);   // bit 20: no sun or moon that gives light: nothing to trace
+            float d = AirDensity(p + origin, airDrift, airBase, airHeight);
             sum += w * on; weights += w; air += d; deep += d * airSigma * len / float(count);
             float through = d * exp(-deep); airLit += through * on; seen += through;
         }
-        return float4(sum / max(weights, 1e-6), sqrt(saturate(air / float(count) * 0.5)), airLit / max(seen, 1e-6), 1);
+        return float4(sum / max(weights, 1e-6), sqrt(saturate(air / float(count) * 0.5)), airLit / max(seen, 1e-6), len);
     }
-    float lit = GodRayMarch(eye, dir, len, toSun, steps & 0xffff, GodRayOffset(cell), sigma);
-    return float4(lit, lit, lit, 1);
+    float lit = GodRayMarch(eye, dir, len, toSun, steps & 0xffff, GodRayOffset(cell, phase), sigma);
+    return float4(lit, lit, lit, len);   // alpha: the length traced (the pass that keeps earlier frames compares it)
 }

@@ -23,11 +23,13 @@
 // So the loading screen is drawn by the game at the output size with no upscaler, and at every present (F4RHI_Frame)
 // and for the first world frame the state is what it was: no render-size change for the traced passes, the denoiser or
 // DLSS, whose history is dropped by the existing rule (not run for more than two presents).
+// The main menu has the same fault: Main::Swap (0x140d38700) draws a frame without a world (the menu over its film, the
+// start-up films) straight into the back buffer. It calls stage 3 before and stage 2 after such a frame, with the same effect.
 // Not touched: a loading screen that draws the world (LoadingMenu::Render's Main::DrawWorld_And_UI branch, the byte at
 // exe+0x5adbe0f): that is a world frame and keeps the render scale.
 //
 //   F4RHI_LOADSCALE=1   the switch. Off in the code, on in the play configuration (options\options.h). Off: the export answers 0, as a DLL without it.
-// Needs a game executable that calls the export (f4g_140cbfe30.cpp); without one nothing changes.
+// Needs a game executable that calls the export (f4g_140cbfe30.cpp, f4blk_140d30000_8_o2.cpp); without one nothing changes.
 
 static struct LoadScale {
     int asked = -1; bool saved = false; float ratio[4] = {}; char flag = 0;
@@ -35,6 +37,7 @@ static struct LoadScale {
 } g_loadScale;
 
 static bool LoadScaleAsked() { if (g_loadScale.asked < 0) g_loadScale.asked = EnvIs("F4RHI_LOADSCALE", "1") ? 1 : 0; return g_loadScale.asked == 1; }
+static void LoadScaleAsk(int on) { g_loadScale.asked = on; }   // F4RHI_MENUSHOTS (test)
 // Between stage 1 and stage 2 of a loading-screen frame (F4RHI_DlssGame: nothing of ours runs in that frame's anti-aliasing slot).
 static bool LoadScaleInside() { return g_loadScale.saved; }
 
@@ -51,13 +54,14 @@ extern "C" __declspec(dllexport) int __cdecl F4RHI_LoadScale(int stage, void* re
     LoadScale& s = g_loadScale;
     if (!renderTargetManager) return 0;
     char* mgr = static_cast<char*>(renderTargetManager); float* f = reinterpret_cast<float*>(mgr + 0xf88);   // current x, y, wanted x, y; +0xfa7: use the dynamic viewport
-    if (stage == 1) {
+    if (stage == 1 || stage == 3) {   // 3: a frame of Main::Swap without a world (the main menu, the start-up films)
         if (!LoadScaleAsked() || s.saved || g_hdr.saved) return 0;   // (g_hdr.saved: a world frame is between its own stages 1 and 2; never so on this thread)
         const bool scaled = f[0] > 0.3f && f[0] < 1 && f[1] > 0.3f && f[1] < 1;
         if (!scaled) return 0;   // the render scale is not in use (or not written yet): the loading screen is as the game draws it
-        if (LoadScaleWorldFrame()) { if (!s.worldSaid) { s.worldSaid = true; Log("load scale: this loading screen draws the world (Main::DrawWorld_And_UI): the render scale stays for it"); } return 0; }
+        if (stage == 1 && LoadScaleWorldFrame()) { if (!s.worldSaid) { s.worldSaid = true; Log("load scale: this loading screen draws the world (Main::DrawWorld_And_UI): the render scale stays for it"); } return 0; }
         memcpy(s.ratio, f, sizeof s.ratio); s.flag = mgr[0xfa7]; s.saved = true;
         f[0] = f[1] = f[2] = f[3] = 1.0f; mgr[0xfa7] = 0;
+        if (stage == 3) { static long menus = 0; if (++menus == 1 || menus == 600) Log("load scale: main menu or start-up film, frame %ld: drawn at ratio 1 (render scale %.3f x %.3f kept aside and put back before the present)", menus, s.ratio[0], s.ratio[1]); return 1; }
         if (g_presentIndex > s.lastAt + 2 || !s.frames) {   // the first loading-screen frame after something else was presented
             ++s.loads;
             if (s.loads <= 20 || s.loads % 50 == 0) Log("load scale: loading screen %ld: drawn at ratio 1 (render scale %.3f x %.3f and viewport flag %d kept aside and put back before each present); %ld loading-screen frames so far (F4RHI_LOADSCALE)", s.loads, s.ratio[0], s.ratio[1], (int)s.flag, s.frames);

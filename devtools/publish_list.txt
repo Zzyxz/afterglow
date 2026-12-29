@@ -19,10 +19,17 @@ docs/
 !docs/port/dlss_hdr.md
 !docs/port/hdr_output.md
 !docs/port/umbra_query.md
+!docs/port/upscalers.md
+!docs/port/water.md
+!docs/port/water_lamps.md
 !docs/port/rt_*.md
 !docs/release/RELEASE_NOTES_1.0.md
+!docs/release/RELEASE_NOTES_1.2.md
 # docs/release/README.md becomes README.md of the published tree and APPLYING.md goes into the change set; neither is
 # published under docs\ (make_patchset.ps1 places them).
 
 # Changes Windows' display settings; the project's own rules forbid running it.
 devtools/set_display.ps1
+
+# Searches an export before it is published; of no use to a reader.
+devtools/scan_export.py

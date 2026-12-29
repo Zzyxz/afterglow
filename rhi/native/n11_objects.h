@@ -79,7 +79,7 @@ struct Device {
     // state objects by description (Direct3D 11 hands out the same object for the same description)
     struct State { ID3D11DeviceChild* object; void (*unpin)(ID3D11DeviceChild*); }; std::mutex stateLock; std::unordered_map<UINT64, State> states; std::atomic<UINT> nextId{ 1 };   // unpin: gives up the table's hold
     // null views by resource dimension (index: D3D12_SRV_DIMENSION), and a null constant buffer's memory
-    D3D12_CPU_DESCRIPTOR_HANDLE nullSrv[12] = {}, nullUav = {}, nullRtv = {}; Chunk zeros;
+    D3D12_CPU_DESCRIPTOR_HANDLE nullSrv[12] = {}, nullUav = {}, nullRtv = {}; Chunk zeros, tune;   // tune: N11_SetTuning, 16 floats
     // uploads made outside any context (initial data), run before the next submitted list
     std::mutex initLock; ComPtr<ID3D12CommandAllocator> initAllocator; ComPtr<ID3D12GraphicsCommandList> initList; subq::ListPool initLists; bool initOpen = false; std::vector<Chunk> initChunks;
     struct InitSpare { UINT64 fence; ComPtr<ID3D12CommandAllocator> allocator; }; std::deque<InitSpare> initSpares;   // F4RHI_PLACED=2: the upload list's allocators are used again once the GPU has run them (else one is created per submit, inside a create call)

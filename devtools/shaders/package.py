@@ -9,7 +9,7 @@ and an output inside the repository that git does not ignore is refused. To use 
 (F4RHI_DXIL=1 looks for f4rhi_shaders.bin there) or name it with F4RHI_DXIL_PACKAGE.
 
 build options:
-  --work DIR          the shader work folder (default <repository>/.local/shaders)
+  --work DIR          the shader work folder (default: F4SHADER_WORK, else <repository>/.local/shaders)
   --dxil NAME         folder of the dxc build under the work folder (default dxil)
   --build TEXT        the dxc flags of that build, recorded in the header (default "-Od" for dxil, required otherwise)
   --out FILE          the package (default <work>/package/f4rhi_shaders.bin); FILE.txt lists the entries
@@ -385,7 +385,7 @@ def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     b = sub.add_parser("build")
-    b.add_argument("--work", default=os.path.join(REPO, ".local", "shaders"))
+    b.add_argument("--work", default=pipeline.WORK)
     b.add_argument("--dxil", default="dxil")
     b.add_argument("--build", default=None)
     b.add_argument("--out", default=None)

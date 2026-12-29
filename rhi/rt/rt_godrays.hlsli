@@ -6,7 +6,8 @@
 // The trace runs on every second pixel of every second row. Each traced pixel takes `steps` samples along its view ray,
 // evenly spaced and shifted by one of 16 offsets that repeat every 4 x 4 traced pixels; the apply pass averages the
 // 4 x 4 traced pixels around each full-resolution pixel whose depth is like its own, so a pixel sees 16 x steps
-// evenly spaced samples. Nothing changes from frame to frame: no history is needed and nothing flickers.
+// evenly spaced samples. With
+// F4RHI_GODRAYS_JITTER=0 nothing changes from frame to frame; without it the offsets move, for the upscaler to average.
 //
 // The includer defines, before including:
 //   GODRAY_LIT(p, toSun)   0..1: how much of the sun reaches the point p (for GodRayMarch)
@@ -19,6 +20,15 @@
 static const float kGodRayOrder[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
 // `cell`: the traced pixel's coordinates (full-resolution coordinates halved).
 float GodRayOffset(uint2 cell) { return (kGodRayOrder[(cell.x & 3) + (cell.y & 3) * 4] + 0.5) / 16.0; }
+// `phase` (0..1, another one each frame; F4RHI_GODRAYS_JITTER): every offset moved by the same amount round the circle, so that the
+// upscaler, which averages over frames, sees many times the samples of one frame.
+float GodRayOffset(uint2 cell, float phase) { return frac(GodRayOffset(cell) + phase); }
+
+// Which of the two a block takes when it holds a near surface and a far one (a gap in a window, a lamp post against the street): half of
+// the blocks the farthest pixel, half the nearest, in a pattern in which both halves have offsets spread evenly over 0..1. With one
+// fixed pixel a block, the camera's movement within a pixel decided from frame to frame which of the two was traced at all, and the
+// haze of the other came and went (F4RHI_GODRAYS_EDGES).
+bool GodRayPicksFar(uint2 cell) { return (((cell.x >> 1) + cell.y) & 1) != 0; }
 
 #ifdef GODRAY_LIT
 // The lit share of the view ray from `eye` along `dir` up to `reach`, each sample weighted by what the air lets
@@ -35,32 +45,43 @@ float GodRayMarch(float3 eye, float3 dir, float reach, float3 toSun, uint steps,
 #endif
 
 #ifdef GODRAY_TRACED
-float GodRayFilter(int2 p)
-{
-    float zc = 1.0001 - GODRAY_DEPTH(p), sum = 0, n = 0;
-    // GODRAY_SHIFT (the includer may define it; 1 when not): the traced pixels are every 2^shift-th of every 2^shift-th
-    // row. 2 is F4RHI_GODRAYS_STRIDE=4: a sixteenth of the pixels, the same 16 x steps samples a pixel from an area
-    // twice as wide and high.
+// GODRAY_SHIFT (the includer may define it; 1 when not): the traced pixels are every 2^shift-th of every 2^shift-th
+// row. 2 is F4RHI_GODRAYS_STRIDE=4: a sixteenth of the pixels, the same 16 x steps samples a pixel from an area
+// twice as wide and high.
 #ifndef GODRAY_SHIFT
 #define GODRAY_SHIFT 1
 #endif
-    int2 first = (p >> GODRAY_SHIFT) - 2 + ((p >> (GODRAY_SHIFT - 1)) & 1);   // the four traced columns and rows nearest this pixel
-    for (int y = 0; y < 4; ++y) for (int x = 0; x < 4; ++x) {
-        int2 q = (first + int2(x, y)) << GODRAY_SHIFT; float zq = 1.0001 - GODRAY_DEPTH(q);
-        float w = abs(zq / zc - 1) < 0.03 ? 1 : 0; sum += GODRAY_TRACED(q) * w; n += w;
-    }
-    return n > 0 ? sum / n : GODRAY_TRACED((p >> GODRAY_SHIFT) << GODRAY_SHIFT);
+// The average is a window four traced pixels wide that moves with the pixel, not in steps from block to block (a beam's edge
+// came out as a staircase): the outermost of the five columns and rows count by the part of them that is inside. Whatever the
+// pixel, each of the 16 offsets has the same share in it. The weight by depth falls off instead of ending at one value, and
+// never quite reaches zero: a wire with no traced pixel of its own takes what is around it.
+float GodRayWindow(float d) { return saturate(2.5 - abs(d)); }
+float GodRayAlike(int2 q, float zc) { float r = abs((1.0001 - GODRAY_DEPTH(q)) / zc - 1); return max(saturate((0.05 - r) / 0.03), 0.001 / (1 + 50 * r)); }
+#define GODRAY_FILTER(NAME, TYPE, TRACED) \
+TYPE NAME(int2 p) \
+{ \
+    float zc = 1.0001 - GODRAY_DEPTH(p), n = 0; TYPE sum = 0; float2 u = float2(p) / float(1u << (uint)GODRAY_SHIFT); int2 first = int2(floor(u + 0.5)) - 2; \
+    for (int y = 0; y < 5; ++y) for (int x = 0; x < 5; ++x) { \
+        int2 c = first + int2(x, y); float w = GodRayWindow(c.x - u.x) * GodRayWindow(c.y - u.y); if (w <= 0 || c.x < 0 || c.y < 0) continue; \
+        int2 q = c << GODRAY_SHIFT; w *= GodRayAlike(q, zc); sum += TRACED(q) * w; n += w; \
+    } \
+    return sum / max(n, 1e-6); \
 }
+GODRAY_FILTER(GodRayFilter, float, GODRAY_TRACED)
 #ifdef GODRAY_TRACED3
-float3 GodRayFilter3(int2 p)   // the same average of all three channels (F4RHI_AIR)
+GODRAY_FILTER(GodRayFilter3, float3, GODRAY_TRACED3)   // the same average of all three channels (F4RHI_AIR)
+#endif
+#ifdef GODRAY_TRACED4
+// The same average where the traced pixel brings the length of its ray (alpha): `len` is the pixel's own. A traced pixel is then not
+// tied to one place in its block (GodRayPick below), and one read does for two.
+float3 GodRayFilterLen(int2 p, float len)
 {
-    float zc = 1.0001 - GODRAY_DEPTH(p), n = 0; float3 sum = 0;
-    int2 first = (p >> GODRAY_SHIFT) - 2 + ((p >> (GODRAY_SHIFT - 1)) & 1);
-    for (int y = 0; y < 4; ++y) for (int x = 0; x < 4; ++x) {
-        int2 q = (first + int2(x, y)) << GODRAY_SHIFT; float zq = 1.0001 - GODRAY_DEPTH(q);
-        float w = abs(zq / zc - 1) < 0.03 ? 1 : 0; sum += GODRAY_TRACED3(q) * w; n += w;
+    float n = 0; float3 sum = 0; float2 u = float2(p) / float(1u << (uint)GODRAY_SHIFT); int2 first = int2(floor(u + 0.5)) - 2; len = max(len, 1);
+    for (int y = 0; y < 5; ++y) for (int x = 0; x < 5; ++x) {
+        int2 c = first + int2(x, y); float w = GodRayWindow(c.x - u.x) * GodRayWindow(c.y - u.y); if (w <= 0 || c.x < 0 || c.y < 0) continue;
+        float4 v = GODRAY_TRACED4(c); if (v.a <= 0) continue; float r = abs(v.a / len - 1); w *= max(saturate((0.05 - r) / 0.03), 0.001 / (1 + 50 * r)); sum += v.rgb * w; n += w;
     }
-    return n > 0 ? sum / n : GODRAY_TRACED3((p >> GODRAY_SHIFT) << GODRAY_SHIFT);
+    return sum / max(n, 1e-6);
 }
 #endif
 #endif

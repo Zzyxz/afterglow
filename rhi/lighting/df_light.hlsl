@@ -42,6 +42,10 @@
 #ifndef DF_FAR_AMBIENT
 #define DF_FAR_AMBIENT 0.85
 #endif
+// The module's own constants (rhi\native, N11_SetTuning): y = F4RHI_FAR_COLOUR, in place of DF_FAR_SATURATION; 0: not given.
+#if DF_MODEL != 0 && defined(DF_SUN)
+cbuffer Tuning : register(b11) { float4 tuning; }
+#endif
 #define DF_FAR_NEAR 7000.0
 #define DF_FAR_FAR 11000.0
 
@@ -316,7 +320,7 @@ PsOut main(float4 svPosition : SV_Position)
         float farAway = smoothstep(DF_FAR_NEAR, DF_FAR_FAR, length(P));
         float3 a = max(albedo.xyz, 0.004);
         float lum = dot(a, float3(0.2126, 0.7152, 0.0722));
-        float3 wanted = max(lerp(lum.xxx, a, DF_FAR_SATURATION), 0.0) * pow(lum / 0.15, DF_FAR_CONTRAST - 1.0);
+        float3 wanted = max(lerp(lum.xxx, a, tuning.y > 0.0 ? tuning.y : DF_FAR_SATURATION), 0.0) * pow(lum / 0.15, DF_FAR_CONTRAST - 1.0);
         diffuseSum *= lerp(1.0, min(wanted / a, 3.0), farAway);
     }
 #endif

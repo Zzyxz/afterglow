@@ -82,6 +82,9 @@ if (-not $Only -or $Only -eq 'cull') {
     Invoke-Config 'full' (With @{ F4RHI_SCENEJOBS = '3' }) @('cull')
     Invoke-Config 'cull' (With @{ F4RHI_SCENEJOBS = '3'; F4RHI_CASTERCULL = '1' }) @('cull')
 }
+if (-not $Only -or $Only -eq 'notes') {
+    Invoke-Config 'smooth'  (With @{ F4RHI_SMOOTH = '1'; F4RHI_RTWORKERS = 'auto' }) @('notes')   # registrations noted, destroyed, made again: every order round the feed's scan
+}
 if (-not $Only -or $Only -eq 'stress') {
     # hitch-s1b: geometries destroyed by another thread while the feed, the read-ahead and the instance walk run
     Invoke-Config 'smooth'  (With @{ F4RHI_SMOOTH = '1'; F4RHI_RTWORKERS = 'auto' }) @('stress')

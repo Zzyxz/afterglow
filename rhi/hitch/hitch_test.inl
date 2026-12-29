@@ -26,6 +26,9 @@ extern "C" __declspec(dllexport) int __cdecl F4RHI_HitchTest(int op, void* a, vo
         const BuildArgs* in = static_cast<const BuildArgs*>(a); RayViewArgs r = {};
         if (!ClipToWorld(in->viewProj, in->viewDir, r.clipToWorld, nullptr)) return 0;
         memcpy(r.posAdjust, in->posAdjust, sizeof r.posAdjust); memcpy(r.toSun, in->toSun, sizeof r.toSun); r.shadows = 1; memcpy(g_cameraPos, in->posAdjust, sizeof g_cameraPos);
+        // F4RHI_TEST_EARLY=ms: as in the game, the early walk is asked for (F4RHI_GeoBegin) and the build comes that much later
+        static const double gap = [] { char e[16]; return GetEnvironmentVariableA("F4RHI_TEST_EARLY", e, sizeof e) ? atof(e) : -1.0; }();
+        if (gap >= 0) { scenejobs::EarlyAsk(); const double g0 = NowMs(); while (NowMs() - g0 < gap) YieldProcessor(); }
         const double t0 = NowMs(); const bool ok = scenejobs::BuildOnly(r);
         if (b) { BuildOut* o = static_cast<BuildOut*>(b); o->ms = NowMs() - t0; o->listed = scene.listedInstances; o->top = scene.liveInstances; o->meshes = (unsigned)scene.blas.size(); o->waiting = (unsigned)(scenejobs::g_waiting + (scenejobs::PrepOn() ? scenejobs::PrepWaiting() : 0)); }
         return ok ? 1 : 0; }
@@ -70,6 +73,22 @@ extern "C" __declspec(dllexport) int __cdecl F4RHI_HitchTest(int op, void* a, vo
         for (const rtp::Light& l : em.lights) { const float v[8] = { l.pos[0], l.pos[1], l.pos[2], l.radius, l.color[0], l.color[1], l.color[2], (float)(l.flags & 0xffff) }; const unsigned long long k = Mix(v, sizeof v); o[2] += k * (k | 1); if (l.flags & rtp::LIGHT_HEMI) ++o[3]; }
         for (const auto& e : em.shapes) if (e.second.why == 1) ++o[4];
         return (int)em.lights.size(); }
+    // op 22: F4RHI_SCENEDEFER, the order of things forced: a: const char*, one letter a step, all with the instance table held (the feed's
+    //        thread waits): n the geometry is registered (noted), d destroyed and written over, b made again at the same address,
+    //        t the feed's scan (which takes the list of the destroyed), T the same without the feed, x the notes thrown away as at
+    //        a present, r the notes are gone through. b: void*[2] the geometry and 0x190 bytes to make it of again. Returns how many of its
+    //        notes were read in the r steps; -1: the notes are not on; -2: a read faulted.
+    case 22: { const char* s = static_cast<const char*>(a); void* const* q = static_cast<void* const*>(b); char* const geo = static_cast<char*>(q[0]); if (!scenejobs::g_deferOn.load()) return -1;
+        scenejobs::TableHold table; scenejobs::RegDrop(); const long long faults = g_life.faults.load(); long long read = 0;
+        for (; *s; ++s) switch (*s) {
+            case 'n': F4RHI_Geometry(geo, geo, geo, 0, 0, 1u << 25); break;
+            case 'd': F4RHI_GeometryLife(geo, 0); memset(geo, 0xff, 0x190); break;
+            case 'b': memcpy(geo, q[1], 0x190); F4RHI_GeometryLife(geo, 1); break;
+            case 't': CasterFeed(); break;
+            case 'T': { std::vector<const void*> gone; const unsigned long long seq = LifeTake(nullptr, &gone); LifeForget(gone, seq, true); break; }
+            case 'x': scenejobs::RegDrop(); break;
+            case 'r': { const long long was = (long long)scene.seen; scenejobs::RegWork(); read += (long long)scene.seen - was; break; } }
+        return g_life.faults.load() != faults ? -2 : (int)read; }
     case 17: scenejobs::g_testLag = a ? *static_cast<const int*>(a) : 0; return 1;
     // hitch-s1d: op 19: skinned stand-ins, a new pose each call (what SceneSkinned leaves in scene.skinned, without the
     // game's bones). a: UINT[4] count, vertices a side, flags (1: the counts change under the key every 16 calls, as a

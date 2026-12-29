@@ -389,7 +389,7 @@ static std::map<std::string, double> passMs, passLow; static std::map<std::strin
 static UINT frameIndex = 0;
 
 struct Opt { UINT shadowSpp = 1, giSpp = 1, flags = rtp::FLAG_SUN, lights = 0, mode = 0; bool denoise = true, gi = true, furnace = false; V3 barShift = { 0, 0, 0 }, barWas = { 0, 0, 0 }; int scene = 0; float floorShare = 0;   // lights: how many of the lights last given to SetLights; barWas: the bar's shift last frame
-    V3 toSun = kToSun; UINT godSteps = 0; bool godReference = false; float godReach = 12000; bool nrd = gOptNrd; bool godPacked = false, godHalf = false; UINT godStride = 2; float thinLayers = 3, thinTint = 1; };   // godPacked: the trace packed as F4RHI_GODRAYS_PACK does; godHalf: and dispatched over the packed rectangle only (for timing; without it the rest is written 0)   // thinLayers, thinTint: with rtp::FLAG_TRANSMIT (rt_test_transmit.inl)   // nrd: NRD denoises (when the passes have one: -nrd)   // godSteps: the sun-shaft passes run too (into gGod, gGodOut)
+    V3 toSun = kToSun; UINT godSteps = 0; bool godReference = false; float godReach = 12000; bool nrd = gOptNrd; bool godPacked = false, godHalf = false; UINT godStride = 2; float thinLayers = 3, thinTint = 1, bounceGrey = 0; };   // godPacked: the trace packed as F4RHI_GODRAYS_PACK does; godHalf: and dispatched over the packed rectangle only (for timing; without it the rest is written 0)   // thinLayers, thinTint: with rtp::FLAG_TRANSMIT (rt_test_transmit.inl)   // nrd: NRD denoises (when the passes have one: -nrd)   // godSteps: the sun-shaft passes run too (into gGod, gGodOut)
 static void Frame(const Camera& camGiven, const Camera& prevGiven, const Opt& o)
 {
     Camera cam = camGiven, prev = prevGiven;
@@ -405,7 +405,7 @@ static void Frame(const Camera& camGiven, const Camera& prevGiven, const Opt& o)
     const float ambT[4] = { 0.25f, 0.32f, 0.45f, 1 }, ambZ[4] = { 0.10f, 0.12f, 0.15f, 0 }; memcpy(c.ambT, ambT, 16); memcpy(c.ambZ, ambZ, 16);
     if (o.furnace) { c.ambT[0] = c.ambT[1] = c.ambT[2] = 1; c.ambZ[0] = c.ambZ[1] = c.ambZ[2] = 0; c.flags &= ~rtp::FLAG_SUN; }
     c.size[0] = (float)RW; c.size[1] = (float)RH; c.invSize[0] = 1.0f / RW; c.invSize[1] = 1.0f / RH;
-    c.jitter[0] = cam.jit[0]; c.jitter[1] = cam.jit[1]; c.prevJitter[0] = prev.jit[0]; c.prevJitter[1] = prev.jit[1]; c.flags |= gExtraFlags; c.pad1 = gBump; c.thinLayers = o.thinLayers; c.thinTint = o.thinTint;
+    c.jitter[0] = cam.jit[0]; c.jitter[1] = cam.jit[1]; c.prevJitter[0] = prev.jit[0]; c.prevJitter[1] = prev.jit[1]; c.flags |= gExtraFlags; c.pad1 = gBump; c.thinLayers = o.thinLayers; c.thinTint = o.thinTint; c.pad2 = o.bounceGrey;
     c.shadowSpp = o.shadowSpp; c.giSpp = o.giSpp; c.lightCount = (std::min)(o.lights, lightsSet); c.rayBias = 1.0f;
     c.giRayLength = 1e5f; c.giClamp = 50; c.offscreenBounce = o.floorShare; c.shadowRayLength = 1e5f;
     memcpy(c.gridMin, gridConstants.gridMin, sizeof c.gridMin); c.gridInvCell = gridConstants.gridInvCell; memcpy(c.gridDim, gridConstants.gridDim, sizeof c.gridDim);
@@ -1001,7 +1001,16 @@ int main(int argc, char** argv)
         printf("        floor by the green wall reference %.3f %.3f %.3f   denoised %.3f %.3f %.3f\n", green[0], green[1], green[2], greenD[0], greenD[1], greenD[2]);
         double rr = (red[0] / red[1]) / (mid[0] / mid[1]), rd = (redD[0] / redD[1]) / (midD[0] / midD[1]), gr = (green[1] / green[0]) / (mid[1] / mid[0]), gd = (greenD[1] / greenD[0]) / (midD[1] / midD[0]);
         Expect(rr > 1.15 && rd > 1.15, "colour bleeds from the sunlit red wall: red/green of the light is %.2fx the mid-floor's (reference), %.2fx (denoised); > 1.15", rr, rd);
-        Expect(gr > 1.02 && gd > 1.02, "colour bleeds from the green wall (lit by sky and bounce only): green/red is %.3fx the mid-floor's (reference), %.3fx (denoised); > 1.02", gr, gd); }
+        Expect(gr > 1.02 && gd > 1.02, "colour bleeds from the green wall (lit by sky and bounce only): green/red is %.3fx the mid-floor's (reference), %.3fx (denoised); > 1.02", gr, gd);
+        // F4RHI_GI_COLOUR=0 (pad2 = 1): as bright, but with the hue of the ambient alone, wherever on the floor (kept: the lamp's and the glowing box's colour, not near here)
+        Img own; { Opt q = o; q.denoise = false; q.giSpp = 32; q.bounceGrey = 1; for (int i = 0; i < 4; ++i) { Frame(cam, cam, q); Accumulate(own, ReadBack(passes.GiHalf())); } Scale(own, 0.25f); }
+        double r0[3], m0[3]; FloorMean(own, depth, cam, strip(-290, -230), r0); FloorMean(own, depth, cam, strip(-30, 30), m0);
+        auto lum3 = [](const double* p) { return 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]; };
+        printf("        with F4RHI_GI_COLOUR=0  by the red wall %.3f %.3f %.3f, middle %.3f %.3f %.3f\n", r0[0], r0[1], r0[2], m0[0], m0[1], m0[2]);
+        const double skyRg = 0.33 / 0.416;   // red / green of the ambient from 45 degrees up; it is 0.78 from the horizon and 0.80 from the zenith
+        Expect(std::fabs(r0[0] / r0[1] / skyRg - 1) < 0.05 && std::fabs(m0[0] / m0[1] / skyRg - 1) < 0.05, "F4RHI_GI_COLOUR=0: bounced sunlight has the ambient's hue, by the red wall too: red/green %.3f and %.3f, the ambient's %.3f (it is %.3f and %.3f at 100)", r0[0] / r0[1], m0[0] / m0[1], skyRg, red[0] / red[1], mid[0] / mid[1]);
+        Expect(std::fabs(lum3(r0) / lum3(red) - 1) < 0.08 && std::fabs(lum3(m0) / lum3(mid) - 1) < 0.08, "and is as bright: luminance %.3fx by the red wall, %.3fx in the middle", lum3(r0) / lum3(red), lum3(m0) / lum3(mid));
+    }
     {   // a local light reaches hits
         Opt r = o; r.denoise = false; r.giSpp = 32; r.lights = 1; Frame(cam, cam, r); Img lit = ReadBack(passes.GiHalf()); SavePng(out + "gi_with_lamp_32spp.png", lit, 1, 2);
         auto back = [](V3 p) { return p.y > 100 && p.y < 280 && p.x > -250 && p.x < 0; }; double a[3], b[3]; FloorMean(giRef, depth, cam, back, a); FloorMean(lit, depth, cam, back, b);
@@ -1142,7 +1151,14 @@ int main(int argc, char** argv)
           card[on] = nc ? sc / nc : 0; bar[on] = nb ? sb / nb : 0; }
       printf("        sun reaching the card's back (%ld pixels): %.3f without, %.3f with; the solid bar's pixels (%ld): %.3f without, %.3f with\n", nc, card[0], card[1], nb, bar[0], bar[1]);
       Expect(nc > 2000 && card[0] == 0 && card[1] > 0.6, "the back of a thin sheet gets the sun its front gets: %.3f (> 0.6; 0 without the flag)", card[1]);
-      Expect(nb > 2000 && std::fabs(bar[1] - bar[0]) < 0.02, "and a solid body still shadows its own far side: %.3f against %.3f", bar[1], bar[0]); }
+      Expect(nb > 2000 && std::fabs(bar[1] - bar[0]) < 0.02, "and a solid body still shadows its own far side: %.3f against %.3f", bar[1], bar[0]);
+      // a wall made of one sheet (the red one, from outside): its back stays dark, as in the game's shadow map; F4RHI_BACKSUN=2 is the older way
+      Camera c3; c3.eye = { -700, -120, 250 }; c3.target = { -300, -120, 250 }; c3.Update(); double wall[2] = {}; long nw = 0;
+      for (int old = 0; old < 2; ++old) { Opt r = o; r.gi = false; r.denoise = false; r.shadowSpp = 16; r.flags |= rtp::FLAG_BACKSUN | (old ? rtp::FLAG_BACK_SHEETS : 0); Frame(c3, c3, r);
+          Img m = ReadBack(passes.ShadowResult()), d2 = ReadBack(gDepth.Get()); double sw = 0; nw = 0;
+          for (int y = 0; y < (int)H; y += 2) for (int x = 0; x < (int)W; x += 2) { float z = d2.at(x, y)[0]; if (z >= 0.99999f) continue; V3 p = c3.Unproject(x + 0.5f, y + 0.5f, z); if (std::fabs(p.x + 300) < 0.5f && p.y > -200 && p.y < -50 && p.z > 200 && p.z < 350) { sw += m.at(x, y)[1]; ++nw; } }
+          wall[old] = nw ? sw / nw : -1; }
+      Expect(nw > 2000 && wall[0] < 0.002 && wall[1] > 0.9, "the back of a wall made of one sheet gets no sun through it: %.4f (< 0.002; with FLAG_BACK_SHEETS, the older way, %.3f)", wall[0], wall[1]); }
 
     PackedTests(cam);
     RegenTests(cam);

@@ -12,6 +12,8 @@ if (-not $NoBuild) {
     $dlssg = Join-Path $root 'rhi\out\nvngx_dlssg.dll'; if (Test-Path $dlssg) { Copy-Item $dlssg $Folder -Force }
     # NVIDIA's DLSS Ray Reconstruction runtime (F4RHI_DLSS_RR), the same way
     $dlssd = Join-Path $root 'rhi\out\nvngx_dlssd.dll'; if (Test-Path $dlssd) { Copy-Item $dlssd $Folder -Force }
+    # AMD's and Intel's upscalers (F4RHI_UPSCALER)
+    foreach ($f in 'amd_fidelityfx_loader_dx12.dll', 'amd_fidelityfx_upscaler_dx12.dll', 'libxess.dll') { $p = Join-Path $root "rhi\out\$f"; if (Test-Path $p) { Copy-Item $p $Folder -Force } }
 }
 $e = @{ F4RHI_MODE = 'native'; F4RHI_FRAMESHOTS = '1' }; foreach ($k in $Env.Keys) { $e[$k] = $Env[$k] }
 & (Join-Path $root 'devtools\run_game_test.ps1') -View 0 -Seconds $Seconds -LoadTimeout $LoadTimeout -Env $e -Out $Out -Folder $Folder -Console $Console -Until $Until

@@ -12,6 +12,7 @@
 namespace n11 {
 
 enum Stage { kVS, kPS, kHS, kDS, kGS, kCS, kStages };
+enum { kTuneSlot = 11 };   // no pixel shader of the game's declares b11: it holds the module's own constants for the replacement shaders
 enum { kCbSlots = 14, kSrvSlots = ShaderInfo::kMaxSrv, kSamplerSlots = 16, kUavSlots = 8, kVbSlots = 16, kRtSlots = 8 };
 // Constant-buffer registers of the vertex and pixel stages that are root descriptors, bound by address with no descriptor
 // written: the ones the game's shaders use (b0-b2 per shader; b9-b13 bones, frame constants, instance transforms). They

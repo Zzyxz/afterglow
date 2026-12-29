@@ -93,6 +93,33 @@ static void PartCurve()
         Say("  %6.2f   %6.3f   %6.3f   %6.3f   %6.3f", c, fmin(hdrm::GameCurve(c, 0.02), 1.0), fmin(hdrm::ExtendedCurve(c, 0.02, 2, 0.5), 2.0), fmin(hdrm::ExtendedCurve(c, 0.02, 5, 0.5), 5.0), fmin(hdrm::ExtendedCurve(c, 0.02, 7.5, 0.5), 7.5));
 }
 
+// ---- the colour of highlights (F4RHI_HDR_COLOUR) ------------------------------------------------------------------------
+// Hue and saturation (Oklab) of warm colours at rising brightness: the game's picture as it clips at white, and the extended
+// one before and after MatchColour. The picture that is seen has its luminance from the extended curve and must have the
+// colour of the game's.
+static void PartColour()
+{
+    printf("== 2b. the colour of highlights (CPU)\n");
+    struct Named { const char* name; double c[3]; }; const Named set[] = { { "yellow", { 1, 0.8, 0.15 } }, { "amber", { 1, 0.55, 0.1 } }, { "orange", { 1, 0.35, 0.06 } }, { "red", { 1, 0.08, 0.05 } }, { "skin", { 1, 0.6, 0.4 } }, { "sky", { 0.35, 0.6, 1 } } };
+    const double E = 0.02, P = 7.4, s = 0.5; double worstHue = 0, worstSat = 0, worstLum = 0, most0 = 0, mostSat0 = 0, worstDim = 0; bool under = true;
+    Say("peak 7.4 x paper white; hue in degrees (yellow about 105, orange 60, red 30), saturation = chroma over lightness:");
+    Say("  colour  exposure   game: hue   sat      0 %%: hue   sat    100 %%: hue   sat");
+    for (const Named& n : set) for (double e : { 0.5, 1.0, 2.0, 4.0, 8.0, 16.0 }) {
+        double game[3], wide[3], clip[3], out[3]; bool over = false; const double cs = hdrm::ShoulderInput(s, E);
+        for (int i = 0; i < 3; ++i) { const double c = n.c[i] * e; game[i] = hdrm::GameCurve(c, E); wide[i] = hdrm::ExtendedCurve(c, E, P, s); clip[i] = fmin(fmax(game[i], 0), 1); if (c > cs) over = true; }
+        if (over) hdrm::MatchColour(wide, game, 1, out); else for (int i = 0; i < 3; ++i) { out[i] = wide[i]; if (wide[i] != game[i]) under = false; }
+        double L, C, H, L0, C0, H0, L1, C1, H1; hdrm::OkLch(clip, &L, &C, &H); hdrm::OkLch(wide, &L0, &C0, &H0); hdrm::OkLch(out, &L1, &C1, &H1);
+        auto turn = [](double a, double b) { double d = fabs(a - b); return d > 180 ? 360 - d : d; };
+        if (C / L > 0.01) { worstHue = fmax(worstHue, turn(H, H1)); most0 = fmax(most0, turn(H, H0)); } worstSat = fmax(worstSat, fabs(C1 / L1 - C / L)); mostSat0 = fmax(mostSat0, C0 / L0 - C / L);
+        const double lw = 0.2126 * wide[0] + 0.7152 * wide[1] + 0.0722 * wide[2], lo = 0.2126 * out[0] + 0.7152 * out[1] + 0.0722 * out[2]; worstLum = fmax(worstLum, fabs(lo / lw - 1)); worstDim = fmax(worstDim, fmax(out[0], fmax(out[1], out[2])) / P);
+        Say("  %-7s %5.1f       %6.1f  %.3f     %6.1f  %.3f     %6.1f  %.3f", n.name, e, H, C / L, H0, C0 / L0, H1, C1 / L1);
+    }
+    Check(most0 > 20 && mostSat0 > 0.1, "at 0 %% the fault is there: hue off by up to %.1f degrees, saturation higher by up to %.3f", most0, mostSat0);
+    Check(worstHue < 1e-6 && worstSat < 1e-9, "at 100 %% hue and saturation are the game's: largest differences %.1e degrees, %.1e", worstHue, worstSat);
+    Check(worstLum < 1e-9 && worstDim <= 1.0001, "and the luminance stays the extended curve's (%.1e), no channel over the peak (highest %.3f of it)", worstLum, worstDim);
+    Check(under, "a pixel with every channel under the shoulder is not touched");
+}
+
 // ---- a small Direct3D 11 harness (WARP, or any device) -------------------------------------------------------------------
 struct Gpu {
     ComPtr<ID3D11Device> dev; ComPtr<ID3D11DeviceContext> ctx; ComPtr<ID3D11VertexShader> vs; ComPtr<ID3D11SamplerState> point, linear;
@@ -205,7 +232,10 @@ static void PartShaders(Gpu& g, const std::string& blobs)
             for (size_t i = 0; i < a.size(); ++i) { const double d = fabs(a[i] - b[i]); worstAbs = fmax(worstAbs, d); if (fabs(b[i]) > 1e-3) worstRel = fmax(worstRel, d / fabs(b[i])); }
             Check(worstAbs < 2e-5 && worstRel < 2e-5, "%s, %s, peak = paper white: replacement against the game's shader over %u pixels (scene 0.001 to 60): largest difference %.1e absolute, %.1e relative", variant ? "fade variant" : "tone map", s.name, kN * kN, worstAbs, worstRel); }
         // (b) peak 5 x paper white, shoulder 0.5
+        // with F4RHI_HDR_COLOUR = 0 (b11 x = 1): the extended curve and nothing more
         ComPtr<ID3D11PixelShader> wide = Replacement(g, variant, 5.0, 0.5, 1.0); if (!wide) return;
+        auto keepAt = [&g](float x) { const float v[4] = { x, 0, 0, 0 }; ComPtr<ID3D11Buffer> b = MakeCb(g, v, 16); ID3D11Buffer* p = x > 0 ? b.Get() : nullptr; g.ctx->PSSetConstantBuffers(11, 1, &p); };
+        keepAt(1);
         Draw(g, wide.Get(), outB, srv, 4, smp, 4, cb.Get(), 2); std::vector<double> w = Read(g, outB);
         const double cs = hdrm::ShoulderInput(0.5, E); double worstBelow = 0, worstCpu = 0; size_t nBelow = 0, nAbove = 0;
         for (UINT y = 0; y < kN; ++y) for (UINT x = 0; x < kN; ++x) { const size_t i = ((size_t)y * kN + x) * 4; if (mask[i + 3]) continue;
@@ -217,6 +247,16 @@ static void PartShaders(Gpu& g, const std::string& blobs)
                 worstCpu = fmax(worstCpu, fabs(w[i + k] - v[k]) / fmax(fabs(v[k]), 0.05)); } }
         Check(worstBelow < 1e-6 && nBelow > 1000, "%s, %s, peak 5 x: where every channel is under the shoulder (%zu pixels) the picture is the peak = paper white picture: largest difference %.1e", variant ? "fade variant" : "tone map", s.name, nBelow, worstBelow);
         Check(worstCpu < 2e-4 && nAbove > 1000, "%s, %s, peak 5 x: all pixels against the CPU arithmetic (%zu of them above the shoulder): largest relative difference %.1e", variant ? "fade variant" : "tone map", s.name, nAbove, worstCpu);
+        // (c) the same with 100 %, 60 %, and with nothing bound (which means 100 %)
+        const float keeps[3] = { 2.0f, 1.6f, 0.0f };
+        for (float k11 : keeps) { keepAt(k11); Draw(g, wide.Get(), outA, srv, 4, smp, 4, cb.Get(), 2); std::vector<double> m = Read(g, outA); const double keep = k11 >= 1 ? k11 - 1 : 1; double worst = 0, worstLow = 0, worstHue = 0; size_t hues = 0;
+            for (UINT y = 0; y < kN; ++y) for (UINT x = 0; x < kN; ++x) { const size_t i = ((size_t)y * kN + x) * 4; if (mask[i + 3]) continue; double game[3], want[3], ext[3]; bool over = false;
+                for (int k = 0; k < 3; ++k) { game[k] = a[i + k]; ext[k] = w[i + k]; if (((double)scene[i + k] + bloom[i + k]) * e > cs) over = true; }   // a: the game's picture (peak = paper white), w: the extended one
+                if (over) hdrm::MatchColour(ext, game, keep, want); else for (int k = 0; k < 3; ++k) want[k] = ext[k];
+                for (int k = 0; k < 3; ++k) (over ? worst : worstLow) = fmax(over ? worst : worstLow, fabs(m[i + k] - want[k]) / fmax(fabs(want[k]), 0.05));
+                if (over && keep == 1) { double clip[3], got[3], L, C, H, L1, C1, H1; for (int k = 0; k < 3; ++k) { clip[k] = fmin(fmax(game[k], 0), 1); got[k] = m[i + k]; } hdrm::OkLch(clip, &L, &C, &H); hdrm::OkLch(got, &L1, &C1, &H1); if (L > 0.1 && C / L > 0.02) { double d = fabs(H - H1); if (d > 180) d = 360 - d; worstHue = fmax(worstHue, d); ++hues; } } }
+            Check(worst < 2e-3 && worstLow < 1e-6 && (keep < 1 || (worstHue < 0.1 && hues > 1000)), "%s, %s, colour match %s: against the CPU arithmetic within %.1e; under the shoulder no difference from 0 %% (%.1e)%s", variant ? "fade variant" : "tone map", s.name, k11 == 0 ? "not given (100 %)" : keep == 1 ? "100 %" : "60 %", worst, worstLow, keep == 1 ? "; hue is the game's" : ""); }
+        keepAt(0);
         // the masked corner is the scene colour untouched
         double worstMask = 0; for (UINT y = 0; y < 8; ++y) for (UINT x = kN - 8; x < kN; ++x) { const size_t i = ((size_t)y * kN + x) * 4; for (int k = 0; k < 3; ++k) worstMask = fmax(worstMask, fabs(w[i + k] - scene[i + k])); }
         if (variant == 0 && &s == &sets[0]) Check(worstMask == 0, "pixels with mask value 4 pass through untouched (difference %.1e)", worstMask);
@@ -440,7 +480,7 @@ int main(int argc, char** argv)
 {
     std::string blobs; bool gpu = false; const char* adapter = "NVIDIA";
     for (int i = 1; i < argc; ++i) { if (!strcmp(argv[i], "--blobs") && i + 1 < argc) blobs = argv[++i]; else if (!strcmp(argv[i], "--gpu")) gpu = true; else if (!strcmp(argv[i], "--adapter") && i + 1 < argc) adapter = argv[++i]; }
-    PartArithmetic(); PartCurve();
+    PartArithmetic(); PartCurve(); PartColour();
     { Gpu g; if (!SetUp(g)) { Check(false, "no WARP device"); } else { PartShaders(g, blobs); PartEncode(g); } }
     if (gpu) PartLayer(adapter, blobs); else printf("== 5. skipped (give --gpu): the layer's swap chain on the real adapter\n");
     printf("\n%d checks passed, %d failed\n", g_pass, g_fail);

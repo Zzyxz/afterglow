@@ -93,6 +93,7 @@ inline HRESULT Device::Init(IDXGIAdapter* adapter)
     { D3D12_UNORDERED_ACCESS_VIEW_DESC v = {}; v.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D; v.Format = DXGI_FORMAT_R8G8B8A8_UNORM; nullUav = srvPool.Alloc(); d12->CreateUnorderedAccessView(nullptr, nullptr, &v, nullUav); }
     { D3D12_RENDER_TARGET_VIEW_DESC v = {}; v.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D; v.Format = DXGI_FORMAT_R8G8B8A8_UNORM; nullRtv = rtvPool.Alloc(); d12->CreateRenderTargetView(nullptr, &v, nullRtv); }
     zeros = upload.Alloc(65536); if (!zeros) return E_OUTOFMEMORY; memset(zeros.cpu, 0, 65536);
+    tune = upload.Alloc(65536); if (!tune) return E_OUTOFMEMORY; memset(tune.cpu, 0, 65536);
     return S_OK;
 }
 inline ID3D12GraphicsCommandList* Device::InitList()

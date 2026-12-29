@@ -19,6 +19,9 @@ cbuffer Params : register(b2) { float4 P[5]; }
 #endif
 // rows: 1 = exposure (x most, y least, z key value, w curve parameter E); 2 = x saturation, z contrast, w brightness;
 //       3 = tint colour and amount; 4 = zw bloom texture coordinate scale; 5 = fade colour and amount
+#if HDR_EXTEND
+cbuffer Colour : register(b11) { float4 colour; }   // the module's own (N11_SetTuning): x = 1 + F4RHI_HDR_COLOUR / 100; 0: not given, all of it
+#endif
 SamplerState sBloom : register(s0); SamplerState sScene : register(s1); SamplerState sAdapt : register(s2); SamplerState sMask : register(s3);
 Texture2D<float4> tBloom : register(t0); Texture2D<float4> tScene : register(t1); Texture2D<float4> tAdapt : register(t2); Texture2D<float4> tMask : register(t3);
 
@@ -29,6 +32,22 @@ float3 Curve(float3 c, float E, float white)
     float3 num = x * (c * 0.3 + 0.05) + E * 0.2;
     float3 den = x * (c * 0.3 + 0.5) + 0.060000002;
     return (num / den - E * 3.3333333) * white;
+}
+
+// saturation, tint, brightness, contrast about the adapted luminance (and the fade): the game's own, on linear values
+float4 Grade(float3 tm, float adapted)
+{
+    float lum = dot(tm, float3(0.2125, 0.7154, 0.0721));
+    float4 v = float4(tm, 0.0) - lum;
+    v = P[2].x * v + lum;
+    float4 tinted = lum * P[3] - v;
+    v = P[3].w * tinted + v;
+    v = P[2].w * v - adapted;
+    v = P[2].z * v + adapted;
+#if HDR_FADE
+    v = P[5].w * (P[5] - v) + v;
+#endif
+    return v;
 }
 
 float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_Target0
@@ -54,21 +73,21 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_Target0
     if (qa > 1e-4) {
         float cs = 0.5 * (-qb + sqrt(max(qb * qb - 4.0 * qa * qc, 0.0))) / (2.0 * qa);
         float3 wide = s + k * (Curve(cs + (c - cs) / k, E, white) - s);
-        tm = c > cs ? wide : tm;
+        // The game's curve flattens the channels towards each other and its picture clips at 1: a bright orange is shown
+        // yellow, a bright red paler. The enlarged curve does neither, so those colours would lean to orange and deep
+        // red (docs\port\hdr_output.md 3.3). So the picture the game would have shown gives the colour, and the enlarged
+        // curve its luminance; F4RHI_HDR_COLOUR says how much of that is done.
+        const float keep = colour.x >= 1.0 ? saturate(colour.x - 1.0) : 1.0;
+        if (any(c > cs)) {
+            const float3 weights = float3(0.2126, 0.7152, 0.0722);
+            float4 v = Grade(c > cs ? wide : tm, adapted);
+            float3 game = saturate(Grade(tm, adapted).xyz);
+            float3 match = game * (dot(max(v.xyz, 0.0), weights) / max(dot(game, weights), 1e-4));
+            return float4(lerp(v.xyz, match, keep), v.w);
+        }
     }
 #endif
-    // saturation, tint, brightness, contrast about the adapted luminance (and the fade): the game's own, on linear values
-    float lum = dot(tm, float3(0.2125, 0.7154, 0.0721));
-    float4 v = float4(tm, 0.0) - lum;
-    v = P[2].x * v + lum;
-    float4 tinted = lum * P[3] - v;
-    v = P[3].w * tinted + v;
-    v = P[2].w * v - adapted;
-    v = P[2].z * v + adapted;
-#if HDR_FADE
-    v = P[5].w * (P[5] - v) + v;
-#endif
-    return v;
+    return Grade(tm, adapted);
 }
 )f4hdr";
 

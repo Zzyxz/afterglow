@@ -2,7 +2,7 @@
 """Extracts every compiled shader of Fallout 4's shader package, with a manifest (check S1).
 
 Usage:
-    python -I devtools/shaders/extract.py [--game "C:\\FO4 1_10_163_0"] [--out .local/shaders]
+    python -I devtools/shaders/extract.py --game "<your Fallout 4 folder>" [--out .local/shaders]
 
 Reads <game>/Data/Fallout4 - Shaders.ba2 (a BTDX "GNRL" archive holding one file, ShadersFX/Shaders011.fxp), walks
 the package exactly as the game's loader does (devtools/shader_inventory.py: BSShader::Load 0x142891450 and the
@@ -90,8 +90,8 @@ def load_package(game):
 
 
 def main(argv):
-    game = r"C:\FO4 1_10_163_0"
-    out = os.path.join(REPO, ".local", "shaders")
+    game = None
+    out = os.environ.get("F4SHADER_WORK") or os.path.join(REPO, ".local", "shaders")
     args = argv[1:]
     while args:
         a = args.pop(0)
@@ -102,6 +102,8 @@ def main(argv):
         else:
             print(__doc__)
             return 2
+    if not game:
+        raise SystemExit("--game is needed: the folder of your Fallout 4, version 1.10.163")
     out = safe_output(out)
     inventory = load_module("shader_inventory", os.path.join(os.path.dirname(HERE), "shader_inventory.py"))
     name, data = load_package(game)

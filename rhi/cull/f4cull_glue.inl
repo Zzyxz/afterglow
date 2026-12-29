@@ -142,6 +142,7 @@ static double PathStart(const char* args)
 // Scene thread, from SceneApplyTouches: an object the culling hides is no longer registered by the main view, but it
 // must stay in the ray tracing scene (it casts shadows and is seen in reflections of light). Its instance is marked
 // seen, and its depth pre-pass hint, counted in frames, is carried along while it was valid.
+static bool CullStarted() { return cullglue::inited; }
 static void CullKeepApply(unsigned long long now)
 {
     if (!cullglue::inited) return;   // F4RHI_CULL off (or not started yet): nothing was ever queued (integ2: the off path is this test alone)

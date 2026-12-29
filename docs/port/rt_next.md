@@ -679,6 +679,19 @@ lights.
   solid body still shadows itself, and where the game's shader has no back term the mask multiplies nothing. Test:
   the card seen from behind 0.000 -> 1.000; the solid bar's pixels 0.705 either way. Cost: a ray for pixels that had
   none.
+- **Changed 2026-12-26:** a single sheet let the sun through to its back whatever it was made of, walls included (the
+  game's walls often are one sheet, and their materials carry back-light too: albedo x albedo, so a yellow wall's shaded
+  side leaned to orange). The ray now starts on the side the pixel is seen from and passes over cut-outs alone (and what
+  `F4RHI_RTTRANSMIT` calls thin) for its first stretch; anything solid stops it, as in the game's shadow map.
+  `F4RHI_BACKSUN=2` (`RT_FLAG_BACK_SHEETS`) is the older way. Test: the back of the red wall 0.0000, with the flag 1.000.
+- **The colour of bounced light** (`F4RHI_GI_COLOUR`, percent, 50, live; "Bounced light colour" in the menu). The game
+  lights what the sun does not reach with its ambient, outdoors a blue sky. Traced bounces are as bright there (measured
+  at one wall 0.139 against 0.145) but white, or the colour of what they come from, so shaded paint shows its own hue:
+  green / red of the light on an ochre wall 0.95 against the ambient's 1.61. Below 100 % the colour of the surface a ray
+  hits is drawn towards its grey (`Thrown`) and the sun's part of the light there towards the ambient's hue at the same
+  luminance (`SunTint`, `rt_gi.hlsl`). Lamps, fires and glowing things keep theirs. 100: true to the light; 0: the
+  game's hue in the shade. Test (`rt_test`): at 0 the light on the floor has the ambient's red / green within 5 % beside
+  the red wall too, and 0.985 to 0.995 of the luminance.
 - Sun colour at hits = `pow(diffuse, 2.2) x dimmer x sunlightScale`, the last from the image-space manager
   (pointer at 0x1467220e8, +0x98; applied by the shader to the sun only, not to local lights or the ambient). Units:
   every light shader writes light / 3 and the composite multiplies by 3, so no other factor. `F4RHI_GI_SUNSCALE`

@@ -6,7 +6,7 @@ Usage (after extract.py):
     python -I devtools/shaders/pipeline.py compile   [--only ...] [--jobs 16] [--force]
     python -I devtools/shaders/pipeline.py failures  [decompile|fxc|dxc]
 
-Work folder: .local/shaders (game data, ignored by git):
+Work folder: .local/shaders, or the one the environment variable F4SHADER_WORK names (game data, ignored by git):
     blobs/<md5>.dxbc    originals (extract.py)          hlsl/<md5>.hlsl   recovered source
     meta/<md5>.json     what the shader binds           fxc/<md5>.dxbc    fxc build (shader model 5.0)
     dxil/<md5>.dxil     dxc build (shader model 6.x)    dxil/<md5>.txt    dxc listing (signatures, bindings)
@@ -24,7 +24,7 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import decompile as dec  # noqa: E402
 
-WORK = os.path.join(REPO, ".local", "shaders")
+WORK = os.environ.get("F4SHADER_WORK") or os.path.join(REPO, ".local", "shaders")     # the variable: another work folder, for every tool here
 DXC_MODEL = "6_5"
 # The dxc build uses -Od: dxc then leaves the arithmetic as written, and the driver treats it as it treats the
 # original (bit-identical vertex outputs on both adapters tried; see docs/port/shaders_dxc.md, "Build flags").
@@ -76,7 +76,8 @@ def step_decompile(unique, state):
         entry = state.setdefault(md5, {})
         blob = open(os.path.join(WORK, "blobs", md5 + ".dxbc"), "rb").read()
         try:
-            text, meta = dec.decompile(blob)
+            # a shader the compile step had to write again with uint temporaries keeps that form (delete state.json to start over)
+            text, meta = dec.decompile(blob, typed=entry.get("typed", True))
         except dec.Unsupported as error:
             entry["decompile"] = "unsupported: %s" % error
             continue
@@ -88,7 +89,6 @@ def step_decompile(unique, state):
         with open(os.path.join(WORK, "meta", md5 + ".json"), "w", encoding="ascii", newline="\n") as handle:
             json.dump(meta, handle)
         entry["decompile"] = "ok"
-        entry.pop("typed", None)
         done += 1
     print("decompiled %d of %d" % (done, len(unique)))
 
