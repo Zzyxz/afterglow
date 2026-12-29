@@ -553,7 +553,7 @@ static void ProbeDlss(ID3D11Device*, UINT, UINT) { Log("DLSS: this build has non
 #else
 static void ProbeDlss(ID3D11Device* device, UINT width, UINT height)
 {
-    wchar_t dir[MAX_PATH]; DWORD n = GetModuleFileNameW(nullptr, dir, MAX_PATH);
+    wchar_t dir[MAX_PATH]; DWORD n = F4WhereW(nullptr, dir, MAX_PATH);
     while (n && dir[n - 1] != L'\\') --n;
     dir[n] = 0;   // NGX writes its own logs here
     // A project id of our own (any GUID-formatted string) with the "custom engine" type: no NVIDIA-issued application id.
@@ -1287,7 +1287,7 @@ static bool LightClassWanted()
     const bool on = ((RtNextFlags() & (2 | 8)) && (lcls.fill || lcls.census || view || num("F4RHI_LIGHTCLASS", 0) != 0)) || ((RtNextFlags() & 8) && lcls.shade > 0);
     if (on) {
         char path[MAX_PATH + 32] = "f4rhi_lightclass.txt";
-        { DWORD n = GetModuleFileNameA(nullptr, path, MAX_PATH); if (n >= MAX_PATH) n = 0; while (n && path[n - 1] != '\\') --n; strcpy_s(path + n, sizeof path - n, "f4rhi_lightclass.txt"); }   // beside the executable, whatever the working directory (the stock launcher's may differ)
+        { DWORD n = F4WhereA(nullptr, path, MAX_PATH); if (n >= MAX_PATH) n = 0; while (n && path[n - 1] != '\\') --n; strcpy_s(path + n, sizeof path - n, "f4rhi_lightclass.txt"); }   // beside the executable, whatever the working directory (the stock launcher's may differ)
         GetEnvironmentVariableA("F4RHI_LIGHTCLASS_FILE", path, sizeof path);
         FILE* file = nullptr; int lines = 0, refused = 0;
         if (!fopen_s(&file, path, "r") && file) { char line[256]; while (fgets(line, sizeof line, file)) { rtp::LightOverride o; const char* s = line; while (*s == ' ' || *s == '\t') ++s; if (!*s || *s == '#' || *s == '\r' || *s == '\n') continue;
@@ -3536,7 +3536,7 @@ static void RayViewBuild(const RayViewArgs& a)
             std::sort(only.begin(), only.end(), [](const SceneInstance* x, const SceneInstance* y) { return x->radius * x->xf[15] > y->radius * y->xf[15]; });
             Log("ray view: %zu of %zu instances come from shadow-map views only; the largest:", only.size(), instances.size());
             if (EnvIs("F4RHI_DUMP", "1") && scene.frame >= 3000) {   // every instance, for looking up an ID read from the caster ID view
-                char path[MAX_PATH]; HMODULE self = nullptr; GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)&RayViewBuild, &self); GetModuleFileNameA(self, path, MAX_PATH); char* slash = strrchr(path, '\\'); if (slash) strcpy(slash + 1, "f4rhi_instances.txt");
+                char path[MAX_PATH]; HMODULE self = nullptr; GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)&RayViewBuild, &self); F4WhereA(self, path, MAX_PATH); char* slash = strrchr(path, '\\'); if (slash) strcpy(slash + 1, "f4rhi_instances.txt");
                 if (FILE* f = fopen(path, "w")) {
                     for (auto& i : instances) fprintf(f, "%06x main %d hints %08x flags %016llx type %d radius %.0f scale %.2f vertices %u indices %u at %.0f %.0f %.0f shape %p\n", i.id & 0xffffff, (int)(i.mainSeen + 8 >= scene.frame), i.hints, i.flags,
                         (int)i.type, i.radius, i.xf[15], i.key.vertices, i.key.indices, i.xf[12] - a.posAdjust[0], i.xf[13] - a.posAdjust[1], i.xf[14] - a.posAdjust[2], i.key.shape);
@@ -3905,7 +3905,7 @@ static void SaveShot(int number, UINT64 frame, ID3D11Texture2D* source = nullptr
     context->Unmap(staging.Get(), 0);
     char path[MAX_PATH]; HMODULE self = nullptr;
     GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)&SaveShot, &self);
-    GetModuleFileNameA(self, path, sizeof path); char* slash = strrchr(path, '\\'); if (!slash) return;
+    F4WhereA(self, path, sizeof path); char* slash = strrchr(path, '\\'); if (!slash) return;
     strcpy_s(slash + 1, sizeof path - (slash + 1 - path), "f4rhi_shots"); CreateDirectoryA(path, nullptr);
     size_t at = strlen(path); snprintf(path + at, sizeof path - at, "\\%s_%02d.bmp", prefix, number);
     BITMAPFILEHEADER fh = {}; BITMAPINFOHEADER ih = {}; fh.bfType = 0x4d42; fh.bfOffBits = sizeof fh + sizeof ih; fh.bfSize = fh.bfOffBits + (DWORD)px.size();
@@ -6922,7 +6922,7 @@ static void RrDump(const char* name, const f4dlss::Inputs& in, ID3D12Resource* c
     if (!run()) return;
     WaitForD3D12(*last12);
     char dir[MAX_PATH]; HMODULE self = nullptr; GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)&RrDump, &self);
-    GetModuleFileNameA(self, dir, sizeof dir); char* slash = strrchr(dir, '\\'); if (!slash) return; strcpy_s(slash + 1, sizeof dir - (slash + 1 - dir), "f4rhi_shots"); CreateDirectoryA(dir, nullptr);
+    F4WhereA(self, dir, sizeof dir); char* slash = strrchr(dir, '\\'); if (!slash) return; strcpy_s(slash + 1, sizeof dir - (slash + 1 - dir), "f4rhi_shots"); CreateDirectoryA(dir, nullptr);
     int wrote = 0;
     for (Item& i : items) { if (!i.buf) continue;
         void* at = nullptr; if (FAILED(i.buf->Map(0, nullptr, &at)) || !at) continue;
@@ -7298,7 +7298,7 @@ static bool FgShotCopy(int k, ID3D12Resource* from, D3D12_RESOURCE_STATES state)
 static void FgShotSave()
 {
     ComPtr<ID3D12Fence> f; if (FAILED(g.device12->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&f)))) return; subq::Signal(g.queue.Get(), f.Get(), 1); while (f->GetCompletedValue() < 1) Sleep(1);
-    char path[MAX_PATH]; GetModuleFileNameA(nullptr, path, sizeof path); char* slash = strrchr(path, '\\'); if (!slash) return; strcpy_s(slash + 1, sizeof path - (slash + 1 - path), "f4rhi_shots"); CreateDirectoryA(path, nullptr); const size_t at = strlen(path);
+    char path[MAX_PATH]; F4WhereA(nullptr, path, sizeof path); char* slash = strrchr(path, '\\'); if (!slash) return; strcpy_s(slash + 1, sizeof path - (slash + 1 - path), "f4rhi_shots"); CreateDirectoryA(path, nullptr); const size_t at = strlen(path);
     static const char* const kind[3] = { "prev", "gen", "cur" };
     for (int k = 0; k < 3; ++k) {
         void* p = nullptr; if (!fgShot.buffer[k] || FAILED(fgShot.buffer[k]->Map(0, nullptr, &p))) continue;
@@ -7690,7 +7690,7 @@ static void DlssDumpOne(ID3D11Texture2D* source, const char* name, const char* w
             dst[x * 3] = toByte(b); dst[x * 3 + 1] = toByte(gr); dst[x * 3 + 2] = toByte(r); }
     }
     context->Unmap(staging.Get(), 0);
-    char path[MAX_PATH]; GetModuleFileNameA(nullptr, path, sizeof path); char* slash = strrchr(path, '\\'); if (!slash) return;
+    char path[MAX_PATH]; F4WhereA(nullptr, path, sizeof path); char* slash = strrchr(path, '\\'); if (!slash) return;
     strcpy_s(slash + 1, sizeof path - (slash + 1 - path), "f4rhi_shots"); CreateDirectoryA(path, nullptr);
     size_t at = strlen(path); snprintf(path + at, sizeof path - at, "\\%s_%s.bmp", name, what);
     BITMAPFILEHEADER fh = {}; BITMAPINFOHEADER ih = {}; fh.bfType = 0x4d42; fh.bfOffBits = sizeof fh + sizeof ih; fh.bfSize = fh.bfOffBits + (DWORD)px.size();
@@ -7876,14 +7876,14 @@ __declspec(dllexport) HRESULT __stdcall F4RHI_CreateDeviceAndSwapChain(IDXGIAdap
             const unsigned* ver = (const unsigned*)GetProcAddress(GetModuleHandleA(nullptr), "D3D12SDKVersion"); const char* const* sdkPath = (const char* const*)GetProcAddress(GetModuleHandleA(nullptr), "D3D12SDKPath");
             Log("executable exports: D3D12SDKVersion %u, D3D12SDKPath %s", ver ? *ver : 0, sdkPath && !BadRead(*sdkPath, 4) ? *sdkPath : "(none)"); }
         if (!EnvIs("F4RHI_PSOCACHE", "0")) {   // pipeline states kept on disk between runs, beside the executable (rhi/native/n11_cache.h); N11_Create reads the file
-            wchar_t file[MAX_PATH + 32]; DWORD n = GetModuleFileNameW(nullptr, file, MAX_PATH); if (n >= MAX_PATH) n = 0;
+            wchar_t file[MAX_PATH + 32]; DWORD n = F4WhereW(nullptr, file, MAX_PATH); if (n >= MAX_PATH) n = 0;
             while (n && file[n - 1] != L'\\') --n;
-            if (n) { wcscpy(file + n, L"f4rhi_pipelines.bin"); N11_SetPipelineCache(file); Log("pipeline cache file: %ls", file); }
+            if (n) { wcscpy(file + n, F4IsPlugin() ? L"pipelines.bin" : L"f4rhi_pipelines.bin"); N11_SetPipelineCache(file); Log("pipeline cache file: %ls", file); }
         }
         // Replacement shaders (rhi/native/n11_dxil.h, docs/port/shaders_dxc_stage1.md): F4RHI_DXIL=1 names f4rhi_shaders.bin
         // beside the executable. Without it the layer still reads a package F4RHI_DXIL_PACKAGE names; F4RHI_DXIL=0: none.
         if (EnvIs("F4RHI_DXIL", "1") && !GetEnvironmentVariableW(L"F4RHI_DXIL_PACKAGE", nullptr, 0)) {
-            wchar_t file[MAX_PATH + 32]; DWORD n = GetModuleFileNameW(nullptr, file, MAX_PATH); if (n >= MAX_PATH) n = 0;
+            wchar_t file[MAX_PATH + 32]; DWORD n = F4WhereW(nullptr, file, MAX_PATH); if (n >= MAX_PATH) n = 0;
             while (n && file[n - 1] != L'\\') --n;
             if (n) { wcscpy(file + n, L"f4rhi_shaders.bin"); N11_SetShaderPackage(file); Log("shader package file: %ls", file); }
         }
@@ -8153,7 +8153,9 @@ static void BackgroundHooks()
 {
     // F4RHI_BACKGROUND=2: the same, but the window is put in front of the others instead of behind them (still never activated). For timing runs on a
     // machine nobody is looking at: a window that other windows cover is composed by the desktop instead of being flipped to the screen directly.
-    g_backgroundOnTop = EnvIs("F4RHI_BACKGROUND", "2"); g_background = g_backgroundOnTop || EnvIs("F4RHI_BACKGROUND", "1"); if (!g_background) return;
+    // F4RHI_BACKGROUND=3: an ordinary, activated window that only ignores keyboard, mouse and gamepad. For test runs in a compositor of their own
+    // (gamescope), which shows no window that is never activated while there is another one: F4SE's loader has one.
+    const bool ordinary = EnvIs("F4RHI_BACKGROUND", "3"); g_backgroundOnTop = EnvIs("F4RHI_BACKGROUND", "2"); g_background = ordinary || g_backgroundOnTop || EnvIs("F4RHI_BACKGROUND", "1"); if (!g_background) return;
     static const struct { const char* dll; const char* name; void* to; } hooks[] = {
         { "user32.dll", "CreateWindowExA", Bg_CreateWindowExA }, { "user32.dll", "ShowWindow", Bg_ShowWindow }, { "user32.dll", "SetWindowPos", Bg_SetWindowPos },
         { "user32.dll", "SetFocus", Bg_SetFocus }, { "user32.dll", "SetForegroundWindow", Bg_SetForegroundWindow }, { "user32.dll", "ShowCursor", Bg_ShowCursor },
@@ -8162,6 +8164,7 @@ static void BackgroundHooks()
     auto* base = (BYTE*)GetModuleHandleA(nullptr); auto* dos = (IMAGE_DOS_HEADER*)base; auto* nt = (IMAGE_NT_HEADERS*)(base + dos->e_lfanew);
     const IMAGE_DATA_DIRECTORY& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT]; int done = 0, missed = 0;
     for (const auto& h : hooks) {
+        if (ordinary && &h - hooks < 5) continue;   // the window calls
         HMODULE m = GetModuleHandleA(h.dll); void* real = m ? (void*)GetProcAddress(m, h.name) : nullptr; bool found = false;
         if (real && dir.VirtualAddress)
             for (auto* d = (IMAGE_IMPORT_DESCRIPTOR*)(base + dir.VirtualAddress); d->Name && !found; ++d) {
@@ -8172,14 +8175,14 @@ static void BackgroundHooks()
         if (found) ++done; else { ++missed; Log("background: the game's import of %s was not found", h.name); }
     }
     // The bridge is loaded when the game creates its device, and its window exists by then: the same treatment for it now.
-    EnumWindows([](HWND w, LPARAM) -> BOOL {
+    if (!ordinary) EnumWindows([](HWND w, LPARAM) -> BOOL {
         DWORD pid = 0; GetWindowThreadProcessId(w, &pid); if (pid != GetCurrentProcessId() || GetWindow(w, GW_OWNER)) return TRUE;
         SetWindowLongPtrA(w, GWL_EXSTYLE, GetWindowLongPtrA(w, GWL_EXSTYLE) | WS_EX_NOACTIVATE);
         const bool fore = GetForegroundWindow() == w; BOOL ok = SetWindowPos(w, g_backgroundOnTop ? HWND_TOP : HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         char cls[64] = ""; GetClassNameA(w, cls, sizeof cls);
         if (IsWindowVisible(w)) Log("background: existing window %p (%s) made non-activating and put behind the other windows (%d); it %s the foreground window", w, cls, ok, fore ? "WAS" : "was not");
         return TRUE; }, 0);
-    Log("background: F4RHI_BACKGROUND=1, %d of the game's input and window calls replaced (%d not found); foreground window now %p", done, missed, GetForegroundWindow());
+    Log("background: F4RHI_BACKGROUND, %d of the game's input and window calls replaced (%d not found); foreground window now %p", done, missed, GetForegroundWindow());
 }
 
 // F4RHI_SKIPINTRO (default on; 0 = the game's behaviour): the start-up movie is not played. The main menu, when it is
@@ -8204,20 +8207,28 @@ static void IntroSkip(const char* where)
     if (said++ < 3) Log("intro: sIntroSequence:General was '%s'; emptied in memory %s (call %d), so the start-up movie is not played (F4RHI_SKIPINTRO=0 keeps it)", was, where, calls);
 }
 
+// What the module does once, before the game's own start-up code runs: by F4SEPlugin_Load (plugin/main.cpp) when the script extender has
+// found the game to be the right version, by DllMain in the tests, where this is no plugin.
+void F4Rhi_Start()
+{
+    char path[MAX_PATH]; DWORD n = F4WhereA(F4Self(), path, MAX_PATH);
+    if (n > 4 && n < MAX_PATH) { strcpy_s(path + n - 4, 5, ".log"); g_log = _fsopen(path, "w", _SH_DENYNO); }   // readable while the game runs
+    // Release defaults (options\options.h, docs/port/release_defaults.md): with nothing set, the play configuration.
+    // Before anything else reads a switch. g_frameTimeFlags was initialised from the environment before DllMain ran:
+    // read again now that F4RHI_FRAMETIME may have been given its play value.
+    const bool defaults = f4opt::StartDefaults(); g_frameTimeFlags.store(FrameTimeEnv());
+    Log("f4rhi loaded"); Log(defaults ? "defaults: the play configuration is built in (a switch set in the environment or in f4rhi.ini wins; F4RHI_DEFAULTS=0: everything off unless set)"
+                                      : "defaults: none (F4RHI_DEFAULTS=0, or F4RHI_MODE names a mode other than native): only what is set is on");
+    AddVectoredExceptionHandler(1, LogFault); BackgroundHooks(); JumpHook(); ParticlesHook(); IntroSkip("at the DLL's load"); joblog::Install();
+}
+void PluginLog(const char* fmt, ...) { char t[1024]; va_list a; va_start(a, fmt); vsnprintf(t, sizeof t, fmt, a); va_end(a); Log("%s", t); }   // for plugin/main.cpp
+
 BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID)
 {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(module);
         InitializeCriticalSection(&g_logLock);
-        char path[MAX_PATH]; DWORD n = GetModuleFileNameA(module, path, MAX_PATH);
-        if (n > 4 && n < MAX_PATH) { strcpy_s(path + n - 4, 5, ".log"); g_log = _fsopen(path, "w", _SH_DENYNO); }   // readable while the game runs
-        // Release defaults (options\options.h, docs/port/release_defaults.md): with nothing set, the play configuration.
-        // Before anything else reads a switch. g_frameTimeFlags was initialised from the environment before DllMain ran:
-        // read again now that F4RHI_FRAMETIME may have been given its play value.
-        const bool defaults = f4opt::StartDefaults(); g_frameTimeFlags.store(FrameTimeEnv());
-        Log("f4rhi loaded"); Log(defaults ? "defaults: the play configuration is built in (a switch set in the environment or in f4rhi.ini wins; F4RHI_DEFAULTS=0: everything off unless set)"
-                                          : "defaults: none (F4RHI_DEFAULTS=0, or F4RHI_MODE names a mode other than native): only what is set is on");
-        AddVectoredExceptionHandler(1, LogFault); BackgroundHooks(); JumpHook(); ParticlesHook(); IntroSkip("at the DLL's load"); joblog::Install();
+        if (!F4IsPlugin()) F4Rhi_Start();
     }
     return TRUE;
 }

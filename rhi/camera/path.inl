@@ -26,7 +26,7 @@ static int mode = -1;       // 0 off, 1 record, 2 play
 static bool autoRun = false; static double autoWait = 500;
 enum { kWaiting, kGoing, kReady, kCounting, kRunning, kEnded }; static int state = kWaiting; static double stateAt = 0, clockFrom = 0;
 static double stopAt = -1; static bool stopped = false;   // "walk N"
-static std::wstring FilePath(const wchar_t* name) { wchar_t p[MAX_PATH]; GetModuleFileNameW(nullptr, p, MAX_PATH); wchar_t* s = wcsrchr(p, L'\\'); return std::wstring(p, s + 1) + name; }
+static std::wstring FilePath(const wchar_t* name) { wchar_t p[MAX_PATH]; F4WhereW(nullptr, p, MAX_PATH); wchar_t* s = wcsrchr(p, L'\\'); return std::wstring(p, s + 1) + name; }
 
 static void* Player() { __try { return *reinterpret_cast<void**>(Exe() + 0x5aa4388); } __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; } }
 static bool Outdoors(UINT* id, int* cx, int* cy)

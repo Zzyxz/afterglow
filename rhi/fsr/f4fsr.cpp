@@ -1,5 +1,6 @@
 // See f4fsr.h. The conventions (motion, jitter, colour space) are in docs\port\fsr.md.
 #include "f4fsr.h"
+#include "../where.h"
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
@@ -41,7 +42,7 @@ static bool Load(const char** why)
     if (api.dispatch) return true;
     wchar_t path[MAX_PATH]; HMODULE self = nullptr;
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&Load), &self);
-    DWORD n = GetModuleFileNameW(self, path, MAX_PATH); while (n && path[n - 1] != L'\\') --n; path[n] = 0;
+    DWORD n = F4WhereW(self, path, MAX_PATH); while (n && path[n - 1] != L'\\') --n; path[n] = 0;
     if (n + 40 >= MAX_PATH) { *why = "the folder's path is too long"; return false; }
     wcscat_s(path, L"amd_fidelityfx_loader_dx12.dll");   // a full path: never one from elsewhere on the search path
     HMODULE m = LoadLibraryW(path);

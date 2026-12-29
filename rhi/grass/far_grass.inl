@@ -27,7 +27,7 @@ static bool Here(Place* p)   // outdoors, and where the loaded block's middle is
         p->x = *reinterpret_cast<int*>(p->tes + 0x48); p->y = *reinterpret_cast<int*>(p->tes + 0x4c); p->worldId = *reinterpret_cast<UINT*>(p->world + 0x14); return p->x > -500 && p->x < 500 && p->y > -500 && p->y < 500 && Manager();
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
-static const wchar_t* FilePath() { static wchar_t p[MAX_PATH]; if (!p[0]) { GetModuleFileNameW(nullptr, p, MAX_PATH); wchar_t* s = wcsrchr(p, L'\\'); wcscpy_s(s + 1, MAX_PATH - (s + 1 - p), L"f4rhi_grass.bin"); } return p; }
+static const wchar_t* FilePath() { static wchar_t p[MAX_PATH]; if (!p[0]) { F4WhereW(nullptr, p, MAX_PATH); wchar_t* s = wcsrchr(p, L'\\'); wcscpy_s(s + 1, MAX_PATH - (s + 1 - p), L"f4rhi_grass.bin"); } return p; }
 
 // ---- making the file ----
 struct CellGrass { UINT64 key; const char* name; char* shape; UINT* handles; UINT cap, pad, count; };   // BGSGrassManager's record of one kind of grass in one cell

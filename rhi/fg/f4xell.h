@@ -6,6 +6,7 @@
 // is not tried there. Not run on an Intel card yet.
 #pragma once
 #include <windows.h>
+#include "../where.h"
 #include <d3d12.h>
 #include <stdint.h>
 namespace f4xell {
@@ -25,7 +26,7 @@ inline int Init(ID3D12Device* device, bool lowLatency)
     State& s = S(); if (s.context) return 0;
     char path[MAX_PATH] = ""; HMODULE me = nullptr;
     GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCSTR>(&S), &me);
-    const DWORD n = GetModuleFileNameA(me, path, MAX_PATH); char* slash = strrchr(path, '\\'); if (!n || n >= MAX_PATH || !slash || (slash - path) + 16 >= MAX_PATH) return -100;
+    const DWORD n = F4WhereA(me, path, MAX_PATH); char* slash = strrchr(path, '\\'); if (!n || n >= MAX_PATH || !slash || (slash - path) + 16 >= MAX_PATH) return -100;
     strcpy_s(slash + 1, MAX_PATH - (slash + 1 - path), "libxell.dll");   // a full path: never one from elsewhere on the search path
     HMODULE m = LoadLibraryA(path); if (!m) return -100;
     auto get = [m](auto& f, const char* name) { f = reinterpret_cast<std::remove_reference_t<decltype(f)>>(GetProcAddress(m, name)); return f != nullptr; };

@@ -22,6 +22,7 @@
 // test programs compile on their own, read some of these switches too. Only kernel32 is used: safe from DllMain.
 #pragma once
 #include <windows.h>
+#include "../where.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -212,9 +213,9 @@ struct Table
     {
         HMODULE module = nullptr; char off[8];
         if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCSTR>(&InfoOf), &module)) return;
-        DWORD n = GetModuleFileNameA(module, path, MAX_PATH); if (!n || n >= MAX_PATH) { path[0] = 0; return; }
+        DWORD n = F4WhereA(module, path, MAX_PATH); if (!n || n >= MAX_PATH) { path[0] = 0; return; }
         char* slash = strrchr(path, '\\'); if (!slash || (slash - path) + 12 >= MAX_PATH) { path[0] = 0; return; }
-        strcpy_s(slash + 1, MAX_PATH - (slash + 1 - path), "f4rhi.ini");
+        strcpy_s(slash + 1, MAX_PATH - (slash + 1 - path), F4IsPlugin() ? "Afterglow.ini" : "f4rhi.ini");
         if (GetEnvironmentVariableA("F4RHI_INI", off, sizeof off) && off[0] == '0') return;   // the file is neither read nor (see Save) written over
         HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (f == INVALID_HANDLE_VALUE) return;

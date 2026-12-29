@@ -2061,5 +2061,6 @@ Already part of the game, not of this project, and still running through the lay
 
 Windows with a GPU that supports DXR 1.1 inline ray tracing; for DLSS, Ray Reconstruction and Reflex an NVIDIA RTX
 card. All testing was on an RTX 5090 at 3840 x 2160; video memory in play was 9.8 to 12.4 GB there, and
-the module keeps it under 16 GB on any card. At 1920 x 1080 it was 6.6 to 8.7 GB (`system_requirements.md`); smaller cards were not tested. Script extenders and address-based plug-ins are assumed not to work
-with a rebuilt executable (**G5**).
+the module keeps it under 16 GB on any card. At 1920 x 1080 it was 6.6 to 8.7 GB (`system_requirements.md`); smaller cards were not tested. Script extenders and address-based plug-ins
+were assumed not to work with the rebuilt executable (**G5**); Afterglow is now itself an F4SE plugin on the unchanged executable
+([`plugin/README.md`](../../plugin/README.md)).

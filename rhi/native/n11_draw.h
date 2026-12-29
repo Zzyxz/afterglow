@@ -90,7 +90,7 @@ inline void Device::PsoPairsKick()
     if (!psoPairsOn || psoPairsDone) return;
     if (psoLiveAt.load(std::memory_order_relaxed) == 0 || GetTickCount64() - psoLiveAt.load(std::memory_order_relaxed) < 2000) return;
     psoPairsDone = true;
-    wchar_t path[MAX_PATH + 32]; if (!GetEnvironmentVariableW(L"F4RHI_PSOPAIRS", path, MAX_PATH)) { DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH); if (n >= MAX_PATH) n = 0; while (n && path[n - 1] != L'\\') --n; wcscpy(path + n, L"f4rhi_pso_pairs.txt"); }
+    wchar_t path[MAX_PATH + 32]; if (!GetEnvironmentVariableW(L"F4RHI_PSOPAIRS", path, MAX_PATH)) { DWORD n = F4WhereW(nullptr, path, MAX_PATH); if (n >= MAX_PATH) n = 0; while (n && path[n - 1] != L'\\') --n; wcscpy(path + n, L"f4rhi_pso_pairs.txt"); }
     FILE* f = _wfopen(path, L"rb"); if (!f) { Log("native: pipeline cache: no pair list (%ls): only shaders the file has seen together are speculated on", path); return; }
     std::vector<PipelineCache::LivePair> pairs; long lines = 0, notLive = 0; char line[256];
     {

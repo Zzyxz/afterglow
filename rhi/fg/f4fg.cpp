@@ -44,6 +44,7 @@ void DebugLast(ID3D12Resource** generated, ID3D12Resource** rendered) { if (gene
 #include <thread>
 #include <vector>
 #include "../submit_thread.h"
+#include "../where.h"
 #ifndef F4DLSS_OFF
 #include "nvsdk_ngx.h"
 #include "nvsdk_ngx_helpers_dlssg_d3d.h"
@@ -171,7 +172,7 @@ bool FfxLoad()
     if (s.api.dispatch) return true;
     wchar_t path[MAX_PATH]; HMODULE self = nullptr;
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&FfxLoad), &self);
-    DWORD n = GetModuleFileNameW(self, path, MAX_PATH); while (n && path[n - 1] != L'\\') --n; path[n] = 0;
+    DWORD n = F4WhereW(self, path, MAX_PATH); while (n && path[n - 1] != L'\\') --n; path[n] = 0;
     if (n + 40 >= MAX_PATH) return false;
     wcscat_s(path, L"amd_fidelityfx_loader_dx12.dll");   // a full path, as rhi\fsr\f4fsr.cpp has it
     HMODULE m = LoadLibraryW(path); if (!m) { Log("fg: amd_fidelityfx_loader_dx12.dll is not beside f4rhi.dll"); return false; }

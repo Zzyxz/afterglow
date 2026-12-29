@@ -1,6 +1,6 @@
 #!/bin/bash
 # get-gpu-files.sh GAMEDIR [--list]: looks which graphics card is in this PC and fetches the files its maker publishes for
-# upscaling, frame generation and low latency into GAMEDIR. Nothing of another maker's that the card has no use for.
+# upscaling, frame generation and low latency into GAMEDIR, which is <game>/Data/F4SE/Plugins/Afterglow. Nothing of another maker's that the card has no use for.
 #   AMD     FSR upscaling and frame generation (Ray Regeneration too on Radeon RX 9000). Anti-Lag 2 is in the driver.
 #   NVIDIA  DLSS upscaling, Ray Reconstruction, frame generation. Reflex is in the driver. Cards before the RTX 40 have no
 #           DLSS frame generation, cards before the RTX 20 no DLSS: they get AMD's FSR for that, which runs on every maker's cards.
@@ -42,8 +42,8 @@ case $maker in
           [[ $name =~ Navi\ 4[0-9] || $name =~ RX\ 9[0-9]{3} ]] && files+=("amd_fidelityfx_denoiser_dx12.dll|8993552|44b7655a740017a087c745966d98a6a834e59f12|$AMD");;
   nvidia) [[ $name =~ GTX|GT\ [0-9]|TITAN\ X|MX[0-9] ]] || files=("nvngx_dlss.dll|58956912|23c4672e4a31ef303e8f98ff4f0d146bd1718ccf|$NV" "nvngx_dlssd.dll|48343664|36efb7890a7f5754935647c6b3510e21a096512f|$NV")
           if [[ $name =~ RTX\ ([4-9]0[0-9]{2}) ]]; then files+=("nvngx_dlssg.dll|7506544|71b8070cdced79e8df3414060337c84d91e38422|$NV"); fi
-          # FSR as well where DLSS cannot do it all, and for an f4rhi.dll built without NVIDIA's SDK (which cannot use the files above)
-          if ! [[ $name =~ RTX\ [4-9]0[0-9]{2} ]] || ! grep -qa NVSDK_NGX "$game/f4rhi.dll" 2>/dev/null; then files+=("${fsr_base[@]}" "${fsr_up[@]}" "${fsr_fg[@]}"); fi;;
+          # FSR as well where DLSS cannot do it all, and for an Afterglow.dll built without NVIDIA's SDK (which cannot use the files above)
+          if ! [[ $name =~ RTX\ [4-9]0[0-9]{2} ]] || ! grep -qa NVSDK_NGX "$game/../Afterglow.dll" 2>/dev/null; then files+=("${fsr_base[@]}" "${fsr_up[@]}" "${fsr_fg[@]}"); fi;;
   intel)  files=("libxell.dll|415368|c321c6c6cd148dc614e6a339a27976ce0874d2e7|$XE" "${fsr_base[@]}" "${fsr_up[@]}" "${fsr_fg[@]}");;
   *)      echo "Graphics card: not recognised; nothing fetched (AFTERGLOW_GPU=amd|nvidia|intel names it)"; exit 0;;
 esac

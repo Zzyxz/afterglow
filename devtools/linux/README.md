@@ -1,6 +1,7 @@
-# Building f4rhi.dll on Linux
+# Building the plugin on Linux
 
-Builds the renderer module and its offline tests with clang-cl and dxc in a container. It does not build `Fallout4.exe`.
+Builds the F4SE plugin `Afterglow.dll` ([`plugin/`](../../plugin/README.md)), the renderer module alone (`f4rhi.dll`, for the tests) and the
+offline tests with clang-cl and dxc in a container. No game file is needed, and `Fallout4.exe` is neither read nor changed.
 Used on Fedora 45 with Podman.
 
 Nothing third-party is included. Make a toolchain folder next to this repository; each item has its owner's licence:
@@ -12,10 +13,10 @@ Nothing third-party is included. Make a toolchain folder next to this repository
 | `fxc` | `fxc.exe` and `d3dcompiler_47.dll` from the Windows SDK, for the GGX table |
 | `fsrsdk` | AMD's FidelityFX SDK 2.4 |
 
-With `<parent>` the folder that holds both this repository (`Fallout4-RT`) and `toolchain`:
+With `<parent>` the folder that holds both this repository (`afterglow`) and `toolchain`:
 
-    podman build -t f4rt-build Fallout4-RT/devtools/linux
-    podman run --rm -v <parent>:/w:z f4rt-build python3 -I /w/Fallout4-RT/devtools/linux/ggx_table.py /w/Fallout4-RT /w/toolchain
-    podman run --rm -v <parent>:/w:z f4rt-build python3 -I /w/Fallout4-RT/devtools/linux/build_linux.py /w/Fallout4-RT /w/toolchain
+    podman build -t f4rt-build afterglow/devtools/linux
+    podman run --rm -v <parent>:/w:z f4rt-build python3 -I /w/afterglow/devtools/linux/ggx_table.py /w/afterglow /w/toolchain
+    podman run --rm -v <parent>:/w:z f4rt-build python3 -I /w/afterglow/devtools/linux/build_linux.py /w/afterglow /w/toolchain
 
-The result is `rhi/out/f4rhi.dll`, without DLSS, Reflex and NRD.
+The result is `rhi/out/Afterglow.dll`, without DLSS, Reflex and NRD. `plugin/package.sh` packs it for a mod manager.

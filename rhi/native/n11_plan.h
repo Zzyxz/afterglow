@@ -65,7 +65,7 @@ struct PsoPlan {
     static bool WriteAt(HANDLE h, UINT64 offset, const void* from, DWORD size) { OVERLAPPED o = {}; o.Offset = (DWORD)offset; o.OffsetHigh = (DWORD)(offset >> 32); DWORD n = 0; return WriteFile(h, from, size, &n, &o) && n == size; }
     static void Cut(HANDLE h, UINT64 size) { LARGE_INTEGER to; to.QuadPart = (LONGLONG)size; SetFilePointerEx(h, to, nullptr, FILE_BEGIN); SetEndOfFile(h); }
     static std::wstring EnvW(const wchar_t* name) { wchar_t b[2048]; DWORD n = GetEnvironmentVariableW(name, b, 2048); return n && n < 2048 ? std::wstring(b, n) : std::wstring(); }
-    static std::wstring ExeDir() { wchar_t b[MAX_PATH + 1]; DWORD n = GetModuleFileNameW(nullptr, b, MAX_PATH); if (n >= MAX_PATH) n = 0; while (n && b[n - 1] != L'\\') --n; return std::wstring(b, n); }
+    static std::wstring ExeDir() { wchar_t b[MAX_PATH + 1]; DWORD n = F4WhereW(nullptr, b, MAX_PATH); if (n >= MAX_PATH) n = 0; while (n && b[n - 1] != L'\\') --n; return std::wstring(b, n); }
 
     // The game data the plan was made for: FNV-1a over "name|size|seconds\n" of the files right under Data whose names
     // end in .ba2, .esm, .esp or .esl, lower case, in name order (devtools\psoscan\scan.py fingerprint does the same).

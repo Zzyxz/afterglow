@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds rhi/ with clang-cl + dxc inside the f4rt-build container. Shader lists and source lists are read from the
 project's own .ps1 scripts. usage: build_linux.py <repo> <toolchain> (run with -I)"""
-import sys,re,os,subprocess
+import sys,re,os,glob,subprocess
 from concurrent.futures import ThreadPoolExecutor
 R,T=map(os.path.abspath,sys.argv[1:3]); rhi=R+'/rhi'; out=rhi+'/out'
 DXC=T+'/dxc_linux/bin/dxc'; ENV=dict(os.environ,LD_LIBRARY_PATH=T+'/dxc_linux/lib')
@@ -54,5 +54,16 @@ D=lambda t:['/DF4DLSS_OFF','/DF4RR_OFF',f'/I{FX}/api/include',f'/I{FX}/upscalers
 EH=lambda s:['/EHa'] if '__try' in open(f'{rhi}/{s}',errors='replace').read() else []
 obj=lambda t,s:f"{out}/obj/{t.replace('/','_')}__{s.replace('/','_')}.obj"
 batch(((obj(t,s),['clang-cl',*CF,*EH(s),*D(t),f'/Fo{obj(t,s)}','--',f'{rhi}/{s}']) for t,(ss,_,_) in T_.items() for s in ss),'C++ files',12)
-batch(((t,['lld-link','/nologo',*x,*L,f'/out:{out}/{t}',*[obj(t,s) for s in ss],*[l+'.lib' for l in ls]]) for t,(ss,ls,x) in T_.items()),'links',6)
+# the plugin: the module's objects, the game functions it replaces and F4SE's entry points
+G=out+'/game'; p=subprocess.run([sys.executable,'-I',R+'/plugin/game_code.py',R,S,G],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True); print([l for l in p.stdout.splitlines() if l.startswith('game functions')] if not p.returncode else p.stdout[-3000:]); bad+=p.returncode!=0
+batch([(out+'/obj/plugin_main.obj',['clang-cl',*CF,f'/Fo{out}/obj/plugin_main.obj','--',R+'/plugin/main.cpp'])],'plugin entry',1)
+batch(((t,['lld-link','/nologo',*x,*L,f'/out:{out}/{t}',*[obj('f4rhi.dll' if t=='Afterglow.dll' else t,s) for s in ss],*(sorted(glob.glob(G+'/*.obj'))+[out+'/obj/plugin_main.obj'] if t=='Afterglow.dll' else []),*[l+'.lib' for l in ls]]) for t,(ss,ls,x) in list(T_.items())+[('Afterglow.dll',(T_['f4rhi.dll'][0],T_['f4rhi.dll'][1]+['gdi32'],['/dll','/errorlimit:60']))]),'links',6)
+# a pointer to the start of the module among its constants is an import that was never filled in: the call through it would crash
+import struct
+p=out+'/Afterglow.dll'
+if os.path.exists(p):
+    d=open(p,'rb').read(); h=struct.unpack_from('<I',d,60)[0]; o=h+24+struct.unpack_from('<H',d,h+20)[0]
+    for i in range(struct.unpack_from('<H',d,h+6)[0]):
+        if d[o+i*40:o+i*40+6]==b'.rdata':
+            va,n,at=struct.unpack_from('<3I',d,o+i*40+12); e=[hex(va+k) for k in range(0,n-7,8) if struct.unpack_from('<Q',d,at+k)[0]==0x180000000]; print('empty pointers in the plugin:',e or 'none'); bad+=bool(e)
 sys.exit(bad>0)

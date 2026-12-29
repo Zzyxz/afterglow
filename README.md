@@ -23,6 +23,9 @@ An ongoing modernisation of Fallout 4 (PC, 1.10.163): ray-traced lighting, frame
 </p>
 
 > [!IMPORTANT]
+> **An F4SE plugin.** Afterglow no longer replaces `Fallout4.exe`: it is one plugin for the
+> [Fallout 4 Script Extender](https://f4se.silverlock.org), next to your other mods. [How that works](plugin/README.md)
+>
 > **Work in progress, source only:** there are no game files or finished downloads here, and you need your own copy of
 > the game.
 
@@ -70,6 +73,7 @@ What Afterglow adds so far:
 | **Low latency** | AMD Anti-Lag 2, NVIDIA Reflex (needs NVIDIA's SDK in the build) or Intel XeLL, by graphics card. |
 | **Settings** | Frame generation and low latency are both toggles in the game's own Settings > Display and switch while playing. |
 | **High frame rates** | Game speed and jump height no longer change with the frame rate. |
+| **Script extender** | An F4SE plugin: the game's program file stays as it is, and other F4SE plugins load beside it. [With other mods](plugin/README.md#with-other-mods) |
 | **Card setup** | [`tools/get-gpu-files.sh`](tools/get-gpu-files.sh) finds the graphics card (Linux) and fetches the files its maker publishes for it. |
 
 ![The same fire with flat smoke (left) and volumetric smoke (right), by day and at night](docs/images/smoke.jpg)
@@ -79,6 +83,7 @@ What Afterglow adds so far:
 - [x] Ray-traced lighting
 - [x] Frame generation and low latency
 - [x] Volumetric smoke
+- [x] F4SE plugin in place of a changed executable
 - [ ] Volumetric explosions
 - [ ] Better water
 - [ ] Fewer loading screens
@@ -174,7 +179,8 @@ their offline tests, but it has never been run, so its picture and its cost are 
 
 This tree is the [f4_decomp](https://github.com/momusdigital/f4_decomp) decompilation of Fallout 4 (at its commit
 `00cee10bb6d00c76f442f3a86f49d6588ce77835`) with a new renderer back end. The game's Direct3D 11 calls are carried
-out in Direct3D 12 by a module of our own (`f4rhi.dll`, source in [`rhi\`](rhi)), and on top of that:
+out in Direct3D 12 by a module of our own (source in [`rhi\`](rhi)), which an F4SE plugin ([`plugin\`](plugin/README.md)) brings into the
+unchanged game together with our versions of 59 game functions. On top of that:
 
 - ray-traced sun shadows, lamp shadows, one bounce of indirect light and sun shafts (DXR 1.1 ray queries); metal
   reflections, which are off by default;
@@ -202,6 +208,7 @@ cards were developed and measured on a Radeon RX 7900 XTX under Linux. Other har
 
 | Part | What |
 |---|---|
+| [`plugin\`](plugin) | the F4SE plugin: its entry points and the tool that makes our game functions work inside the unchanged game (new) |
 | [`rhi\`](rhi) | the renderer module and its offline tests (new) |
 | [`devtools\`](devtools) | build, test and shader tools (new) |
 | [`docs\`](docs) | the write-up and the design documents (new) |
@@ -210,7 +217,7 @@ cards were developed and measured on a Radeon RX 7900 XTX under Linux. Other har
 | [`build\units\`](build/units) | unit lists: the addresses of the names those edits refer to |
 | [`README.md`](README.md), [`LICENSE-f4rhi.md`](LICENSE-f4rhi.md), [`.gitignore`](.gitignore) | ours; upstream's README is [`README_f4_decomp.md`](README_f4_decomp.md), upstream's [`LICENSE`](LICENSE) is untouched |
 
-With `f4rhi.dll` deleted from the game folder, the rebuilt executable is the game as it was, on Direct3D 11. The same
+Without the plugin the game is as it was, on Direct3D 11. The same
 changes without the upstream source exist as a change set (made by [`devtools\make_patchset.ps1`](devtools/make_patchset.ps1); its `MANIFEST.txt`
 lists every path).
 
@@ -220,121 +227,72 @@ lists every path).
 
 > [!IMPORTANT]
 > **Source only.** There are no game files, no executables, no shader bytecode and no third-party SDK files here. You
-> need your own copy of the game, and you build your own executable from it. Read upstream's README
+> need your own copy of the game, and you build the plugin yourself. Read upstream's README
 > ([`README_f4_decomp.md`](README_f4_decomp.md)) first: everything it says about what the decompilation is, and is not, applies here too.
 > Read [`LICENSE-f4rhi.md`](LICENSE-f4rhi.md) for what is licensed and what is not.
 
 ### Requirements
 
-<details>
-<summary><b>What you need, where to get it and where it goes</b></summary>
-<br>
-
-Nothing in this list is supplied here; each is obtained from its owner under its own licence.
-
-| What | Where from | Where it goes |
-|---|---|---|
-| **Fallout 4 for PC**, legally owned, and its **1.10.163 executable with plain code** | your own copy, as upstream's README describes. This repository does not supply the executable, any part of it, or any way to produce it. | the image is read by the build (`-Image`); it is never changed |
-| **Windows 10 or 11, 64-bit**; a graphics card with DXR 1.1 for ray tracing; an NVIDIA RTX card for DLSS, Ray Reconstruction and Reflex; FSR upscaling for other cards. Minimum and recommended systems: [`docs\port\system_requirements.md`](docs/port/system_requirements.md) | | |
-| **Visual Studio 2022** with the C++ x64 tools and a Windows SDK that has `dxc.exe` and `fxc.exe` | Microsoft | installed |
-| **Python 3.10+**, **7-Zip**, **Git** | | on the path |
-| **Visual C++ 2012 Update 5** (and 2010, 2008, 2005 for a few files) | Microsoft's own packages, unpacked by upstream's [`tools\get_vs2012.py`](tools/get_vs2012.py) and its siblings | anywhere; set `F4_MSVC_ROOT`, `F4_MSVC2010_ROOT`, `F4_MSVC2008_ROOT`, `F4_MSVC2005_ROOT` |
-| **f4_decomp_exe** at commit `c0adbd16c1ca681fd4d9cc7bfd938c6441591c36` (builds the executable; a separate project under its own terms) | `git clone https://github.com/momusdigital/f4_decomp_exe f4_decomp_exe-main` in the root of this tree, then `git -C f4_decomp_exe-main checkout c0adbd16c1ca681fd4d9cc7bfd938c6441591c36` | `f4_decomp_exe-main\` (ignored by git here; its `decomp` submodule is not needed) |
-| **NVIDIA DLSS SDK** (optional; not needed for an AMD or Intel card): headers and the `nvsdk_ngx` library for the build; `nvngx_dlss.dll` and `nvngx_dlssd.dll` to run | NVIDIA (github.com/NVIDIA/DLSS), under the DLSS SDK licence | SDK folder: `rhi\build.ps1 -Dlss <folder>`; the two DLLs: beside `Fallout4.exe`. `-NoDlss` builds without the SDK: no DLSS, Ray Reconstruction or frame generation, everything else as it is |
-| **AMD FSR SDK 2.4** (optional; upscaling without an NVIDIA card) | AMD (github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK), under its licence | SDK folder: `rhi\build.ps1 -Fsr <folder>`; its loader and upscaler DLLs: beside `f4rhi.dll`. [`docs\port\fsr.md`](docs/port/fsr.md) |
-| **NvAPI** (optional, for Reflex) | NVIDIA (github.com/NVIDIA/nvapi) | `rhi\build.ps1 -Nvapi <folder>`. Without it the module builds and reports Reflex unavailable. |
-| **NRD** and **MathLib** (optional; an alternative denoiser that is off by default) | NVIDIA (github.com/NVIDIA-RTX) | `rhi\build.ps1 -Nrd -NrdSdk <folder> -NrdLib <folder>`; [`rhi\rt\nrd\prepare.ps1`](rhi/rt/nrd/prepare.ps1) says how |
-| **Direct3D 12 Agility SDK** | **not needed.** The renderer uses nothing newer than DXR 1.1, which Windows' own Direct3D 12 has. [`devtools\add_d3d12_exports.py`](devtools/add_d3d12_exports.py) exists only to load the debug layer from `<game folder>\D3D12\` on a development machine; do not run it on an executable you play with. | - |
-
-RTXDI is not used by the build (the ReSTIR pass here is our own code).
-
-</details>
+| What | Where from |
+|---|---|
+| **Fallout 4 for PC, version 1.10.163** | your own copy. Steam's current version is newer; the plugin declines to load there |
+| **F4SE 0.6.23** | [f4se.silverlock.org](https://f4se.silverlock.org) |
+| **A graphics card with DXR 1.1** for the ray tracing | [minimum and recommended systems](docs/port/system_requirements.md) |
+| **The card maker's files** for upscaling and frame generation | [`tools/get-gpu-files.sh`](tools/get-gpu-files.sh) fetches them on Linux; otherwise from [AMD's FSR SDK 2.4](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK), `Kits/FidelityFX/signedbin` |
 
 ### Build
 
-All commands from the root of the tree, in PowerShell. Several scripts have defaults that are the paths of the
-machine they were written on; pass the parameters shown.
-
-#### 1. The module
-
-```powershell
-.\rhi\build.ps1 -Dlss <DLSS SDK folder> -Nvapi <NvAPI folder>     # -> rhi\out\f4rhi.dll
-```
-
-The GGX step inside it ([`rhi\lighting\make_table.ps1`](rhi/lighting/make_table.ps1)) compiles our replacement shaders with `fxc` and needs no
-game files.
-
-#### 2. The executable
-
-```powershell
-powershell -File devtools\build_custom.ps1 -Image <your plain-code Fallout4.exe> -Worktree <a scratch folder that does not exist yet> -Base 00cee10bb6d00c76f442f3a86f49d6588ce77835
-```
-
-`-Base` names the unedited upstream source the edits are measured against (in this tree: the upstream commit, the
-parent of the one commit that added our work). The scratch folder is reset and cleaned by the script every time:
-never point it at a folder with work in it. The result is `f4_decomp_exe-main\.local\Fallout4_custom.exe`. 
+On Linux, in a container: [`devtools/linux/README.md`](devtools/linux/README.md). It needs Microsoft's C++ and Windows SDK headers and libraries, dxc and
+AMD's FSR SDK, each from its owner, and no game file. The result is `rhi/out/Afterglow.dll`. A Windows build of the plugin does not exist yet.
 
 > [!CAUTION]
-> The result contains the game's code: **never share it.**
-
-#### 3. Optional: the DXIL shader package
-
-The game's shaders rebuilt with `dxc`; without it the game's own shaders are used and nothing else changes. How to make
-it: [`devtools\shaders\README.md`](devtools/shaders/README.md). Its output is made from your game data and stays on
-your machine.
-
-#### 4. Optional, after installing: the grass file
-
-This file is for the Display row "Grass distance" (without it the grass keeps the
-game's own distance and nothing else changes). Close the game and run, once:
-
-```powershell
-powershell -File devtools\build_grass.ps1 -Folder <your Fallout 4 folder>
-```
-
-It opens the game in the background, visits the whole Commonwealth, writes `f4rhi_grass.bin` beside the executable
-and closes the game: about 10 minutes, several hundred MB at most. It loads no save and makes none. One file serves
-every distance in the menu; make it again only after installing a mod that changes grass or landscape. It is made
-from your game data: do not share it.
+> The built plugin contains code compiled from the decompiled game: **keep it to yourself.**
 
 ### Install
 
-Copy into your Fallout 4 folder (keep a copy of the original `Fallout4.exe`):
-
-| File | From |
+| File | Goes to |
 |---|---|
-| `Fallout4.exe` | `f4_decomp_exe-main\.local\Fallout4_custom.exe`, renamed |
-| `f4rhi.dll` | `rhi\out\` |
-| `nvngx_dlss.dll`, `nvngx_dlssd.dll` | the DLSS SDK (NVIDIA cards) |
-| `amd_fidelityfx_loader_dx12.dll`, `amd_fidelityfx_upscaler_dx12.dll` | the FSR SDK, `Kits\FidelityFX\signedbin` (other cards) |
-| `f4rhi_shaders.bin` | step 3, if you made it |
-| `f4rhi_grass.bin` | step 4 writes it there |
+| `Afterglow.dll` | `Data\F4SE\Plugins\` |
+| `amd_fidelityfx_*.dll` or the other files of your card's maker | `Data\F4SE\Plugins\Afterglow\` |
 
-To go back: put the original `Fallout4.exe` back and delete `f4rhi.dll`.
+Or `plugin/package.sh`, and install the archive with your mod manager. To go back, remove the mod: nothing else was changed. Coming from an
+earlier Afterglow: put your original `Fallout4.exe` back and delete `f4rhi.dll`.
+
+<details>
+<summary>Optional: grass distance and rebuilt shaders</summary>
+
+- `f4rhi_grass.bin`, for the Display row "Grass distance" (without it the grass keeps the game's own distance), is made by
+  [`devtools\build_grass.ps1`](devtools/build_grass.ps1) from your game data in about 10 minutes. It has not been run with the plugin yet.
+- `f4rhi_shaders.bin`, the game's shaders rebuilt with `dxc`: [`devtools\shaders\README.md`](devtools/shaders/README.md).
+
+Both belong in `Data\F4SE\Plugins\Afterglow\`, come from your game data, and must not be shared.
+</details>
 
 ### Run and settings
 
-Start the game as usual (the launcher or `Fallout4.exe`). Nothing has to be set: the module starts in its play
+Start the game with `f4se_loader.exe` (or from your mod manager). Nothing has to be set: the module starts in its play
 configuration (native Direct3D 12, ray-traced shadows and lights, DLSS quality with Ray Reconstruction or, without DLSS, FSR quality, HDR where the
 display has it on, Reflex). Ray-traced reflections are off; the Display row "Reflections" switches them on.
 
 - **Settings > Display** in the game shows our rows. Rows marked "(restart)" take effect at the next start. Choices
-  are saved in `f4rhi.ini` beside `f4rhi.dll`; delete the file to return to the defaults.
+  are saved in `Data\F4SE\Plugins\Afterglow\Afterglow.ini`; delete the file to return to the defaults.
 - Every setting is also an environment variable of the same name (`F4RHI_DLSS=balanced`), which wins over the file.
   [`docs\port\release_defaults.md`](docs/port/release_defaults.md) lists the defaults; [`docs\port\integration_switches.md`](docs/port/integration_switches.md) and section 4 of
   [`docs\port\CHANGES.md`](docs/port/CHANGES.md) list every switch.
 - `F4RHI_DEFAULTS=0` starts with everything off; `F4RHI_MODE=dx11` runs the original renderer through the module.
 - The first run compiles pipelines as things are first seen and stutters for it; they are kept in
-  `f4rhi_pipelines.bin*` beside the executable for the next run.
+  `pipelines.bin*` in the same folder for the next run.
 - Set the game itself to borderless at your display's resolution.
 
 ## Troubleshooting
 
-`f4rhi.log` beside `f4rhi.dll` is written anew at every start. Its first lines say which mode, adapter and options
+`Data\F4SE\Plugins\Afterglow\Afterglow.log` is written anew at every start. Its first lines say which mode, adapter and options
 are in effect, and every fallback says why in a sentence:
 
 | Machine | What happens |
 |---|---|
+| No Afterglow.log at all | the plugin was not loaded: started without `f4se_loader.exe`, or another game version (see `f4se.log` in `Documents\My Games\Fallout4\F4SE`) |
+| Another mod changes the same function | the log names the address: [with other mods](plugin/README.md#with-other-mods) |
 | No Direct3D 12 | one message box (shown once), then the original Direct3D 11 renderer; `native mode failed` in the log |
 | Direct3D 12 without DXR 1.1 | the game's own shadows and lights; the log says the ray view could not be made |
 | No DLSS (not an NVIDIA card, or the DLL missing) | FSR upscaling, `FSR ...` |

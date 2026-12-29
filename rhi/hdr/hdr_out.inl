@@ -187,7 +187,7 @@ static ID3D11Texture2D* HdrOutShotSource(ID3D11Texture2D* source, const char* pr
                         const double lum = 0.2126 * n[0] + 0.7152 * n[1] + 0.0722 * n[2]; sum += lum; if (lum > top) top = lum; } }
                 c->Unmap(staging.Get(), 0);
                 char path[MAX_PATH]; HMODULE self = nullptr; GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)&HdrOutShotSource, &self);
-                GetModuleFileNameA(self, path, sizeof path); char* slash = strrchr(path, '\\');
+                F4WhereA(self, path, sizeof path); char* slash = strrchr(path, '\\');
                 if (slash) { strcpy_s(slash + 1, sizeof path - (slash + 1 - path), "f4rhi_shots"); CreateDirectoryA(path, nullptr); size_t at = strlen(path); snprintf(path + at, sizeof path - at, "\\%s_%02d.pfm", prefix, number);
                     FILE* f = nullptr; if (!fopen_s(&f, path, "wb") && f) { fprintf(f, "PF\n%u %u\n-1.0\n", w, h); fwrite(px.data(), sizeof(float), px.size(), f); fclose(f); } }
                 Log("HDR output: shot %s %02d: luminance mean %.1f nits, highest %.0f nits (paper white %.0f, peak %.0f)", prefix, number, w && h ? sum / ((double)w * h) : 0.0, top, g_out.paper, g_out.peak);
