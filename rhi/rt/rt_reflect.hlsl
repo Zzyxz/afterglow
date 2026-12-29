@@ -46,7 +46,8 @@ cbuffer ReflCb : register(b3)
     uint   r_waterCount; float r_waterReach; float r_waterGain; float r_waterMaxDist;   // REFL_WATER: triangles in t_waterTris; ray length; x Fresnel; water further than this is left alone
     float3 r_waterMin; float r_waterCap;      // the box around all of them (scene space); the largest share of the game's water colour replaced
     float3 r_waterMax; uint r_sparse;
-    float r_limit; float3 r_pad3;   // r_sparse (REFL_RAWOUT, a ray a pixel): 0 or 1 every pixel is traced; 2, 4: one of so many, another one each frame
+    float r_limit; float r_rippleTime; uint r_waterFlags; float r_ripple;   // waterFlags: 1 water alone, 2 a miss takes the sky or far land on the screen
+    float2 r_rippleAt; float2 r_pad4;   // r_sparse (REFL_RAWOUT, a ray a pixel): 0 or 1 every pixel is traced; 2, 4: one of so many, another one each frame
 };
 #define REFL_REUSE    1u   // hits and misses the camera sees take last frame's lit colour (t_prevColor)
 #define REFL_SKYCUBE  2u   // t_skyCube is bound: misses off screen read it
@@ -520,6 +521,21 @@ void water(uint3 id : SV_DispatchThreadID)
                     float3 at = from + rd * ht.t; met = 1;
                     if (!((r_flags & REFL_REUSE) && ScreenColor(v, at, rd, ht.normal, g_instances[ht.inst].attrBase != ~0u, false, c, 0.5 * r_ratio))) c = ShadeHitStill(at, ht);
                     c = Finite(c); float l = Luma(c); if (l > r_clampLuma) c *= r_clampLuma / l;
+                } else if ((r_waterFlags & 2) && (r_flags & REFL_REUSE)) {
+                    // Nothing within reach: the sky, or land further off, if the camera sees it in that direction. Something near may
+                    // stand before it there (a trunk on this shore): a little beside it, then. Beyond the picture's edge the colour at
+                    // the edge goes on, giving way to the sky's mean colour: water at one's feet mirrors the sky overhead.
+                    static const float2 kBeside[7] = { float2(0, 0), float2(0.03, 0), float2(-0.03, 0), float2(0, 0.12), float2(0, 0.25), float2(0, 0.45), float2(0, 0.7) };   // x: sideways, y: toward the middle
+                    float seen = 0; float4 cs = mul(r_worldToClip, float4(o + rd * 1e6, 1));
+                    if (cs.w > 0) {
+                        float2 uv = GbufUv(cs), in_ = clamp(uv, 0.03, 0.97), out_ = abs(uv - in_);
+                        for (int k = 0; k < 7 && seen == 0; ++k) {
+                            float2 at = float2(lerp(in_.x + kBeside[k].x, 0.5, kBeside[k].y), in_.y);
+                            if (ScreenColor(v, 0, k > 0 || any(out_ > 0) ? GbufViewDir(v, at * v.rect) : rd, 0, false, true, c, r_ratio)) seen = saturate(1 - 1.5 * max(out_.x, out_.y));
+                        }
+                    }
+                    c = lerp(Sky(rd), c, seen * seen * (3 - 2 * seen)); met = 1;
+                    c = Finite(c); float l = Luma(c); if (l > r_clampLuma) c *= r_clampLuma / l;
                 }
                 raw = float4(c, met); geo = float4(OctEnc(n), best, 1);
             }
@@ -527,13 +543,32 @@ void water(uint3 id : SV_DispatchThreadID)
     }
     u_0[h] = raw; u_1[h] = geo;
 }
+// The slope of the waves at a place in the world: four trains of them, each left out where a pixel (foot units wide there) no longer shows it.
+float2 Waves(float2 p, float foot)
+{
+    static const float4 kWave[4] = { float4(0.94, 0.34, 210, 0.016), float4(0.62, -0.78, 122, 0.014), float4(-0.42, 0.91, 71, 0.013), float4(0.99, -0.12, 39, 0.011) };   // direction, length, steepness
+    float2 s = 0;
+    for (int i = 0; i < 4; ++i) { float k = 6.2831853 / kWave[i].z; s += kWave[i].xy * (kWave[i].w * saturate(kWave[i].z / (3 * foot) - 0.5) * cos(k * dot(kWave[i].xy, p) - sqrt(686 * k) * r_rippleTime + 1.7 * i)); }
+    return s;
+}
 // Is the game's pixel px water with a reflection to show? o: rgb the reflection, a = minus the share it takes.
 bool WaterAt(GbufView v, uint2 px, out float4 o)
 {
     o = 0; float rawD = t_depth.Load(int3(px, 0)); if (GbufIsFirstPerson(rawD)) return false;
     float2 pc = px + 0.5; float3 dir = GbufViewDir(v, pc);
     float dist = GbufIsSky(rawD) ? 1e30 : length(GbufPosition(v, pc, rawD) - g_cameraPos);
-    int2 size = TracedSize(v); float2 u = (pc - r_jitter * v.rect) / r_ratio - 0.5; int2 ip = int2(floor(u)); float2 f = u - ip;
+    int2 size = TracedSize(v); float2 u = (pc - r_jitter * v.rect) / r_ratio - 0.5;
+    if (r_ripple > 0) {   // the waves tilt the mirror: this pixel shows what the flat one shows at the pixel whose ray leaves in the same direction
+        int2 q0 = clamp(int2(u + 0.5), 0, size - 1); float4 g0 = t_waterGeo.Load(int3(q0, 0));
+        if (g0.z > 0) {
+            float3 n0 = OctDec(g0.xy), at = g_cameraPos + dir * g0.z; float facing = max(-dot(n0, dir), 0.02);
+            float2 s = r_ripple * Waves(at.xy + r_rippleAt, g0.z * r_pixelAngle / r_ratio / facing);
+            float3 seen = reflect(reflect(dir, normalize(float3(-s, 1))), n0);
+            if (dot(n0, seen) < -0.012) { float4 cs = mul(r_worldToClip, float4(g_cameraPos + seen * 1e5, 1));
+                if (cs.w > 0) { float2 un = GbufUv(cs) * v.rect / r_ratio - 0.5; int2 qn = int2(un + 0.5); if (all(qn >= 0) && all(qn < size) && t_waterGeo.Load(int3(qn, 0)).z > 0) u = un; } }
+        }
+    }
+    int2 ip = int2(floor(u)); float2 f = u - ip;
     float3 sum = 0; float wAll = 0, met = 0, fres = 0, farSum = 0;
     for (int j = 0; j < 4; ++j) {
         int2 k = int2(j & 1, j >> 1), q = ip + k; if (any(q < 0) || any(q >= size)) continue;
@@ -564,7 +599,7 @@ void resolve(uint3 id : SV_DispatchThreadID)
 {
     GbufView v = View(); uint2 px = id.xy; if (any(px >= uint2(v.rect))) return;
     if (r_flags & REFL_RAWOUT) u_1[px] = 0;   // no ray: what this pixel shows moves with the surface
-    if (r_flags & REFL_WATER) { float4 wr; if (WaterAt(v, px, wr)) { u_0[px] = wr; return; } }
+    if (r_flags & REFL_WATER) { float4 wr; if (WaterAt(v, px, wr)) { u_0[px] = wr; return; } if (r_waterFlags & 1) { u_0[px] = 0; return; } }
     float3 pos; float dist;
     if (!GbufSurface(v, px, pos, dist)) { u_0[px] = 0; return; }
     float4 m = t_material.Load(int3(px, 0)); float3 n = 0; bool haveN = false;

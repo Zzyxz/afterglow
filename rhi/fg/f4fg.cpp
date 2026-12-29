@@ -53,6 +53,10 @@ void DebugLast(ID3D12Resource** generated, ID3D12Resource** rendered) { if (gene
 #include <ffx_api.h>
 #include <dx12/ffx_api_dx12.h>
 #include <ffx_framegeneration.h>
+#if __has_include("fg_hud_cs.h")
+#include "fg_hud_cs.h"   // rhi\dlss\fg_hud.hlsl, by build.ps1
+#define F4FG_HUD 1
+#endif
 #endif
 
 using Microsoft::WRL::ComPtr;
@@ -79,7 +83,7 @@ struct State {
     NVSDK_NGX_Parameter* caps = nullptr; NVSDK_NGX_Parameter* params = nullptr; NVSDK_NGX_Handle* feature = nullptr;
 #endif
 #ifdef F4FG_FSR
-    ffxContext ffx = nullptr; UINT64 ffxFrame = 0;
+    ffxContext ffx = nullptr; UINT64 ffxFrame = 0; ComPtr<ID3D12RootSignature> hudRoot; ComPtr<ID3D12PipelineState> hudPso; ComPtr<ID3D12DescriptorHeap> hudHeap;
     struct { PfnFfxCreateContext create; PfnFfxDestroyContext destroy; PfnFfxConfigure configure; PfnFfxQuery query; PfnFfxDispatch dispatch; } api = {};
 #endif
     int maxMultiplier = 0; std::atomic<int> multiplier{ 1 }; std::atomic<double> ceiling{ 0 }, slack{ 0.5 }; int chosen = 1;
@@ -208,13 +212,40 @@ bool FfxMake()
     if (check) { ffxConfigureDescGlobalDebug1 g = {}; g.header.type = FFX_API_CONFIGURE_DESC_TYPE_GLOBALDEBUG1; g.fpMessage = FfxMessage; g.debugLevel = 0; s.api.configure(&s.ffx, &g.header); }
     s.needReset = true; return true;
 }
+// The interface goes over the generated picture as the game drew it (rhi\dlss\fg_hud.hlsl). FSR's own use of the picture
+// without the interface (HUDLessColor) still moves bars and numbers with the world. F4RHI_FG_HUD=fsr: FSR's own, for comparison.
+void HudMake()
+{
+#ifdef F4FG_HUD
+    char e[8]; if (GetEnvironmentVariableA("F4RHI_FG_HUD", e, sizeof e) && !strcmp(e, "fsr")) { Log("fg: the interface is left to FSR (F4RHI_FG_HUD)"); return; }
+    D3D12_FEATURE_DATA_FORMAT_SUPPORT f = { s.d.format }; s.device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &f, sizeof f);
+    D3D12_DESCRIPTOR_HEAP_DESC h = { D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 3 * 8, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0 };
+    D3D12_COMPUTE_PIPELINE_STATE_DESC c = {}; c.CS = { kFgHudCs, sizeof kFgHudCs };
+    const bool ok = !s.d.hdr && (f.Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD) && SUCCEEDED(s.device->CreateRootSignature(0, kFgHudCs, sizeof kFgHudCs, IID_PPV_ARGS(&s.hudRoot)))
+        && SUCCEEDED(s.device->CreateComputePipelineState(&c, IID_PPV_ARGS(&s.hudPso))) && SUCCEEDED(s.device->CreateDescriptorHeap(&h, IID_PPV_ARGS(&s.hudHeap)));
+    if (!ok) s.hudPso.Reset();
+    Log("fg: the interface is %s", ok ? "kept out of the generated picture and laid over it" : "left to FSR (HDR, or this card cannot read the format back)");
+#endif
+}
+void HudOver(ID3D12GraphicsCommandList* l, const Frame& f, ID3D12Resource* out)
+{
+    const UINT step = s.device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV), at = (UINT)(s.ffxFrame % 8) * 3 * step;   // at most four lists are in flight (Ring)
+    D3D12_CPU_DESCRIPTOR_HANDLE c = s.hudHeap->GetCPUDescriptorHandleForHeapStart(); c.ptr += at; D3D12_GPU_DESCRIPTOR_HANDLE g = s.hudHeap->GetGPUDescriptorHandleForHeapStart(); g.ptr += at;
+    D3D12_SHADER_RESOURCE_VIEW_DESC v = {}; v.Format = s.d.format; v.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D; v.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING; v.Texture2D.MipLevels = 1;
+    s.device->CreateShaderResourceView(f.final.texture, &v, c); c.ptr += step; s.device->CreateShaderResourceView(f.hudless.texture, &v, c); c.ptr += step;
+    D3D12_UNORDERED_ACCESS_VIEW_DESC u = {}; u.Format = s.d.format; u.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D; s.device->CreateUnorderedAccessView(out, nullptr, &u, c);
+    D3D12_RESOURCE_BARRIER b = {}; b.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV; b.UAV.pResource = out; l->ResourceBarrier(1, &b);
+    ID3D12DescriptorHeap* heap = s.hudHeap.Get(); l->SetDescriptorHeaps(1, &heap); l->SetComputeRootSignature(s.hudRoot.Get()); l->SetPipelineState(s.hudPso.Get()); l->SetComputeRootDescriptorTable(0, g);
+    l->Dispatch((s.d.width + 7) / 8, (s.d.height + 7) / 8, 1); l->ResourceBarrier(1, &b);
+}
 // Records the picture between the last frame and this one into `out`; on a reset frame only the history is taken.
 bool FfxRecord(ID3D12GraphicsCommandList* l, const Frame& f, ID3D12Resource* out, bool reset)
 {
     const Constants& c = f.constants; const UINT64 id = ++s.ffxFrame; const uint32_t read = FFX_API_RESOURCE_STATE_COMPUTE_READ;
     FfxApiRect2D all = {}; all.width = (int)s.d.width; all.height = (int)s.d.height;
     ffxConfigureDescFrameGeneration g = {}; g.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATION; g.frameGenerationEnabled = true; g.flags = FFX_FRAMEGENERATION_FLAG_NO_SWAPCHAIN_CONTEXT_NOTIFY;
-    if (f.hudless.texture) g.HUDLessColor = ffxApiGetResourceDX12(f.hudless.texture, read); g.generationRect = all; g.frameID = id;
+    const bool over = s.hudPso && f.hudless.texture;   // the generator sees the world alone
+    if (f.hudless.texture && !over) g.HUDLessColor = ffxApiGetResourceDX12(f.hudless.texture, read); g.generationRect = all; g.frameID = id;
     ffxReturnCode_t r = s.api.configure(&s.ffx, &g.header); if (r != FFX_API_RETURN_OK) { if (s.evaluateFailed < 5) Log("fg: FSR configure failed, %u", (unsigned)r); return false; }
     ffxDispatchDescFrameGenerationPrepareV2 p = {}; p.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION_PREPARE_V2; p.frameID = id; p.commandList = l;
     p.renderSize = { f.renderWidth ? f.renderWidth : s.renderW, f.renderHeight ? f.renderHeight : s.renderH }; p.jitterOffset = { c.jitter[0], c.jitter[1] }; p.motionVectorScale = { c.mvecScale[0], c.mvecScale[1] };
@@ -222,10 +253,11 @@ bool FfxRecord(ID3D12GraphicsCommandList* l, const Frame& f, ID3D12Resource* out
     p.depth = ffxApiGetResourceDX12(f.depth.texture, read); p.motionVectors = ffxApiGetResourceDX12(f.motion.texture, read);
     memcpy(p.cameraPosition, c.cameraPos, 12); memcpy(p.cameraUp, c.cameraUp, 12); memcpy(p.cameraRight, c.cameraRight, 12); memcpy(p.cameraForward, c.cameraFwd, 12);
     r = s.api.dispatch(&s.ffx, &p.header); if (r != FFX_API_RETURN_OK) { if (s.evaluateFailed < 5) Log("fg: FSR prepare failed, %u", (unsigned)r); return false; }
-    ffxDispatchDescFrameGeneration d = {}; d.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION; d.commandList = l; d.presentColor = ffxApiGetResourceDX12(f.final.texture, read);
+    ffxDispatchDescFrameGeneration d = {}; d.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION; d.commandList = l; d.presentColor = ffxApiGetResourceDX12(over ? f.hudless.texture : f.final.texture, read);
     d.outputs[0] = ffxApiGetResourceDX12(out, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS); d.numGeneratedFrames = 1; d.reset = reset; d.minMaxLuminance[0] = 0; d.minMaxLuminance[1] = 1000; d.generationRect = all; d.frameID = id;
     d.backbufferTransferFunction = !s.d.hdr ? FFX_API_BACKBUFFER_TRANSFER_FUNCTION_SRGB : s.d.format == DXGI_FORMAT_R16G16B16A16_FLOAT ? FFX_API_BACKBUFFER_TRANSFER_FUNCTION_SCRGB : FFX_API_BACKBUFFER_TRANSFER_FUNCTION_PQ;
     r = s.api.dispatch(&s.ffx, &d.header); if (r != FFX_API_RETURN_OK) { if (s.evaluateFailed < 5) Log("fg: FSR frame generation failed, %u", (unsigned)r); return false; }
+    if (over) HudOver(l, f, out);
     return true;
 }
 #endif
@@ -393,6 +425,7 @@ int Init(const InitDesc& desc)
         s.fsr = true; s.maxMultiplier = 2;   // one picture between two rendered ones
         if (!MakeTextures()) { Log("fg: textures not created"); s.maxMultiplier = 0; return 0; }
         if (!MakeFeature()) { s.maxMultiplier = 0; return 0; }
+        HudMake();
         s.quit = false; s.thread = std::thread(PresentThread); s.up = true; return s.maxMultiplier;
     }
 #endif
@@ -445,7 +478,7 @@ void Shutdown()
         { std::lock_guard<std::mutex> hold(s.lock); s.quit = true; } s.wake.notify_all(); if (s.thread.joinable()) s.thread.join();
     }
 #ifdef F4FG_FSR
-    FfxRelease(); s.fsr = false;
+    FfxRelease(); s.fsr = false; s.hudPso.Reset(); s.hudRoot.Reset(); s.hudHeap.Reset();
 #endif
 #ifndef F4DLSS_OFF
     NgxRelease();

@@ -28,9 +28,10 @@ struct ReflCb {                    // rt_reflect.hlsl: ReflCb
     UINT  waterCount; float waterReach, waterGain, waterMaxDist;
     float waterMin[3], waterCap;
     float waterMax[3]; UINT sparse;
-    float limit, pad3[3];
+    float limit, rippleTime; UINT waterFlags; float ripple;
+    float rippleAt[2], pad4[2];
 };
-static_assert(sizeof(ReflCb) == 256, "ReflCb must match rt_reflect.hlsl");
+static_assert(sizeof(ReflCb) == 272 && sizeof(ReflCb) <= 768, "ReflCb must match rt_reflect.hlsl");
 enum { P_TRACE, P_TEMPORAL, P_ATROUS, P_RESOLVE, P_WATER, P_COUNT };
 enum : UINT { REFL_REUSE = 1, REFL_SKYCUBE = 2, REFL_ENVONLY = 4, REFL_NOVIRTUAL = 8, REFL_W_VANILLA = 16, REFL_W_GGX = 32, REFL_ENVMAP = 64, REFL_MISSKEEP = 128, REFL_PICK = 256, REFL_W_ENVSCALE = 512, REFL_SOFTGATE = 4096, REFL_STEADY = 8192, REFL_METAL = 16384, REFL_RAWOUT = 32768, REFL_WATER = 1024, REFL_NOGROUND = 2048 };
 enum { kCbSlots = 64, kCbHalf = 768, kCbSize = 2 * kCbHalf };   // a slot: RtCb, then ReflCb (768 as rt_passes.cpp's slot: rtp::Constants is 576 bytes since the merge with w3-rtscale and w3-lights)
@@ -139,9 +140,10 @@ bool Reflections::Init(ID3D12Device5* device, UINT width, UINT height, UINT maxM
 
     // the moments: two numbers as they always were, or four (settings.wideMoments: the cheap profile keeps the share of rays that met something in the fourth)
     const DXGI_FORMAT F = DXGI_FORMAT_R16G16B16A16_FLOAT, M = settings.wideMoments || settings.missKeep ? F : DXGI_FORMAT_R16G16_FLOAT;
-    bool ok = MakeTex(blue_, 64, 64, DXGI_FORMAT_R8_UNORM) && MakeTex(raw_, tw, th, F) && MakeTex(result_, w_, h_, F);
+    const UINT sw = settings.waterOnly ? 8 : tw, sh = settings.waterOnly ? 8 : th;   // water alone: no surface is traced, its textures are only there to be bound
+    bool ok = MakeTex(blue_, 64, 64, DXGI_FORMAT_R8_UNORM) && MakeTex(raw_, sw, sh, F) && MakeTex(result_, w_, h_, F);
     if (rawMade_) ok = ok && MakeTex(geo_[0], tw, th, F) && MakeTex(hit_, w_, h_, DXGI_FORMAT_R16_FLOAT);   // (one geometry texture: nothing looks back)
-    else for (int i = 0; i < 2 && ok; ++i) ok = MakeTex(geo_[i], tw, th, F) && MakeTex(hist_[i], tw, th, F) && MakeTex(mom_[i], tw, th, M) && MakeTex(filt_[i], tw, th, F);
+    else for (int i = 0; i < 2 && ok; ++i) ok = MakeTex(geo_[i], sw, sh, F) && MakeTex(hist_[i], sw, sh, F) && MakeTex(mom_[i], sw, sh, M) && MakeTex(filt_[i], sw, sh, F);
     if (!ok) { error_ = "textures"; return false; }
     if (settings.water) {   // the water pass's two textures on the traced grid, and its triangles: one stretch of the buffer a frame in flight
         bd.Width = (UINT64)kFrameSets * kWaterTriangles * 36;
@@ -266,6 +268,7 @@ void Reflections::Prepare(ID3D12GraphicsCommandList4* list, const ReflectFrame& 
         for (int k = 0; k < 3; ++k) { r.waterMin[k] = 1e30f; r.waterMax[k] = -1e30f; }
         for (UINT i = 0; i < waterNow_ * 3; ++i) for (int k = 0; k < 3; ++k) { const float x = frame.water[i * 3 + k]; r.waterMin[k] = (std::min)(r.waterMin[k], x - 1.0f); r.waterMax[k] = (std::max)(r.waterMax[k], x + 1.0f); }
         r.flags |= REFL_WATER; r.waterCount = waterNow_; r.waterReach = s.waterReach; r.waterGain = s.waterGain; r.waterCap = s.waterCap; r.waterMaxDist = (std::max)(1.0f, s.waterMaxDist);
+        r.waterFlags = (s.waterOnly ? 1u : 0u) | (s.waterFar ? 2u : 0u); r.ripple = s.waterRipple; r.rippleTime = s.waterTime; r.rippleAt[0] = s.waterAt[0]; r.rippleAt[1] = s.waterAt[1];
     }
     frame_.water = nullptr;
     r.envGain = s.envGain;
@@ -298,9 +301,10 @@ void Reflections::Run(ID3D12GraphicsCommandList4* list, const ReflectFrame& fram
     Prepare(list, frame);
     const UINT ratio = ratioMade_, rw = rw_, rh = rh_;
     const UINT cu = rawMade_ ? 0u : cur_ & 1, pr = cu ^ 1;
-    { Tex* srv[6] = {}; Tex* uav[3] = { &raw_, &geo_[cu], nullptr }; const UINT bx = sparse_ > 1 ? 2 : 1, by = sparse_ > 2 ? 2 : 1; Dispatch(list, P_TRACE, "reflect trace", (tw_ + bx - 1) / bx, (th_ + by - 1) / by, srv, uav, 0); }   // (sparse: a thread a block)
+    const bool only = settings.waterOnly && waterNow_;   // (the resolve leaves everything but water empty)
+    if (!only) { Tex* srv[6] = {}; Tex* uav[3] = { &raw_, &geo_[cu], nullptr }; const UINT bx = sparse_ > 1 ? 2 : 1, by = sparse_ > 2 ? 2 : 1; Dispatch(list, P_TRACE, "reflect trace", (tw_ + bx - 1) / bx, (th_ + by - 1) / by, srv, uav, 0); }   // (sparse: a thread a block)
     if (waterNow_) { Tex* srv[6] = {}; Tex* uav[3] = { &wraw_, &wgeo_, nullptr }; Dispatch(list, P_WATER, "reflect water", tw_, th_, srv, uav, 0); }
-    Tex* out = &raw_; bool own = settings.denoise && !rawMade_;
+    Tex* out = &raw_; bool own = settings.denoise && !rawMade_ && !only;
     if (own && external) {
         Use(list, raw_, kRead); Use(list, geo_[cu], kRead); Use(list, filt_[0], kWrite);
         const ReflectSignal sig = { raw_.r.Get(), geo_[cu].r.Get(), filt_[0].r.Get(), ratio, tw_, th_ };

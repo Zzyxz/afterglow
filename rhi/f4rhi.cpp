@@ -1226,7 +1226,7 @@ const UINT kAttrPoolUints = 48u << 20;   // 192 MB (64 until 2026-12-25; up to 9
 // With none set nothing below changes: no attribute pool, no 64-byte instance records, no glass.
 static bool EnvIs(const char* name, const char* value);
 static bool RtNextRestir() { static int v = -1; if (v < 0) v = EnvIs("F4RHI_GI", "restir") || EnvIs("F4RHI_GI_RESTIR", "1") ? 1 : 0; return v != 0; }   // the indirect light by rtp::RestirGi (everything else of F4RHI_GI=1 as it is)
-static int RtNextFlags() { static int v = -1; if (v < 0) { int f = (EnvIs("F4RHI_SOFTSHADOWS", "1") ? 1 : 0) | (EnvIs("F4RHI_GI", "1") || RtNextRestir() ? 2 : 0); if (EnvIs("F4RHI_LIGHTSHADOWS", "1")) f |= 8; if (EnvIs("F4RHI_RTREFLECT", "1") || EnvIs("F4RHI_RTREFLECT", "lite") || EnvIs("F4RHI_RTREFLECT", "metal")) f |= 16; if (f && EnvIs("F4RHI_RTGLASS", "1")) f |= 4; v = f; } return v; }   // 8: the local lights' pass (F4RHI_LIGHTSHADOWS, further down) needs the passes' scene and geometry texture too. 16: reflections (rt\rt_reflect_game.inl; the bit was 8 on branch w3-refl)
+static int RtNextFlags() { static int v = -1; if (v < 0) { int f = (EnvIs("F4RHI_SOFTSHADOWS", "1") ? 1 : 0) | (EnvIs("F4RHI_GI", "1") || RtNextRestir() ? 2 : 0); if (EnvIs("F4RHI_LIGHTSHADOWS", "1")) f |= 8; if (EnvIs("F4RHI_RTREFLECT", "1") || EnvIs("F4RHI_RTREFLECT", "lite") || EnvIs("F4RHI_RTREFLECT", "metal") || EnvIs("F4RHI_RTREFLECT_WATER", "1")) f |= 16; if (f && EnvIs("F4RHI_RTGLASS", "1")) f |= 4; v = f; } return v; }   // 8: the local lights' pass (F4RHI_LIGHTSHADOWS, further down) needs the passes' scene and geometry texture too. 16: reflections (rt\rt_reflect_game.inl; the bit was 8 on branch w3-refl)
 // Light through thin things (docs/port/rt_transmission.md; check R13), only with the rhi\rt passes, off by default:
 // F4RHI_RTTRANSMIT=1 foliage (alpha-tested shapes whose material is a tree's, shader flag 61, or has back-light power; of their triangles those that are sheets, not the skin of a trunk: MarkThin),
 // 2 also two-sided static sheets with back-light power that are not alpha-tested (cloth, shades). A shadow ray that
@@ -2199,7 +2199,7 @@ static SRWLOCK g_lodFoundLock = SRWLOCK_INIT; static std::vector<const void*> g_
 // registered for that frame (WaterGather). A flat sheet whose triangles fill its own rectangle (a cell's water is a
 // grid) is kept as the two triangles of that rectangle. The scene itself is not changed: the geometry goes on through
 // SceneGeometry as it always did. Nothing here runs unless the switch is on.
-static bool WaterWanted() { static const bool v = EnvIs("F4RHI_RTREFLECT", "lite") && EnvIs("F4RHI_RTREFLECT_WATER", "1"); return v; }
+static bool WaterWanted() { static const bool v = !EnvIs("F4RHI_RTREFLECT", "metal") && EnvIs("F4RHI_RTREFLECT_WATER", "1"); return v; }
 struct WaterMesh { std::vector<float> tris; float xf[16] = {}; UINT64 seenAt = 0; const void* shape = nullptr; UINT vertices = 0, triangles = 0; };
 static std::mutex g_waterLock; static std::unordered_map<const void*, WaterMesh> g_water;   // by geometry
 static std::atomic<long> g_waterSeen{ 0 }, g_waterRefused{ 0 };
@@ -4454,6 +4454,8 @@ __declspec(dllexport) void __stdcall F4RHI_Frame(void* rendererData, void* rende
                 else if (!strncmp(c, "hold ", 5)) {   // test: "hold VK MS": that key held down so long (walking, jumping)
                     static WORD vk; static int ms; char* e = nullptr; vk = (WORD)strtoul(c + 5, &e, 16); ms = atoi(e);
                     CreateThread(nullptr, 0, [](void*) -> DWORD { INPUT i = {}; i.type = INPUT_KEYBOARD; i.ki.wVk = vk; i.ki.wScan = (WORD)MapVirtualKeyA(vk, 0); SendInput(1, &i, sizeof i); Sleep(ms); i.ki.dwFlags |= KEYEVENTF_KEYUP; SendInput(1, &i, sizeof i); return 0; }, nullptr, 0, nullptr); }
+                else if (!strncmp(c, "go ", 3)) { const char* p = *reinterpret_cast<const char* const*>(exe + 0x5aa4388); float d[3] = {}; if (p && sscanf_s(c + 3, "%f %f %f", d, d + 1, d + 2) == 3) { const float* at = reinterpret_cast<const float*>(p + 0xd0);   // test: the player put X Y Z units further
+                    char t[3][64]; for (int i = 0; i < 3; ++i) sprintf_s(t[i], "player.setpos %c %.1f", 'x' + i, at[i] + d[i]); Log("console: go: from %.0f %.0f %.0f", at[0], at[1], at[2]); for (auto& l : t) reinterpret_cast<void (*)(const char*)>(exe + 0x125b4a0)(l); } }
                 else if (!strncmp(c, "lift ", 5)) { const char* p = *reinterpret_cast<const char* const*>(exe + 0x5aa4388); if (p) { char t[64]; sprintf_s(t, "player.setpos z %.1f", *reinterpret_cast<const float*>(p + 0xd8) + atof(c + 5)); reinterpret_cast<void (*)(const char*)>(exe + 0x125b4a0)(t); } }   // test: the player put N units higher
                 else if (!strncmp(c, "track ", 6)) {   // test: "track NAME SECONDS": the player's way from now on, for comparing movement and physics between frame rates
                     char* sp = strrchr(c, ' '); const double secs = sp > c + 6 ? atof(sp + 1) : 2; if (sp > c + 6) *sp = 0; strncpy_s(track.name, c + 6, _TRUNCATE); track.at.clear(); track.from = now; track.until = now + secs * 1000; }
@@ -7751,6 +7753,18 @@ extern "C" __declspec(dllexport) void __cdecl F4RHI_ReflexMark(int point)
 // Called by the game from Main::DrawWorld_And_UI (0x140d3cbe0) just before the menus are drawn (UI::ScreenSpace_RenderMenus):
 // the picture as it is without the HUD. background != 0: the world drawn behind a loading screen, from the serving
 // thread: not taken. Does nothing unless frame generation is on and this frame's depth and motion were taken.
+// The picture before the interface, once a frame. The game draws the bars, the ammunition and the compass as a 3D interface
+// at the end of DrawWorld::Imagespace (they sway with the weapon), before Main hands over to the menus: taken at stage 2 of
+// F4RHI_DlssHdr, right before that. From F4RHI_FgHudless it would hold them, and the generated pictures would drag them along.
+static void FgTakeHudless()
+{
+    if (!fg.most || !fg.useHud || fg.hudlessAt == g_presentIndex || !fg.layerChain || fg.leftAt != g_presentIndex || GetCurrentThreadId() != fg.takeThread) return;
+    ComPtr<ID3D11Texture2D> back; if (FAILED(fg.layerChain->GetBuffer(0, IID_PPV_ARGS(&back))) || !back) return;
+    if (HdrOutOn()) { ID3D11Texture2D* e = HdrOutEncodedCopy(back.Get()); if (!e) return; N11_Park(e); fg.hudless = N11_Resource12(e); fg.hudlessAt = g_presentIndex; return; }   // F4RHI_HDR: in the swap chain's encoding, as the finished picture is
+    if (!FgCopyOf(fg.hudCopy, back.Get(), "back buffer (the picture without the HUD)")) return;
+    g.context11->CopyResource(fg.hudCopy.Get(), back.Get());
+    N11_Park(fg.hudCopy.Get()); fg.hudless = N11_Resource12(fg.hudCopy.Get()); fg.hudlessAt = g_presentIndex;
+}
 extern "C" __declspec(dllexport) void __cdecl F4RHI_FgHudless(int background)
 {
     ground::Draw(fg.layerChain ? fg.layerChain : g_hdrChain, background);   // the classic mode's hexes: part of the world's picture
@@ -7759,12 +7773,7 @@ extern "C" __declspec(dllexport) void __cdecl F4RHI_FgHudless(int background)
     HdrOutBeforeMenus(fg.layerChain ? fg.layerChain : g_hdrChain, background);   // F4RHI_HDR hunk 5 of 6: debug view 3 (the interface only)
     outline::Draw(fg.layerChain ? fg.layerChain : g_hdrChain, background);   // the classic mode's red lines: part of the picture for frame generation
     floattext::AtEnd words{ fg.layerChain ? fg.layerChain : g_hdrChain, background };   // the classic mode's text: at every way out of here
-    if (!fg.most || !fg.useHud || background || !fg.layerChain || fg.leftAt != g_presentIndex || GetCurrentThreadId() != fg.takeThread) return;
-    ComPtr<ID3D11Texture2D> back; if (FAILED(fg.layerChain->GetBuffer(0, IID_PPV_ARGS(&back))) || !back) return;
-    if (HdrOutOn()) { ID3D11Texture2D* e = HdrOutEncodedCopy(back.Get()); if (!e) return; N11_Park(e); fg.hudless = N11_Resource12(e); fg.hudlessAt = g_presentIndex; return; }   // F4RHI_HDR: in the swap chain's encoding, as the finished picture is
-    if (!FgCopyOf(fg.hudCopy, back.Get(), "back buffer (the picture without the HUD)")) return;
-    g.context11->CopyResource(fg.hudCopy.Get(), back.Get());
-    N11_Park(fg.hudCopy.Get()); fg.hudless = N11_Resource12(fg.hudCopy.Get()); fg.hudlessAt = g_presentIndex;
+    if (!background) FgTakeHudless();   // when stage 2 of F4RHI_DlssHdr has not taken it
 }
 
 // The game's side of DLSS: called from ImageSpaceEffectTemporalAA::Render (0x142874940) with the effect's source and

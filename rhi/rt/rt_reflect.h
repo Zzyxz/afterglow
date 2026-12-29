@@ -78,6 +78,10 @@ struct ReflectSettings {
     float waterReach = 4096.0f;     // its ray's length; a ray that meets nothing leaves the game's own water alone
     float waterGain = 1.0f;         // x Schlick's Fresnel term for water (0.02 at normal incidence)
     float waterCap = 0.9f;          // the largest share replaced
+    bool  waterOnly = false;        // water and nothing else: no surface is traced or filtered (F4RHI_RTREFLECT=0 with F4RHI_RTREFLECT_WATER=1)
+    bool  waterFar = false;         // a mirror ray that meets nothing takes the sky or the far land the camera sees in its direction (fading toward the picture's edge)
+    float waterRipple = 0;          // how much the waves move what is mirrored (0: a flat mirror)
+    float waterTime = 0, waterAt[2] = {};   // the waves' clock in seconds, and what added to a scene point gives its place in the world
     float waterMaxDist = 12000.0f;  // water further from the camera is left alone (fading over the last fifth)
     UINT  debug = 0;                // 0 none; 2 where each ray's colour came from (green: last frame's picture, red: lit here, cyan: sky from the picture, blue: cube map / ambient); 3 alpha; 4 hit distance; 5 history length; 6 the raw trace
 };

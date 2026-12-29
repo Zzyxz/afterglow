@@ -39,9 +39,15 @@ OWN=re.compile(r'^(memcpy|memset|memmove|memcmp|_fltused|__chkstk|_CxxThrowExcep
 I=[f'/imsvc{S}/{x}' for x in ('crt/include','sdk/include/ucrt','sdk/include/um','sdk/include/shared')]
 KIND=dict(f32='float',f64='double',i8='char',i16='short',i32='int',i64='__int64',u8='unsigned char',u16='unsigned short',u32='unsigned int',u64='unsigned __int64')
 VEC=lambda t: re.sub(r'\b((?:\w+(?:\.|->))*\w+(?:\[\w+\])?)\.m128[di]?_([fiu]\d+)\b',lambda m:'(('+KIND[m.group(2)]+'*)&'+m.group(1)+')',t)
+def ours(body):
+    """Windows' functions stay Windows' own, but the game's code asks for "f4rhi.dll": that is this plugin (plugin/main.cpp). For the source files and the headers they include."""
+    body=re.sub(r'(?m)^\s*extern "C" __declspec\(dllimport\).*__stdcall (?:GetModuleHandleA|GetProcAddress)\(.*\);.*$','',body); body=re.sub(r'\b(GetModuleHandleA|GetProcAddress|LoadLibraryA)\(',r'F4P_\1(',body).replace('__imp_GetModuleHandleA','F4P_GetModuleHandleA').replace('__imp_GetProcAddress','F4P_GetProcAddress')
+    body=re.sub(r'(HMODULE \w+ = )(F4P_)',r'\1(HMODULE)\2',body)
+    body=re.sub(r'(?m)^.*\(__stdcall\s*\* ?F4P_\w+\).*$','',body)
+    return body
 H=O+'/include'; os.makedirs(H,exist_ok=True)
 for h in glob.glob(R+'/include/*.h'):
-    t=open(h,errors='replace').read(); n=VEC(t).replace('~(-1 << (FLIPPED_PLANE_BIT + 1))','(int)~(~0u << (FLIPPED_PLANE_BIT + 1))')
+    t=open(h,errors='replace').read(); n=ours(VEC(t)).replace('~(-1 << (FLIPPED_PLANE_BIT + 1))','(int)~(~0u << (FLIPPED_PLANE_BIT + 1))')
     if n!=t: open(H+'/'+os.path.basename(h),'w').write(n)
 def run(c): p=subprocess.run(c,capture_output=True,text=True,errors='replace'); return p.returncode,p.stderr+p.stdout
 def layouts(cpp,CC,name):
@@ -66,10 +72,7 @@ def layouts(cpp,CC,name):
 def one(job):
     src,addr=job; us=units.get(src,[]); name=f'{addr:x}'; cpp=f'{O}/{name}.cpp'; P=pieces(open(f'{R}/{src}',errors='replace').read().replace('\r\n','\n'))
     body='\n'.join(t for a,t in P if a in (0,addr)); body=VEC(body)
-    # Windows' functions stay Windows' own, but the game's code asks for "f4rhi.dll": that is this plugin (plugin/main.cpp)
-    body=re.sub(r'(?m)^\s*extern "C" __declspec\(dllimport\).*__stdcall (?:GetModuleHandleA|GetProcAddress)\(.*\);.*$','',body); body=re.sub(r'\b(GetModuleHandleA|GetProcAddress|LoadLibraryA)\(',r'F4P_\1(',body).replace('__imp_GetModuleHandleA','F4P_GetModuleHandleA').replace('__imp_GetProcAddress','F4P_GetProcAddress')
-    body=re.sub(r'(HMODULE \w+ = )(F4P_)',r'\1(HMODULE)\2',body)
-    body=re.sub(r'(?m)^.*\(__stdcall\s*\* ?F4P_\w+\).*$','',body)
+    body=ours(body)
     if addr==0x141244610: body=body.replace('DAT_145aa4388->sitState.GetSitSleepState()','Virtual(&DAT_145aa4388->sitState)->GetSitSleepState()')   # clang would call the declared class's, the game goes through the table
     if addr==0x1428529b0: body=re.sub(r'(?m)^namespace\s*\{',r'inline namespace F4Anon {',body)   # the game's variables of a nameless namespace's types
     open(cpp,'w').write(f'#include "{R}/plugin/clang_compat.h"\n'+body)
@@ -131,6 +134,7 @@ def one(job):
                 if a is not None and not OWN.match(s) and not s.startswith(('??_C@','??_7')): notes.append(('fn ' if l[0]=='d' else 'data ')+s+' '+hex(a))
         out.append(l)
     me=[s for s,a in own.items() if a==addr]
+    if re.search(r'c"f4rhi\.dll\\00"',t) and re.search(r'@"?(?:__imp_)?GetModuleHandleA\b',t): return job,'asks Windows for f4rhi.dll instead of the plugin',{},None
     open(ll,'w').write('\n'.join(out)); rc,log=run(['clang','--target=x86_64-pc-windows-msvc','-O2','-Wno-everything','-c',ll,'-o',f'{O}/{name}.obj'])
     if rc: return job,'code: '+log[:600],{},None
     note='';

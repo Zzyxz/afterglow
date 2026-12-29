@@ -35,6 +35,7 @@ static const Place kPlaces[] = {
     { "F4RHI_METAL",              1, "Material", "F4RHI_GGX", "Free without reflections." },
     { "F4RHI_RTREFLECT",          1, "Rays", "", "Metal: 0.3 to 1.1 ms a frame. Lite: 0.3 to 0.6 ms." },
     { "F4RHI_RTREFLECT_RAYS",     1, "Rays", "F4RHI_RTREFLECT=metal&F4RHI_DLSS_RR", "Every pixel: 0.3 to 1.1 ms a frame, most where there is much metal. 1 in 2: up to 0.7. 1 in 4: up to 0.6." },
+    { "F4RHI_RTREFLECT_WATER",    1, "Rays", "", "About 0.5 ms a frame where there is water in view, else free." },
     { "F4RHI_LIGHTSHADOWS",       2, "Rooms", "", "0.6 to 1.1 ms a frame indoors." },
     { "F4RHI_LIGHTFILL_SCALE",    2, "Rooms", "F4RHI_LIGHTSHADOWS", "Free." },
     { "F4RHI_LIGHTSHADOWS_SHADE", 2, "Rooms", "F4RHI_LIGHTSHADOWS", "Free." },

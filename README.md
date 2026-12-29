@@ -69,6 +69,7 @@ What Afterglow adds so far:
 | **Volumetric smoke** | Smoke from fires has depth and is lit by ray-traced sunlight and by the fire. Its own toggle in the options window. [How it works](docs/port/smoke.md) |
 | **Shade sliders** | "Bounced light strength" and "Shade brightness" set how dark shaded streets are, while playing. |
 | **Smoother frames** | Scene building off the main thread, steadier shadows and a video memory limit, from Fallout4-RT 1.2. |
+| **Water** | Lakes and rivers mirror the shore, bridges, trees, the land behind and the sky, ray-traced and moving with the ripples. About half a millisecond where water is in view, free elsewhere. |
 | **Metal** | Bare metal can reflect like metal, told apart from paint, rust and wood by the game's own material files. Off at first. From Fallout4-RT 1.3. [How it works](docs/port/materials.md) |
 | **Upscale before effects** | FSR or DLSS can work on the scene's own light, before bloom and tone map. Off at first. From Fallout4-RT 1.3. |
 | **Frame generation** | AMD FSR, or NVIDIA DLSS on RTX 40 and newer when the build includes NVIDIA's SDK. Output is held just under the display's refresh rate. |
@@ -87,7 +88,8 @@ What Afterglow adds so far:
 - [x] Volumetric smoke
 - [x] F4SE plugin in place of a changed executable
 - [ ] Volumetric explosions
-- [ ] Better water
+- [x] Ray-traced water reflections
+- [ ] Better water: waves, foam and depth
 - [ ] Fewer loading screens
 - [ ] 4K textures
 

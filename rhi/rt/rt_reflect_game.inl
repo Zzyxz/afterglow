@@ -22,7 +22,7 @@
 //                            for 4 x 4 rendered pixels, short rays, the game's cube map kept where a ray meets nothing, the
 //                            pass's own filter kept under Ray Reconstruction. It only changes the DEFAULTS of the switches
 //                            below (lite's are in brackets); every switch still overrides.
-//   F4RHI_RTREFLECT_WATER    1, with F4RHI_RTREFLECT=lite only: water mirrors what stands in and over it (docs\port\rt_reflections.md
+//   F4RHI_RTREFLECT_WATER    1 (not with =metal; with F4RHI_RTREFLECT=0 water alone is traced): water mirrors what stands in and over it (docs\port\rt_reflections.md
 //                            section 8.2). The water geometries the game registers are gathered (f4rhi.cpp, WaterSeen / WaterGather),
 //                            one mirror ray for 4 x 4 pixels is traced off them, and the result is blended into the lit scene
 //                            after the game's own water, by Fresnel. Unset: nothing of it exists or runs.
@@ -68,7 +68,7 @@
 //                            4 hit distance; 5 history length; 6 the raw trace. All are ADDED to the picture's specular light.
 #include "rt_reflect.h"
 struct RtReflect {
-    bool read = false, failed = false, reuse = true, keepCube = false, colorFailed = false, denoiseAsked = true, lite = false, rrRaw = true, water = false, metal = false; float jitterScale = 1; UINT ratio = 2, rawRatio = 2;
+    bool read = false, failed = false, reuse = true, keepCube = false, colorFailed = false, denoiseAsked = true, lite = false, rrRaw = true, water = false, only = false, metal = false; float jitterScale = 1; UINT ratio = 2, rawRatio = 2;
     bool madeRaw = false; UINT madeRatio = 0; UINT64 hitAt = 0;   // what the pass was made for (Init); the frame + 1 its hit distances are of
     std::vector<float> waterTris; UINT waterNow = 0; UINT64 waterAt = 0; long waterFrames = 0, waterDrawn = 0; ComPtr<ID3D11PixelShader> psWater; ComPtr<ID3D11BlendState> mix;   // F4RHI_RTREFLECT_WATER
     rtp::Reflections pass; UINT width = 0, height = 0, inWidth = 0, inHeight = 0;
@@ -114,8 +114,11 @@ static void ReflectRead()
     if (GetEnvironmentVariableA("F4RHI_RTREFLECT_JITTER", e, sizeof e)) rfl.jitterScale = (float)atof(e); if (!(rfl.jitterScale >= -1 && rfl.jitterScale <= 1)) rfl.jitterScale = 1;
     if (GetEnvironmentVariableA("F4RHI_RTREFLECT_DEBUG", e, sizeof e)) s.debug = (UINT)atoi(e); if (s.debug > 6) s.debug = 0;
     if (s.steady || s.softGate || s.history != 24) Log("rt reflections: F4RHI_RTREFLECT_STEADY=%d (hit limit before the filter, history kept while standing and across lobe-width changes), F4RHI_RTREFLECT_SOFTGATE=%d (gloss gate filtered over the surface), history %u frames", (int)s.steady, (int)s.softGate, s.history);
-    rfl.water = s.water = lite && EnvIs("F4RHI_RTREFLECT_WATER", "1");
+    rfl.water = s.water = !rfl.metal && EnvIs("F4RHI_RTREFLECT_WATER", "1");
     if (rfl.water) {
+        rfl.only = s.waterOnly = !lite && !EnvIs("F4RHI_RTREFLECT", "1"); if (rfl.only) { rfl.ratio = rfl.rawRatio = 1; rfl.rrRaw = false; rfl.denoiseAsked = s.denoise = false; }
+        s.waterFar = !EnvIs("F4RHI_RTREFLECT_WATER_FAR", "0"); s.waterRipple = 1; s.waterReach = 8192; s.waterMaxDist = 24000;
+        if (GetEnvironmentVariableA("F4RHI_RTREFLECT_WATER_RIPPLE", e, sizeof e)) { s.waterRipple = (float)atof(e); if (!(s.waterRipple >= 0 && s.waterRipple <= 10)) s.waterRipple = 1; }
         if (GetEnvironmentVariableA("F4RHI_RTREFLECT_WATER_GAIN", e, sizeof e)) { s.waterGain = (float)atof(e); if (!(s.waterGain >= 0 && s.waterGain <= 100)) s.waterGain = 1; }
         if (GetEnvironmentVariableA("F4RHI_RTREFLECT_WATER_REACH", e, sizeof e)) { s.waterReach = (float)atof(e); if (!(s.waterReach >= 16 && s.waterReach <= 1e6f)) s.waterReach = 4096; }
         if (GetEnvironmentVariableA("F4RHI_RTREFLECT_WATER_MAXDIST", e, sizeof e)) { s.waterMaxDist = (float)atof(e); if (!(s.waterMaxDist >= 16 && s.waterMaxDist <= 1e6f)) s.waterMaxDist = 12000; }
@@ -146,11 +149,35 @@ static void ReflectCopy11(ID3D11Texture2D* dst, ID3D11Texture2D* src)
     const D3D11_BOX box = { 0, 0, 0, w, h, 1 }; g.context11->CopySubresourceRegion(dst, 0, 0, 0, 0, src, 0, &box);
 }
 
+// The water draw's shader, and the texture the result comes back in.
+static bool ReflectTargets11()
+{
+    if (rfl.water && !rfl.psWater) {
+        static const char kMix[] = "Texture2D<float4> t : register(t0);\nfloat4 ps(float4 pos : SV_Position) : SV_Target { float4 c = t.Load(int3(pos.xy, 0)); if (!(c.a < 0)) discard; return float4(max(c.rgb, 0), saturate(-c.a)); }\n";
+        ComPtr<ID3DBlob> p, err; HRESULT hr;
+        D3D11_BLEND_DESC mix = {}; mix.RenderTarget[0].BlendEnable = TRUE; mix.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA; mix.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA; mix.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+        mix.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO; mix.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE; mix.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        mix.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
+        if (FAILED(hr = D3DCompile(kMix, sizeof kMix - 1, "rtreflwater", nullptr, nullptr, "ps", "ps_5_0", 0, 0, &p, &err)) || FAILED(hr = g.device11->CreatePixelShader(p->GetBufferPointer(), p->GetBufferSize(), nullptr, &rfl.psWater)) ||
+            FAILED(hr = g.device11->CreateBlendState(&mix, &rfl.mix))) {
+            Log("rt reflections: the water draw's Direct3D 11 shader -> 0x%08lx %s; water off", hr, err ? (const char*)err->GetBufferPointer() : ""); rfl.psWater.Reset(); rfl.water = false; rfl.pass.settings.water = false; }
+    }
+    if (rfl.inWidth != dv.width || rfl.inHeight != dv.height || !rfl.out11) {
+        WaitForD3D12(dv.lastSubmitted); rfl.out11.Reset(); rfl.out12.Reset(); rfl.outSrv.Reset();
+        D3D11_TEXTURE2D_DESC s = {}; s.Width = dv.width; s.Height = dv.height; s.MipLevels = 1; s.ArraySize = 1; s.SampleDesc.Count = 1; s.Usage = D3D11_USAGE_DEFAULT;
+        s.MiscFlags = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE; s.Format = DXGI_FORMAT_R16G16B16A16_FLOAT; s.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        HRESULT hr;
+        if (FAILED(hr = ShareAs(s, rfl.out11, rfl.out12)) || FAILED(hr = g.device11->CreateShaderResourceView(rfl.out11.Get(), nullptr, &rfl.outSrv))) { Log("rt reflections: shared result texture -> 0x%08lx; off", hr); rfl.failed = true; return false; }
+        rfl.inWidth = dv.width; rfl.inHeight = dv.height;
+    }
+    return true;
+}
 // Direct3D 11, before the passes' fence: the material target and the cube-map target as the G-buffer pass left them.
 static bool ReflectInputs11(const game::RendererData* rd, const UINT* rtIds)
 {
     ReflectRead();
     if (rfl.failed || EnvIs("F4RHI_RTREFLECT_SHOW", "0")) return false;   // (SHOW=0, read every frame: neither traced nor shown, so that one launch can show and time the same view with and without: tests)
+    if (rfl.only) return ReflectTargets11() && (rfl.inputsAt = g_presentIndex + 1) != 0;   // (water needs neither the material nor the cube-map target)
     const UINT m = rtIds[30], e = rtIds[29];
     ID3D11Texture2D* mat = m < 101 ? rd->renderTargets[m].texture : nullptr; ID3D11Texture2D* env = e < 101 ? rd->renderTargets[e].texture : nullptr;
     if (!mat || !env) return false;
@@ -174,24 +201,7 @@ static bool ReflectInputs11(const game::RendererData* rd, const UINT* rtIds)
             Log("rt reflections: Direct3D 11 shaders -> 0x%08lx %s; off", hr, err ? (const char*)err->GetBufferPointer() : ""); rfl.psAdd.Reset(); rfl.failed = true; return false;
         }
     }
-    if (rfl.water && !rfl.psWater) {
-        static const char kMix[] = "Texture2D<float4> t : register(t0);\nfloat4 ps(float4 pos : SV_Position) : SV_Target { float4 c = t.Load(int3(pos.xy, 0)); if (!(c.a < 0)) discard; return float4(max(c.rgb, 0), saturate(-c.a)); }\n";
-        ComPtr<ID3DBlob> p, err; HRESULT hr;
-        D3D11_BLEND_DESC mix = {}; mix.RenderTarget[0].BlendEnable = TRUE; mix.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA; mix.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA; mix.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
-        mix.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO; mix.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE; mix.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
-        mix.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
-        if (FAILED(hr = D3DCompile(kMix, sizeof kMix - 1, "rtreflwater", nullptr, nullptr, "ps", "ps_5_0", 0, 0, &p, &err)) || FAILED(hr = g.device11->CreatePixelShader(p->GetBufferPointer(), p->GetBufferSize(), nullptr, &rfl.psWater)) ||
-            FAILED(hr = g.device11->CreateBlendState(&mix, &rfl.mix))) {
-            Log("rt reflections: the water draw's Direct3D 11 shader -> 0x%08lx %s; water off", hr, err ? (const char*)err->GetBufferPointer() : ""); rfl.psWater.Reset(); rfl.water = false; rfl.pass.settings.water = false; }
-    }
-    if (rfl.inWidth != dv.width || rfl.inHeight != dv.height || !rfl.out11) {
-        WaitForD3D12(dv.lastSubmitted); rfl.out11.Reset(); rfl.out12.Reset(); rfl.outSrv.Reset();
-        D3D11_TEXTURE2D_DESC s = {}; s.Width = dv.width; s.Height = dv.height; s.MipLevels = 1; s.ArraySize = 1; s.SampleDesc.Count = 1; s.Usage = D3D11_USAGE_DEFAULT;
-        s.MiscFlags = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE; s.Format = DXGI_FORMAT_R16G16B16A16_FLOAT; s.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-        HRESULT hr;
-        if (FAILED(hr = ShareAs(s, rfl.out11, rfl.out12)) || FAILED(hr = g.device11->CreateShaderResourceView(rfl.out11.Get(), nullptr, &rfl.outSrv))) { Log("rt reflections: shared result texture -> 0x%08lx; off", hr); rfl.failed = true; return false; }
-        rfl.inWidth = dv.width; rfl.inHeight = dv.height;
-    }
+    if (!ReflectTargets11()) return false;
     ReflectCopy11(rfl.mat11.Get(), mat); ReflectCopy11(rfl.env11.Get(), env); if (alb) ReflectCopy11(rfl.alb11.Get(), alb);
     rfl.inputsAt = g_presentIndex + 1;
     return true;
@@ -239,7 +249,9 @@ static bool ReflectRun12(const rtp::Frame& frame, bool reset)
         rfl.waterNow = (UINT)(rfl.waterTris.size() / 9);
         if (rfl.waterNow) { f.water = rfl.waterTris.data(); f.waterTriangles = rfl.waterNow; rfl.waterAt = g_presentIndex + 1; ++rfl.waterFrames; }
     }
-    f.material = rfl.mat12.Get(); f.envmap = rfl.env12.Get(); if (rfl.metal) f.albedo = rfl.alb12.Get();
+    if (rfl.only && !rfl.waterNow) return false;   // no water in view: nothing to do
+    { static const double t0 = NowMs(); rtp::ReflectSettings& s = rfl.pass.settings; s.waterTime = (float)fmod((NowMs() - t0) / 1000, 3600); for (int i = 0; i < 2; ++i) s.waterAt[i] = fmodf(rn.posAdjustNow[i], 65536.0f); }
+    f.material = rfl.only ? nullptr : rfl.mat12.Get(); f.envmap = rfl.only ? nullptr : rfl.env12.Get(); if (rfl.metal) f.albedo = rfl.alb12.Get();
     const bool color = rfl.reuse && rfl.color12 && rfl.colorAt == g_presentIndex && rfl.ranAt == g_presentIndex && !reset;   // the copy made in the frame just before this one
     f.prevColor = color ? rfl.color12.Get() : nullptr;
     f.scale[0] = g_renderRatio[0]; f.scale[1] = g_renderRatio[1];
@@ -269,7 +281,7 @@ static bool ReflectRun12(const rtp::Frame& frame, bool reset)
 // cube-map term out where it was replaced. Without the game's separate specular target there is nowhere to add to.
 static void ReflectCompose(const game::RendererData* rd, const UINT* rtIds, int secondTarget)
 {
-    if (rfl.failed || rfl.outAt != g_presentIndex + 1 || !rfl.outSrv) return;
+    if (rfl.only || rfl.failed || rfl.outAt != g_presentIndex + 1 || !rfl.outSrv) return;
     const UINT s = rtIds[34], e = rtIds[29];
     ID3D11RenderTargetView* spec = secondTarget && s < 101 ? rd->renderTargets[s].rtView : nullptr; ID3D11RenderTargetView* env = e < 101 ? rd->renderTargets[e].rtView : nullptr;
     if (!spec) { ++rfl.noSecond; return; }
