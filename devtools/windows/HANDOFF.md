@@ -12,7 +12,7 @@ and say what you changed.
 | Build | Game version | Where from |
 |---|---|---|
 | **A: v0.2.0-beta** | 1.10.163 only | [the release on GitHub](https://github.com/local-ai-demon/afterglow/releases/tag/v0.2.0-beta), `Afterglow.zip`, 59 MB, SHA-256 `ea9ce2d9af85aceb560e4da283e847cfd63a8b0900f301fb3af415ebc511a47d` |
-| **B: v0.3.0** | one archive for each | [the release on GitHub](https://github.com/local-ai-demon/afterglow/releases/tag/v0.3.0): `Afterglow v0.3.0 - 1.10.163.zip` and `Afterglow v0.3.0 - 1.11.240.zip`. New: fire, explosions, DLSS |
+| **B: v0.4.0** | one archive for each | [the release on GitHub](https://github.com/local-ai-demon/afterglow/releases/tag/v0.4.0): `Afterglow v0.4.0 - 1.10.163.zip` and `Afterglow v0.4.0 - 1.11.240.zip`. New: fire, explosions, water, DLSS |
 
 - There is no way to build the plugin on Windows yet: use the archives. GitHub writes dots for the spaces in their names; that is fine.
 - **Build B contains DLSS; build A does not** (there the card uses AMD's FSR, and "no DLSS" is not a fault). DLSS could not be tried on the AMD machine
@@ -38,7 +38,7 @@ Put `afterglow-test.ps1` and the archives in one folder outside the game folders
 3. **Install and run**, for each build on each game version it supports:
 
    ```powershell
-   .\afterglow-test.ps1 install -Game "<folder>" -Zip ".\Afterglow v0.3.0 - 1.10.163.zip"
+   .\afterglow-test.ps1 install -Game "<folder>" -Zip ".\Afterglow v0.4.0 - 1.10.163.zip"
    .\afterglow-test.ps1 run -Game "<folder>" -Test quick
    ```
 

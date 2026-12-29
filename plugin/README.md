@@ -5,7 +5,7 @@ edited: the changes are made in memory each time the game starts, and are gone w
 
 ## Needs
 
-- Fallout 4 **1.10.163** with **F4SE 0.6.23**, or Fallout 4 **1.11.240** (Steam) with **F4SE 0.7.9**. One DLL serves both. On any other
+- Fallout 4 **1.10.163** with **F4SE 0.6.23**, or Fallout 4 **1.11.240** with **F4SE 0.7.9**. One DLL serves both. On any other
   version the plugin declines to load, and `f4se.log` says so. (Releases up to 0.2.0-beta: 1.10.163 only.)
 - A graphics card with DXR 1.1 for the ray tracing.
 

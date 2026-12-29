@@ -17,18 +17,18 @@ An ongoing modernisation of Fallout 4 (PC): ray-traced lighting, frame generatio
 <a href="https://www.nexusmods.com/fallout4/mods/113483"><img alt="Download on Nexus Mods" height="48" src="https://img.shields.io/badge/Download%20on-Nexus%20Mods-E6832B?style=for-the-badge&labelColor=1D1D21"></a>
 </p>
 
-<p align="center"><b>Beta 0.3.0</b>: choose the download for your game version</p>
+<p align="center"><b>Beta 0.4.0</b>: choose the download for your game version</p>
 
 <div align="center">
 
 | Fallout 4 | F4SE | Download |
 |---|---|---|
-| **1.10.163** | 0.6.23 | [Afterglow v0.3.0 - 1.10.163.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.3.0/Afterglow.v0.3.0.-.1.10.163.zip) |
-| **1.11.240** | 0.7.9 | [Afterglow v0.3.0 - 1.11.240.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.3.0/Afterglow.v0.3.0.-.1.11.240.zip) |
+| **1.10.163** | 0.6.23 | [Afterglow v0.4.0 - 1.10.163.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.4.0/Afterglow.v0.4.0.-.1.10.163.zip) |
+| **1.11.240** | 0.7.9 | [Afterglow v0.4.0 - 1.11.240.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.4.0/Afterglow.v0.4.0.-.1.11.240.zip) |
 
 </div>
 
-<p align="center"><a href="https://github.com/local-ai-demon/afterglow/releases/tag/v0.3.0">What is new in 0.3.0</a> &nbsp;·&nbsp; <a href="https://www.nexusmods.com/fallout4/mods/113483">Nexus Mods</a> (0.2.0 so far)<br><sub>Tested on one Linux PC with an AMD card so far. DLSS has not been run on an NVIDIA card yet.</sub></p>
+<p align="center"><a href="https://github.com/local-ai-demon/afterglow/releases/tag/v0.4.0">What is new in 0.4.0</a> &nbsp;·&nbsp; <a href="https://www.nexusmods.com/fallout4/mods/113483">Nexus Mods</a> (0.2.0 so far)<br><sub>Tested on one Linux PC with an AMD card so far. DLSS has not been run on an NVIDIA card yet.</sub></p>
 
 <p align="center">
 <a href="#side-by-side"><b>Comparison</b></a> &nbsp;·&nbsp;
@@ -87,7 +87,7 @@ What Afterglow adds so far:
 | **Explosions** | A blast lights the street and the houses, and goes dark when its fire is gone. |
 | **Shade sliders** | "Bounced light strength" and "Shade brightness" set how dark shaded streets are, while playing. |
 | **Smoother frames** | Scene building off the main thread, steadier shadows and a video memory limit, from Fallout4-RT 1.2. |
-| **Water** | Lakes, rivers and the sea mirror the shore, bridges, trees and the sky, ray-traced. New in the source, in the next release: rolling waves, foam along shores and around posts and rocks, and a depth you can see. 0.5 to 0.7 ms where water is in view, free elsewhere. [How it works](docs/port/water.md#0-the-plugins-water) |
+| **Water** | Lakes, rivers and the sea mirror the shore, bridges, trees and the sky, ray-traced. Rolling waves, foam along shores and around posts and rocks, and a depth you can see. 0.5 to 0.7 ms where water is in view, free elsewhere. [How it works](docs/port/water.md#0-the-plugins-water) |
 | **Metal** | Bare metal can reflect like metal, told apart from paint, rust and wood by the game's own material files. Off at first. From Fallout4-RT 1.3. [How it works](docs/port/materials.md) |
 | **Upscale before effects** | FSR or DLSS can work on the scene's own light, before bloom and tone map. Off at first. From Fallout4-RT 1.3. |
 | **Upscaling** | NVIDIA DLSS with Ray Reconstruction on RTX cards, AMD FSR on every other card. The files of both are in the download. |
@@ -114,7 +114,7 @@ What Afterglow adds so far:
 - [x] Better fire, and explosions that light their surroundings
 - [x] Fallout 4 1.11.240 beside 1.10.163
 - [x] Ray-traced water reflections
-- [x] Better water: waves, foam and depth (next release)
+- [x] Better water: waves, foam and depth
 - [ ] Fewer loading screens
 - [ ] 4K textures
 
@@ -285,7 +285,7 @@ AMD's FSR SDK, NVIDIA's DLSS SDK if you want DLSS, each from its owner, and no g
 | `Afterglow.dll` | `Data\F4SE\Plugins\` |
 | `amd_fidelityfx_*.dll` or the other files of your card's maker | `Data\F4SE\Plugins\Afterglow\` |
 
-Or install the archive for your game version from the [0.3.0 release](https://github.com/local-ai-demon/afterglow/releases/tag/v0.3.0) with your mod manager; `plugin/package.sh` makes the same archives from your own build. To go back, remove the mod: nothing else was changed. Coming from an
+Or install the archive for your game version from the [0.4.0 release](https://github.com/local-ai-demon/afterglow/releases/tag/v0.4.0) with your mod manager; `plugin/package.sh` makes the same archives from your own build. To go back, remove the mod: nothing else was changed. Coming from an
 earlier Afterglow: put your original `Fallout4.exe` back and delete `f4rhi.dll`.
 
 <details>
