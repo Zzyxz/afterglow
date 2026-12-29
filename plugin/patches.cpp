@@ -1,0 +1,370 @@
+// What Afterglow does at the places of sites.txt, but for the lighting function (patches_light.cpp) and the draw packets (patches_draw.cpp).
+// The comment of each group says why; the F4RHI_* functions are in rhi/.
+#include "patches.h"
+#include <math.h>
+#include <string.h>
+
+// --- the device and the frame ------------------------------------------------------------------------------------------------------------
+CALL(CreateDevice, long, (void* adapter, int type, void* software, unsigned flags, const void* levels, unsigned levelCount, unsigned sdk, const void* desc, void** chain, void** device, void* level, void** context))
+{
+    return F4RHI_CreateDeviceAndSwapChain(adapter, type, software, flags, levels, levelCount, sdk, desc, chain, device, level, context);
+}
+MID(PresentFrame) { F4RHI_Frame(Renderer(), Targets(), G<void*>(0x1461ddc68)); }
+MID(PresentBarrier) { if (F4RHI_LoadFlags() & 1) c.Goto(0x141d0b6aa); }          // the loading thread is not stopped for each picture
+
+// Jitter: ours in place of the game's for temporal upscaling
+WRAP(TemporalData, void, (char* state))
+{
+    const bool on = *(int*)(state + 0xa8) != 0 && *(int*)(state + 0xac) == 0;
+    o_TemporalData(state);
+    if (on) F4RHI_Jitter((float*)(state + 4), (float*)(state + 8), *(unsigned*)(state + 0x1c), *(unsigned*)(state + 0x20));
+}
+
+// Latency markers, and the visibility jobs started before the game's own work of the frame
+static void* s_main;
+WRAP(OnIdle, void, (void* self)) { s_main = self; F4RHI_ReflexMark(0); o_OnIdle(self); }
+CALL(IdleLoadedCells, void*, (void* a, void* b, void* c, void* d))
+{
+    if (G<bool>(0x145aa425c) && F4RHI_Umbra(0, 0) && !Fn<bool(void*)>(0x1427ae2d0)(G<void*>(0x1458d0aa8))) Fn<void(void*)>(0x140d3c120)(s_main);
+    return o_IdleLoadedCells(a, b, c, d);
+}
+MID(IdleAfterCells) { F4RHI_ReflexMark(1); }
+CALL(IdleDraw, void*, (void* a, __m128 b, void* c, void* d)) { F4RHI_ReflexMark(2); return o_IdleDraw(a, b, c, d); }
+
+// Frame generation: the picture without the HUD
+static bool s_background;
+WRAP(DrawWorldAndUi, void, (bool background)) { s_background = background; o_DrawWorldAndUi(background); }
+CALL(DrawUi, void*, (void* a, void* b, void* c, void* d)) { F4RHI_FgHudless(s_background ? 1 : 0); return o_DrawUi(a, b, c, d); }
+
+// Menus at full size over a world at the render scale
+static void MenuScale(int stage) { if (F4RHI_LoadScale(stage, Targets())) RatiosChanged(); }
+CALL(SwapMenusBegin, void*, (void* a, void* b, void* c, void* d)) { void* r = o_SwapMenusBegin(a, b, c, d); MenuScale(3); return r; }
+CALL(SwapMenusEnd, void*, (void* a, void* b, void* c, void* d)) { void* r = o_SwapMenusEnd(a, b, c, d); MenuScale(2); return r; }
+static int PipboyScale(int stage) { const int r = F4RHI_PipboyScale(stage, Targets()); if (r && stage) RatiosChanged(); return r; }
+WRAP(MenuPrepasses, void, (char* self))
+{
+    const bool own = *(int*)(self + 0x68) == 0;
+    if (own) PipboyScale(1);
+    o_MenuPrepasses(self);
+    if (own) PipboyScale(2);
+}
+WRAP(TargetRatios, void, (char* self, void* b, void* c, void* d))
+{
+    unsigned& force = *(unsigned*)(self + 0xfb4); const unsigned was = force;        // "full resolution": not while the Pip-Boy keeps the render scale
+    if (was && PipboyScale(0)) { force = 0; o_TargetRatios(self, b, c, d); force = was; }
+    else o_TargetRatios(self, b, c, d);
+}
+
+// --- game speed and frame rate apart -----------------------------------------------------------------------------------------------------
+// The game has steps "per frame" made for 60 frames a second. Each is scaled by the length of the frame here.
+enum { kPrecise = 1, kCloth = 2, kTimeRamp = 4, kFactors = 8, kInput = 0x10, kStreaming = 0x20, kLoadScreen = 0x40 };   // bits of F4RHI_FrameTimeFlags
+static bool Time(unsigned bit) { return (F4RHI_FrameTimeFlags() & bit) != 0; }
+static float Frames(float seconds) { const float n = seconds * 60.0f; return !(n > 0.0f) ? 0.0f : n > 4.0f ? 4.0f : n; }
+static float Keep(float perFrame, float frames) { return powf(perFrame, frames); }   // what is left of a part kept once a frame
+
+MID(ActorDeadZone) { if (Time(kFactors)) { const float n = Frames(RealDelta()); if (n > 0.0f && n < 1.0f) c.f(0) *= n * n; } }
+MID(LockpickCursor) { if (Time(kInput)) c.f(1) *= Frames(RealDelta()); }
+MID(RunToWalk) { if (Time(kFactors)) c.f(1) *= 2.0f * Keep(0.5f, Frames(*(float*)(*(char**)c.r15 + 0xc4))); }   // (the game halves it next)
+MID(SlopeBlend) { if (Time(kFactors)) c.f(4) = 1.0f - Keep(0.7f, Frames(AppDelta())); }
+MID(SitLookYaw) { if (Time(kFactors)) c.f(0) *= Frames(RealDelta()); }
+MID(SitLookPitch) { if (Time(kFactors)) c.f(1) *= Frames(RealDelta()); }
+MID(CameraZoom) { if (Time(kFactors)) c.f(0) *= Frames(RealDelta()); }
+MID(RadsMeter) { if (Time(kFactors)) { const float k = Keep(0.9f, Frames(AppDelta())); c.f(0) = *(float*)(c.rdi + 0x160) * k + c.f(1) * (1.0f - k); } }
+MID(RadsMeterFade) { if (Time(kFactors)) c.f(1) = *(float*)(c.rdi + 0x160) * Keep(0.9f, Frames(AppDelta())); }
+MID(LockpickMouse) { if (Time(kInput)) { c.f(1) *= 1.0f / 60.0f; c.Goto(0x14129ca3a); } }   // mouse counts are no speed: not times the frame's length
+MID(ScriptClock)   // whole milliseconds a frame: the rest is carried over
+{
+    static float carry; if (!Time(kPrecise)) return;
+    const float exact = c.f(0) + carry; carry = exact - (float)(int64_t)exact; c.f(0) = exact;
+}
+
+// The game's timers count in whole milliseconds; ours keeps the exact time of each beside it
+struct TimerCount { volatile LONG64 timer; LONG64 last; float seconds; bool good; };
+static TimerCount s_timers[32];
+static TimerCount* TimerOf(const void* timer, bool add)
+{
+    for (TimerCount& t : s_timers) {
+        LONG64 owner = t.timer; if (!owner && add) owner = InterlockedCompareExchange64(&t.timer, (LONG64)timer, 0);
+        if (owner == (LONG64)timer || (!owner && add)) return &t;
+    }
+    return nullptr;
+}
+WRAP(TimerUpdate, void, (void* timer, unsigned time))
+{
+    LARGE_INTEGER now; QueryPerformanceCounter(&now);
+    if (TimerCount* t = TimerOf(timer, true)) {
+        const LONG64 ticks = now.QuadPart - t->last, second = G<LONG64>(0x145b5b6b0);
+        t->good = t->last && ticks > 0 && second > 0; if (t->good) t->seconds = (float)((double)ticks / (double)second);
+        t->last = now.QuadPart;
+    }
+    o_TimerUpdate(timer, time);
+}
+MID(TimerDelta) { if (Time(kPrecise)) if (TimerCount* t = TimerOf((void*)c.r8, false)) if (t->good) c.f(0) = t->seconds > 0.166f ? 0.166f : t->seconds < 0.001f ? 0.001f : t->seconds; }
+MID(TimeRamp) { if (Time(kTimeRamp) && RealDelta() > 0.0f) { const float n = RealDelta() * 60.0f; c.f(2) *= n > 10.0f ? 10.0f : n; } }
+MID(ClothSteps) { if (Time(kCloth)) c.Goto(0x141d6f8b2); }                        // no forced step each frame: cloth runs on the time that has passed
+MID(ClothTiming) { if (!(uint32_t)c.rcx && Time(kCloth)) c.rcx = 1; }
+MID(QueueBudget) { if (*(int*)(c.r15 + 0x1424) == 6 && Time(kStreaming)) { const float n = Frames(RealDelta()); if (n > 0.0f && n < 1.0f) c.rax = (uint64_t)(int64_t)((float)(int64_t)c.rax * (n < 0.25f ? 0.25f : n)); } }
+
+// --- loading -----------------------------------------------------------------------------------------------------------------------------
+// The loading screen: drawn at a fixed rate and at full size, not as often as the processor can beside the loading
+static LONG64 s_loadFrame;
+CALL(LoadingFrame, void*, (void* a, void* b, void* c, void* d)) { LARGE_INTEGER now; QueryPerformanceCounter(&now); s_loadFrame = now.QuadPart; return o_LoadingFrame(a, b, c, d); }
+CALL(LoadingDraw, void*, (void* a, void* b, void* c, void* d)) { MenuScale(1); void* r = o_LoadingDraw(a, b, c, d); MenuScale(2); return r; }
+CALL(LoadingFrameEnd, void*, (void* a, void* b, void* c, void* d))
+{
+    void* r = o_LoadingFrameEnd(a, b, c, d); const unsigned flags = F4RHI_FrameTimeFlags(); unsigned ms = flags >> 8 & 0xff;
+    if (flags & kLoadScreen) {
+        if (!ms) ms = 16;
+        LARGE_INTEGER now; QueryPerformanceCounter(&now); const LONG64 second = G<LONG64>(0x145b5b6b0); LONG64 spent = second > 0 ? (now.QuadPart - s_loadFrame) * 1000 / second : 0; if (spent < 0) spent = 0;
+        const unsigned least = (ms + 1) / 2; ms = spent >= (LONG64)(ms - least) ? least : ms - (unsigned)spent;
+    }
+    if (ms) Sleep(ms);
+    return r;
+}
+MID(LoadingHold) { for (int i = 0; i < 2000 && !F4RHI_LoadReady(); ++i) Sleep(8); }   // the screen stays until the world can be drawn whole
+MID(LoadingPoll)   // the loading thread's sleep of 50 ms ends when there is work
+{
+    if (c.rcx != 50) return;
+    unsigned slice = F4RHI_GameLoadPoll(), slept = 0; if (!slice) return; if (slice > 25) slice = 25;
+    do { Sleep(slice); slept += slice; } while (slept < 50 && *(volatile int*)(c.rbx + 0x1430) == 0 && *(volatile int*)(c.rbx + 0x135c) != 0);
+    c.r14 += slept; c.Goto(0x141ca3bec);
+}
+
+// Textures: unpacked ahead on several threads
+struct MipChunk { uint64_t offset; unsigned packed, unpacked; unsigned short firstMip, lastMip; };
+struct MipStream { void* detail; const MipChunk* chunks; const unsigned* sizes; char state[0x2c]; unsigned currentChunk, currentMip, first, last; };
+struct MipReader { const char* input; const char* current; };
+WRAP(ReadMips, bool, (MipReader* self, MipStream* s, char* dest))
+{
+    if (!F4RHI_TexInflate(self->input, s->chunks, s->sizes, s->first, s->last, dest)) return o_ReadMips(self, s, dest);
+    const char* at = self->input; unsigned i = s->first; for (; i <= s->last; ++i) at += s->chunks[i].packed;
+    self->current = at; s->currentChunk = i; return true;
+}
+static void TellReads(char* r)   // the requests of a list whose file data is there
+{
+    for (; r; r = *(char**)(r + 0xb0))
+        if (*(volatile unsigned*)(r + 0xf8) >= *(unsigned*)(r + 0xfc) && *(void**)(r + 0xe0) && *(int*)(r + 0x104) != 1)
+            F4RHI_TexAhead(*(void**)(r + 0xe0), r + *(unsigned short*)(r + 0xe), (const unsigned*)(r + 0x80), *(unsigned short*)(r + 0x100), *(unsigned short*)(r + 0x102));
+}
+MID(TextureQueue) { TellReads((char*)c.rax); }
+CALL(TextureUnpack, void*, (void* a, char* request, void* c, void* d)) { TellReads(*(char**)(request + 0xb0)); return o_TextureUnpack(a, request, c, d); }
+CALL(TextureFree, void*, (void* heap, void* data, void* c, void* d)) { F4RHI_TexAheadDone(data); return o_TextureFree(heap, data, c, d); }
+CALL(TextureUpload, void*, (void* a, void* b, void* c, void* d)) { F4RHI_GameTexPace(0); return o_TextureUpload(a, b, c, d); }
+MID(TextureUploadMips) { F4RHI_GameTexPace((unsigned)c.r15); }
+MID(TextureSwaps) { if (const unsigned limit = F4RHI_GameTexSwaps()) c.flags = (c.flags & ~1ull) | ((unsigned)c.rdx < limit ? 1 : 0); }   // (the game goes on while below)
+
+// --- menus and settings ------------------------------------------------------------------------------------------------------------------
+// Afterglow's rows in the game's own display settings. A value of the menu's Flash movie, as the game passes it:
+struct MovieValue {
+    void* object; int type; int pad; union { bool flag; unsigned number; double real; void* pointer; const char* text; }; void* unused;
+    enum { kFlag = 2, kUnsigned = 4, kReal = 5, kText = 6, kManaged = 0x40 };
+    MovieValue() : object(nullptr), type(0), pad(0), pointer(nullptr), unused(nullptr) {}
+    ~MovieValue() { if (type & kManaged) Fn<void(void*, MovieValue*, void*)>(0x1420b9c80)(object, this, pointer); }
+    void Set(const char* name, const MovieValue& v) { Fn<bool(void*, void*, const char*, const MovieValue*, bool)>(0x1420d05e0)(object, pointer, name, &v, (type & 0x8f) == 10); }
+    void Set(const char* name, unsigned v) { MovieValue m; m.type = kUnsigned; m.number = v; Set(name, m); }
+    void Set(const char* name, double v) { MovieValue m; m.type = kReal; m.real = v; Set(name, m); }
+    void Set(const char* name, const char* v) { MovieValue m; m.type = kText; m.text = v; Set(name, m); }
+    void Push(const MovieValue& v) const { Fn<bool(void*, void*, const MovieValue*)>(0x1420c2970)(object, pointer, &v); }
+};
+static_assert(sizeof(MovieValue) == 0x20, "the game's size");
+WRAP(OptionRows, void, (char* menu, const MovieValue* options))
+{
+    o_OptionRows(menu, options);
+    void* movie = menu ? *(void**)(menu + 0x40) : nullptr; if (!movie || !options || !options->object) return;
+    for (int i = 0; i < 64; ++i) {
+        F4RhiMenuRow row; row.size = sizeof row; if (!F4RHI_OptionsMenuRow(i, &row)) break;
+        MovieValue entry; Fn<void(void*, MovieValue*, const char*, const MovieValue*, unsigned)>(0x1420ff480)(movie, &entry, nullptr, nullptr, 0); if (!entry.object) break;
+        entry.Set("text", row.text); entry.Set("movieType", (unsigned)row.movieType); entry.Set("ID", row.id); entry.Set("value", row.value); entry.Set("defaultVal", row.value);
+        if (row.movieType == 1) {
+            MovieValue choices; Fn<void(void*, MovieValue*)>(0x1420ff050)(movie, &choices);
+            if (choices.object) {
+                for (int k = 0; k < row.choiceCount && k < 8; ++k) { MovieValue name; name.type = MovieValue::kText; name.text = row.choices[k]; choices.Push(name); }
+                entry.Set("options", choices);
+            }
+        }
+        options->Push(entry);
+    }
+}
+WRAP(OptionChanged, void, (void* menu, unsigned id, double value))
+{
+    if (id >= 0xFF400000u && id < 0xFF400100u) { F4RHI_OptionsMenuChange(id, value); return; }   // one of ours
+    o_OptionChanged(menu, id, value);
+}
+WRAP(LodSettings, void, ()) { o_LodSettings(); F4RHI_LodDistances(&G<float>(0x145a54550)); }
+
+// --- what the ray tracing has to know about the scene ------------------------------------------------------------------------------------
+WRAP(GeometryGone, void*, (void* g, void* b, void* c, void* d)) { F4RHI_GeometryLife(g, 0); return o_GeometryGone(g, b, c, d); }
+WRAP(GeometryNew, void*, (void* g, void* b, void* c, void* d)) { void* r = o_GeometryNew(g, b, c, d); F4RHI_GeometryLife(g, 1); return r; }
+WRAP(GeometryNew2, void*, (void* g, void* b, void* c, void* d)) { void* r = o_GeometryNew2(g, b, c, d); F4RHI_GeometryLife(g, 1); return r; }
+
+template <class R> static R Virtual(void* object, int at) { return (*(R (***)(void*))object)[at / 8](object); }
+static bool Drawn(void* geometry) { void* type = Virtual<void*>(geometry, 0x10); return type != &G<char>(0x1467230f8) && type != &G<char>(0x146733118); }   // not an instance group or a particle system of NVIDIA's Flex
+MID(RegisterPasses)   // rax: the shape's passes. The kinds of drawing among them are kept in a part of the stack the function leaves unused
+{
+    unsigned kinds = 0;
+    if (c.rax) for (char* p = *(char**)c.rax; p; p = *(char**)(p + 0x38)) if (*(int*)(p + 0x48) != -1) kinds |= 1u << (*(unsigned char*)(p + 0x4c) & 31);
+    c.sp<unsigned>(0xdc) = kinds;
+}
+MID(RegisterEnd)
+{
+    void* g = c.sp<void*>(0xc8); if (!Drawn(g)) return;
+    F4RHI_Geometry((void*)c.rbx, g, G<void*>(0x146723350), *(unsigned*)(c.rbx + 0x560), Virtual<void*>(g, 0x1f8) != nullptr, c.sp<unsigned>(0xdc));
+}
+MID(RegisterCaster)
+{
+    void* g = (void*)c.rbx; if (!g || !c.rax || !*(void**)c.rax || !Drawn(g)) return;
+    F4RHI_Geometry((void*)c.rdi, g, G<void*>(0x146723350), *(unsigned*)(c.rdi + 0x560), -1, 1u << 25);
+}
+static thread_local uint64_t t_layout;
+MID(MergeVertices) { t_layout = c.r9; }
+MID(MergeShape)   // the buffers of a merged shape, before the game frees them
+{
+    char* shape = (char*)c.r12; const unsigned* tris = (const unsigned*)(shape + 0x1a0);
+    F4RHI_MergeShape(shape, (void*)c.r13, c.sp<unsigned>(0x38), t_layout, (unsigned)c.rsi, c.bp<void*>(-0x40), c.sp<unsigned>(0x70), c.bp<void*>(-0x38), c.sp<unsigned>(0x64),
+                     c.sp<void*>(0x58), (unsigned)c.r15, tris[0] ? tris[0] : tris[1] ? tris[1] : tris[2]);
+}
+
+// --- motion vectors ----------------------------------------------------------------------------------------------------------------------
+enum { kMvWind = 1, kMvLod = 2, kMvClear = 4 };   // bits of F4RHI_MvFlags
+struct Wind {   // the wind time of the last frame; the game keeps that of the last draw
+    unsigned frame = ~0u; float now = 0, previous = 0; bool seen = false;
+    float operator()(float time)
+    {
+        const unsigned f = G<unsigned>(0x146541f88);
+        if (f != frame) { previous = seen && f - frame == 1u ? now : time; now = time; frame = f; seen = true; }
+        return previous;
+    }
+};
+static Wind s_windDraw, s_windBatch;
+MID(TreeWind) { if (F4RHI_MvFlags() & kMvWind) { float* out = (float*)c.rax; out[2] = s_windDraw(out[3]); } }
+MID(GrassWind) { if (F4RHI_MvFlags() & kMvWind) c.f(2) = s_windDraw(G<float>(0x146721bac) * G<float>(0x14309856c) * G<float>(0x143098570)) * *(float*)(c.r8 + 0xf4); }
+MID(BatchWind) { if (F4RHI_MvFlags() & kMvWind) *(float*)(c.rdx + c.r8 + 0x90) = s_windBatch(c.f(0)); }
+MID(DistantObjects) { if (F4RHI_MvFlags() & kMvLod) { char* g = *(char**)c.r14; memcpy(g + 0xc0, g + 0x70, 0x40); } }   // they stand still: last frame's place is this one's
+MID(MotionTarget) { if (F4RHI_MvFlags() & kMvClear) c.r9 = 0; }                     // cleared, not kept
+
+// --- visibility --------------------------------------------------------------------------------------------------------------------------
+// The game splits its visibility query in four jobs; on processors with more cores it is up to eight, each with a block of its own
+enum { kWantJobs = 1, kLaunch = 2, kJobs = 3, kSkipShadow = 7, kMaxJobs = 8, kJobBytes = 0x19220 };   // F4RHI_Umbra
+static int s_tiles = 4;
+static int Jobs() { const int n = F4RHI_Umbra(kJobs, 0); return n > 4 && n <= kMaxJobs ? n : 4; }
+static int Tiles(char* self)
+{
+    static char* slots; static int count;
+    const int want = F4RHI_Umbra(kWantJobs, 0); if (want <= 4 || want > kMaxJobs) return 4;
+    if (*(char**)(self + 0x108) != slots || count < want) {
+        void* heap = &G<char>(0x1438cc980); if (G<int>(0x1438cce00) != 2) Fn<void(void*, void*)>(0x141b0f450)(heap, &G<int>(0x1438cce00));
+        char* block = (char*)Fn<void*(void*, uint64_t, unsigned, bool)>(0x141b0efd0)(heap, (uint64_t)want * kJobBytes + 8, 0, false); if (!block) return 4;
+        *(uint64_t*)block = want; block += 8;
+        for (int i = 0; i < want; ++i) { char* job = block + (size_t)i * kJobBytes; Fn<void*(void*)>(0x1427b3990)(job); *(unsigned*)(job + 0x19214) = i; }
+        *(char**)(self + 0x108) = slots = block; count = want;
+    }
+    *(unsigned*)(**(char***)(self + 0x48) + 0xc4) = want < 6 ? want : 6;   // how many threads the job list may use
+    return want;
+}
+MID(VisLaunch) { c.rbp = s_tiles = Tiles((char*)c.rdi); c.Goto(0x1427ae390); }
+MID(VisLaunch2) { c.rbp = s_tiles = Tiles((char*)c.rdi); c.Goto(0x1427ae430); }
+CALL(VisStart, void*, (void* a, void* b, void* c, void* d)) { F4RHI_Umbra(kLaunch, s_tiles); return o_VisStart(a, b, c, d); }
+CALL(VisStart2, void*, (void* a, void* b, void* c, void* d)) { F4RHI_Umbra(kLaunch, s_tiles); return o_VisStart2(a, b, c, d); }
+WRAP(VisQuery, bool, (void* self, void* camera, void* ids, void* objects, bool shadow, const void* light, float shadowFar, void* shadowIds, void* shadowObjects, bool rain, const void* rainLight, float rainFar, void* rainIds, void* rainObjects))
+{
+    if (shadow && F4RHI_Umbra(kSkipShadow, 0)) shadow = false;   // nothing asks for the sun's casters while its shadows are traced
+    return o_VisQuery(self, camera, ids, objects, shadow, light, shadowFar, shadowIds, shadowObjects, rain, rainLight, rainFar, rainIds, rainObjects);
+}
+MID(VisCollect) { c.rdi = Jobs() - 1; c.Goto(0x1427ae6db); }
+MID(VisTile) { c.sp<int>(0x40) = Jobs(); c.Goto(0x1427b5b1e); }
+
+// What stands behind something else is taken out of a culling group before its passes are collected (rhi/native/f4cull.h)
+struct CullQueue { char* first; void* link; char* last; char* cursor; char* end; char* read; unsigned count; };
+static bool s_cull;
+static unsigned CullOne(const CullQueue& q)   // blocks of one BSCuller each (0x3a70 bytes: 512 spheres at 0x60, objects at 0x2060, five flags each at 0x3060), a link after it
+{
+    enum { kSize = 0x3a70 };
+    char *at = q.read, *end = q.end, *page = q.first; if (at == end || !page) return 0;
+    if (q.last && end >= q.last + kSize && *(char**)(q.last + kSize)) end = *(char**)(q.last + kSize);
+    unsigned hidden = 0;
+    while (at != end) {
+        const unsigned n = *(unsigned*)(at + 0x3a68);
+        if (n && n <= 512) { F4CullBatch b = { 0, n, (float*)(at + 0x60), (void**)(at + 0x2060), (unsigned char*)(at + 0x3060), 5, 0, nullptr }; hidden += F4RHI_CullBatch(&b); }
+        at += kSize; if (at >= page + kSize) { page = *(char**)(page + kSize); if (!page) break; at = page; }
+    }
+    return hidden;
+}
+static void* Accumulate(void* (*before)(char*, void*, void*, void*), char* group, void* accumulator, void* c, void* d)
+{
+    unsigned hidden = 0;
+    if (s_cull) {
+        hidden = CullOne(*(CullQueue*)(group + 0x118)) + CullOne(*(CullQueue*)(group + 0xd8));
+        const CullQueue& sub = *(CullQueue*)(group + 0x60); enum { kPage = 16 * 0x40 };           // and the queues of its rooms, sixteen to a block
+        char *at = sub.read, *end = sub.end, *page = sub.first;
+        if (at != end && page) {
+            if (sub.last && end >= sub.last + kPage && *(char**)(sub.last + kPage)) end = *(char**)(sub.last + kPage);
+            while (at != end) { hidden += CullOne(*(CullQueue*)at); at += 0x40; if (at >= page + kPage) { page = *(char**)(page + kPage); if (!page) break; at = page; } }
+        }
+    }
+    void* r = before(group, accumulator, c, d);
+    if (hidden) F4RHI_CullEnd();
+    return r;
+}
+CALL(AccumBegin, bool, ())
+{
+    const char* camera = G<char*>(0x146723240); F4CullBatch b = { 0, 0, nullptr, nullptr, nullptr, 5, 1, (const float*)(camera + 0xa0) };
+    s_cull = camera && F4RHI_CullBatch(&b) != 0;
+    return o_AccumBegin();
+}
+CALL(AccumA, void*, (char* g, void* a, void* c, void* d)) { return Accumulate(o_AccumA, g, a, c, d); }
+CALL(AccumB, void*, (char* g, void* a, void* c, void* d)) { return Accumulate(o_AccumB, g, a, c, d); }
+CALL(AccumC, void*, (char* g, void* a, void* c, void* d)) { return Accumulate(o_AccumC, g, a, c, d); }
+CALL(AccumD, void*, (char* g, void* a, void* c, void* d)) { return Accumulate(o_AccumD, g, a, c, d); }
+
+// --- upscaling and the image effects -----------------------------------------------------------------------------------------------------
+int HdrStage(int stage) { const int r = F4RHI_DlssHdr(stage, Renderer(), Targets(), &G<float>(0x146541ef4)); if (r && stage) RatiosChanged(); return r; }
+MID(HdrMenuBegin) { HdrStage(1); }
+MID(HdrMenuEnd) { HdrStage(2); }
+MID(ImagespaceBegin) { HdrStage(1); }     // the picture has its full size already: the effects work on whole targets
+MID(ImagespaceEnd) { HdrStage(2); }
+CALL(ImagespaceEnd2, void*, (void* a, void* b, void* c, void* d)) { void* r = o_ImagespaceEnd2(a, b, c, d); HdrStage(2); return r; }
+MID(PreUi) { F4RHI_SunGodrays(1, Renderer(), Targets()); }
+MID(PreUiEnd) { HdrStage(0); }
+static unsigned s_taaSource, s_taaDest;
+MID(TaaTextures) { void** t = *(void***)(c.rsi + 0x48); auto id = Fn<unsigned(void*)>(0x1428cda60); s_taaSource = id(t[1]); s_taaDest = id(t[0]); }
+MID(TaaDone) { F4RHI_DlssGame(Renderer(), Targets(), s_taaSource, s_taaDest, G<float>(0x146541ef4), G<float>(0x146541ef8)); }
+
+CALL(FlareColours, int, (void* to, size_t room, const float* from, size_t size))   // the places of the lens flares follow the render scale
+{
+    float ratio[2], scaled[64];
+    if (size == sizeof scaled && F4RHI_FlareScale(Targets(), ratio)) { memcpy(scaled, from, sizeof scaled); for (int i = 0; i < 64; i += 4) { scaled[i] *= ratio[0]; scaled[i + 1] *= ratio[1]; } from = scaled; }
+    return o_FlareColours(to, room, from, size);
+}
+
+// Lamps on water. The game asks whether the shader has a constant for the number of lamps; none has, so their places and colours were never
+// written and the water was lit with what another draw had left there. Asked for instead: the constant with the places
+MID(WaterLamps) { c.Goto(*(unsigned char*)(c.rdx + 0x68) == 0xff ? 0x14288d58e : 0x14288d3f7); }
+MID(WaterLampCount) { if ((unsigned char)c.rdx == 0xff) c.Goto(0x14288d43d); }
+MID(WaterLamp)   // a lamp that does not light water: black, at a radius that divides
+{
+    const char* lamp = (const char*)c.rcx; if (lamp[0x176] && c.r14) return;
+    float* place = (float*)(c.rbp - 8); place[0] = place[1] = place[2] = 0.0f; place[3] = 1.0f; memset((char*)c.r9 + c.rbp - 8, 0, 16);
+    c.Goto(0x14288d563);
+}
+
+// --- the table ---------------------------------------------------------------------------------------------------------------------------
+#include "patches_light.inl"
+#include "patches_draw.inl"
+
+#define WRAPSITE(n, g, rva, size, crc, ...) static const unsigned char k_##n[] = { __VA_ARGS__, 0 };
+#define MIDSITE(n, g, rva, size, crc, ...) static const unsigned char k_##n[] = { __VA_ARGS__, 0 };
+#define CALLSITE(n, g, rva)
+#define IMM(n, g, rva, size, from, to)
+#include "sites.inc"
+#undef WRAPSITE
+#undef MIDSITE
+#undef CALLSITE
+#undef IMM
+#define WRAPSITE(n, g, rva, size, crc, ...) { kWrap, #n, g, rva, size, crc, k_##n, (void*)h_##n, (void**)&o_##n },
+#define MIDSITE(n, g, rva, size, crc, ...) { kMid, #n, g, rva, size, crc, k_##n, (void*)h_##n, nullptr },
+#define CALLSITE(n, g, rva) { kCall, #n, g, rva, 5, 0, nullptr, (void*)h_##n, (void**)&o_##n },
+#define IMM(n, g, rva, size, from, to) { kImm, #n, g, rva, size, 0, nullptr, nullptr, nullptr, from, to },
+static const HookSite kSites[] = {
+#include "sites.inc"
+};
+bool PatchesInstall() { return HooksInstall(kSites, sizeof kSites / sizeof *kSites); }

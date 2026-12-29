@@ -1,0 +1,108 @@
+# The places in the game Afterglow hooks (Fallout4.exe 1.10.163). plugin/sites.py turns this into sites.inc; the code is in patches*.cpp.
+# kind name address group [size old new]    A group is on as a whole or not at all.
+
+# the device and the frame
+call  CreateDevice        0x141d17879 device
+mid   PresentFrame        0x141d0b692 device
+mid   PresentBarrier      0x141d0b6a0 device
+wrap  TemporalData        0x141d22a10 jitter
+wrap  OnIdle              0x140d38e60 frame
+call  IdleLoadedCells     0x140d39232 frame
+mid   IdleAfterCells      0x140d39237 frame
+call  IdleDraw            0x140d39544 frame
+wrap  DrawWorldAndUi      0x140d3cbe0 hudless
+call  DrawUi              0x140d3cde9 hudless
+call  SwapMenusBegin      0x140d3893c menuscale
+call  SwapMenusEnd        0x140d389c2 menuscale
+wrap  MenuPrepasses       0x140ae8110 pipboyscale
+wrap  TargetRatios        0x141d31b90 pipboyscale
+
+# game speed and frame rate apart
+mid   ActorDeadZone       0x140dbe03e frametime
+mid   LockpickCursor      0x1402182c9 frametime
+mid   RunToWalk           0x140283e44 frametime
+mid   SlopeBlend          0x140dc8aef frametime
+mid   SitLookYaw          0x1412446d5 frametime
+mid   SitLookPitch        0x1412446f8 frametime
+mid   CameraZoom          0x141253912 frametime
+mid   RadsMeter           0x14127b3ce frametime
+mid   RadsMeterFade       0x14127b42f frametime
+mid   LockpickMouse       0x14129ca32 frametime
+mid   ScriptClock         0x141372051 frametime
+wrap  TimerUpdate         0x141b138d0 frametime
+mid   TimerDelta          0x141b13966 frametime
+mid   TimeRamp            0x141b13a4c frametime
+mid   ClothSteps          0x141d6f89f frametime
+mid   ClothTiming         0x141da79a9 frametime
+mid   QueueBudget         0x141ca3869 frametime
+
+# loading
+call  LoadingDraw         0x140cbff69 loading
+call  LoadingFrame        0x140cbfe9a loading
+call  LoadingFrameEnd     0x140cbffaf loading
+mid   LoadingHold         0x140cbcf2e loadhold
+mid   LoadingPoll         0x141ca3be3 loadpoll
+wrap  ReadMips            0x141caf2c0 textures
+mid   TextureQueue        0x141cba91e textures
+call  TextureUnpack       0x141cba961 textures
+call  TextureFree         0x141cba9af textures
+call  TextureUpload       0x141d365bc textures
+mid   TextureUploadMips   0x141d3743a textures
+mid   TextureSwaps        0x141d4b751 textures
+imm   HeapReserve         0x141cb26ce textureheap 4 0x2000000 0x8000000
+imm   HeapCommit          0x141cb26e9 textureheap 4 0x2000000 0x8000000
+imm   HeapFirstBlock      0x141cb2719 textureheap 4 0x1fffff0 0x7fffff0
+imm   HeapEnd1            0x141cb446b textureheap 4 0x2000000 0x8000000
+imm   HeapEnd2            0x141cb6119 textureheap 4 0x2000000 0x8000000
+imm   HeapEnd3            0x141cb6163 textureheap 4 0x2000000 0x8000000
+
+# menus and settings
+wrap  OptionRows          0x140bc2040 options
+wrap  OptionChanged       0x140bc3910 options
+wrap  LodSettings         0x1407c7070 loddistance
+
+# what the ray tracing has to know about the scene
+wrap  GeometryGone        0x141bb0ca0 geometry
+wrap  GeometryNew         0x141bb0bc0 geometry
+wrap  GeometryNew2        0x141bb1640 geometry
+mid   RegisterPasses      0x14282d0c8 geometry
+mid   RegisterEnd         0x14282d5d5 geometry
+mid   RegisterCaster      0x14282d893 geometry
+mid   MergeVertices       0x142844d2f mergeshape
+mid   MergeShape          0x142844d5e mergeshape
+
+# motion vectors
+mid   TreeWind            0x142865796 motion
+mid   GrassWind           0x1428659dc motion
+mid   BatchWind           0x142880f1a motion
+mid   DistantObjects      0x142830836 motion
+mid   MotionTarget        0x142850489 motion
+
+# visibility
+mid   VisLaunch           0x1427ae383 visibility
+call  VisStart            0x1427ae3db visibility
+mid   VisLaunch2          0x1427ae423 visibility
+call  VisStart2           0x1427ae47f visibility
+wrap  VisQuery            0x1427ae4b0 visibility
+mid   VisCollect          0x1427ae6d6 visibility
+mid   VisTile             0x1427b5b16 visibility
+call  AccumBegin          0x14284f845 occlusion
+call  AccumA              0x14284f86a occlusion
+call  AccumB              0x14284f892 occlusion
+call  AccumC              0x14284f8ba occlusion
+call  AccumD              0x14284f91e occlusion
+
+# upscaling and the image effects
+mid   HdrMenuBegin        0x140d3e3a0 upscale
+mid   HdrMenuEnd          0x140d3e3a5 upscale
+mid   ImagespaceBegin     0x142857165 upscale
+mid   ImagespaceEnd       0x1428571e8 upscale
+call  ImagespaceEnd2      0x14285721c upscale
+mid   PreUi               0x1428576cb upscale
+mid   PreUiEnd            0x1428576d8 upscale
+mid   TaaTextures         0x142874997 upscale
+mid   TaaDone             0x142874b2a upscale
+call  FlareColours        0x14281a33d flare
+mid   WaterLamps          0x14288d3ed waterlamps
+mid   WaterLampCount      0x14288d438 waterlamps
+mid   WaterLamp           0x14288d48f waterlamps
