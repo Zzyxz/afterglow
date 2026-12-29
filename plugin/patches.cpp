@@ -18,7 +18,7 @@ WRAP(TemporalData, void, (char* state))
 {
     const bool on = *(int*)(state + 0xa8) != 0 && *(int*)(state + 0xac) == 0;
     o_TemporalData(state);
-    if (on) F4RHI_Jitter((float*)(state + 4), (float*)(state + 8), *(unsigned*)(state + 0x1c), *(unsigned*)(state + 0x20));
+    if (on) F4RHI_Jitter((float*)(state + 4), (float*)(state + 8), *(unsigned*)(state + 0x78), *(unsigned*)(state + 0x7c));   // the size of the picture
 }
 
 // Latency markers, and the visibility jobs started before the game's own work of the frame

@@ -7809,6 +7809,7 @@ extern "C" __declspec(dllexport) void __cdecl F4RHI_Jitter(float* offsetX, float
     int phases = asked > 0 ? asked : (int)ceilf(8.0f / (rx * rx) - 0.01f); if (asked <= 0 && phases < 32 && rx < 1 && RrActive()) phases = 32; /* Ray Reconstruction wants at least 32 (its guide, 3.6; docs/port/dlss_rr.md 4.3) */ if (phases > 128) phases = 128;
     if (phases != g_jitter.phases) { g_jitter.phases = phases; Log("DLSS: jitter sequence of %d phases (render width %.4f of the output)%s", phases, rx, phases <= 8 ? ": the game's own" : ""); }
     if (phases <= 8) return;
+    if (width > 32768 || height > 32768) { static bool said = false; if (!said) { said = true; Log("DLSS: ERROR: the camera's shift was asked for a picture of %u x %u: that is not its size, the upscaled picture will be blocky", width, height); } }
     const unsigned i = g_jitter.index++ % (unsigned)phases + 1;
     *offsetX = (float)((HaltonAt(i, 2) * 2 - 1) / width); *offsetY = (float)((HaltonAt(i, 3) * 2 - 1) / height);
 }
