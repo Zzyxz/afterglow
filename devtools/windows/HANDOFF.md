@@ -12,10 +12,11 @@ and say what you changed.
 | Build | Game version | Where from |
 |---|---|---|
 | **A: v0.2.0-beta** | 1.10.163 only | [the release on GitHub](https://github.com/local-ai-demon/afterglow/releases/tag/v0.2.0-beta), `Afterglow.zip`, 59 MB, SHA-256 `ea9ce2d9af85aceb560e4da283e847cfd63a8b0900f301fb3af415ebc511a47d` |
-| **B: the two-version build** | 1.10.163 and 1.11.240 | `Afterglow-two-versions.zip`, from the user. It is not a release. Source: `main` of the same repository. It adds new fire and explosions |
+| **B: v0.3.0 test build** | one archive for each | `Afterglow v0.3.0 - 1.10.163.zip` and `Afterglow v0.3.0 - 1.11.240.zip`, from the user. Not a release. Source: `main` of the same repository. New: fire, explosions, DLSS |
 
 - There is no way to build the plugin on Windows yet. If the user has not given you build B, test A and say that B is missing.
-- Neither build contains DLSS or Reflex. The 3070 Ti uses AMD's FSR, which is in the archive. "No DLSS" is not a fault.
+- **Build B contains DLSS; build A does not** (there the card uses AMD's FSR, and "no DLSS" is not a fault). DLSS could not be tried on the AMD machine
+  at all: this laptop is its first test. An RTX 30 card has no DLSS frame generation, so FSR's is right for it. Neither build has Reflex.
 
 ## Rules
 
@@ -37,7 +38,7 @@ Put `afterglow-test.ps1` and the archives in one folder outside the game folders
 3. **Install and run**, for each build on each game version it supports:
 
    ```powershell
-   .\afterglow-test.ps1 install -Game "<folder>" -Zip ".\Afterglow.zip"
+   .\afterglow-test.ps1 install -Game "<folder>" -Zip ".\Afterglow v0.3.0 - 1.10.163.zip"
    .\afterglow-test.ps1 run -Game "<folder>" -Test quick
    ```
 
@@ -46,6 +47,8 @@ Put `afterglow-test.ps1` and the archives in one folder outside the game folders
    | Test | What it does | Builds |
    |---|---|---|
    | `quick` | Sanctuary at noon and at night, frame times | A, B |
+   | `quick` with `-Set F4RHI_UPSCALER=fsr` | the same with FSR: compare picture and speed with DLSS | B |
+   | `quick` with `-Set F4RHI_DLSS_RR=0` | DLSS without Ray Reconstruction | B |
    | `plain` | the same with ray tracing, smoke and fire off: what ray tracing costs | A, B |
    | `boston` | Boston Common, the heavy place | A, B |
    | `framegen` | frame generation and low latency on | A, B |
@@ -66,7 +69,9 @@ In `summary.txt`:
 - `110 of 110 hooks in place` on 1.10.163, `113 of 113` on 1.11.240. Fewer: another plugin was first, or the program differs from the one known.
 - `adapter (NVIDIA GeForce RTX 3070 Ti Laptop GPU ...) taken`. **If it names the graphics built into the processor, that is a serious finding.**
   Test again with `-Set F4RHI_ADAPTER=3070`.
-- `raytracing tier: 11`. `upscaler: FSR ...`; the version is expected to be 3.1 or 2.3, not 4.
+- `raytracing tier: 11`.
+- Build B: `DLSS: available 1` and `upscaler: DLSS`, and Ray Reconstruction not reported as missing. If DLSS is not available, the `DLSS:` lines give the
+  reason (a driver that is too old is named there); quote them. Build A: `upscaler: FSR ...`, version 3.1 or 2.3.
 
 In the pictures:
 
@@ -86,7 +91,7 @@ times that keep rising), run again at 1920x1080.
 - **The game starts but nothing scripted happens:** the switches did not reach the game, most likely because Steam started it again by itself.
   Say so, and test that version by hand.
 - **A crash:** keep the results folder. `Afterglow.log` names the module and the offset (`access violation at ...`). Run `quick` once more to see
-  whether it repeats, then narrow it down: `-Set F4RHI_GI=1`, `-Set F4RHI_GI=0`, then `-Test plain`. For hooks, `-Set AFTERGLOW_HOOKS_OFF=lights`
+  whether it repeats, then narrow it down: `-Set F4RHI_GI=1`, `-Set F4RHI_GI=0`, then `-Set F4RHI_UPSCALER=fsr`, then `-Test plain`. For hooks, `-Set AFTERGLOW_HOOKS_OFF=lights`
   leaves out one group (names: the last column of `plugin/sites.txt`).
 - **Device removed or hung** (`0x887a...`): note the driver version, and Windows' event log around that time.
 

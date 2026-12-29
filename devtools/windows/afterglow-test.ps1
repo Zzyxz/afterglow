@@ -1,7 +1,7 @@
 # afterglow-test.ps1: unattended Afterglow tests on Windows (PowerShell 5.1 or later). What to run and what to look for: HANDOFF.md
 #
 #   .\afterglow-test.ps1 check     -Game "D:\GOG\Fallout 4"                     versions, F4SE, graphics card; changes nothing
-#   .\afterglow-test.ps1 install   -Game ... -Zip .\Afterglow.zip               backs up what it replaces, then installs
+#   .\afterglow-test.ps1 install   -Game ... -Zip "<archive>.zip"              backs up what it replaces, then installs
 #   .\afterglow-test.ps1 run       -Game ... -Test quick|fire|missile|nuke|boston|framegen|plain
 #   .\afterglow-test.ps1 uninstall -Game ...                                    takes Afterglow out and puts back what was there
 #
@@ -37,6 +37,7 @@ if (GameRuns) { throw 'Fallout 4 is running. Close it first; this script does no
 if ($Do -eq 'install') {
     if (-not (Test-Path -LiteralPath $Zip)) { throw 'Say which archive: -Zip <Afterglow.zip>' }
     $Zip = (Resolve-Path -LiteralPath $Zip).Path
+    if ((Split-Path -Leaf $Zip) -match '1\.1[01]\.\d{3}' -and $Matches[0] -ne $version) { throw "That archive is for $($Matches[0]); this game is $version" }
     if (-not (Test-Path -LiteralPath $backup)) {      # once: what was there before the first install
         New-Item -ItemType Directory -Force -Path $backup | Out-Null
         if (Test-Path -LiteralPath $dll) { Copy-Item -LiteralPath $dll -Destination $backup }
@@ -102,7 +103,7 @@ if ($mine -and -not $mine.HasExited) { Stop-Process -Id $mine.Id; $null = $mine.
 $sum = @("$version  $Test  $end after $([int]$clock.Elapsed.TotalSeconds) s", "switches: $($Set -join ' ')")
 if (Test-Path -LiteralPath $log) {
     Copy-Item -LiteralPath $log -Destination $out; $text = Get-Content -LiteralPath $log
-    foreach ($p in 'plugin: ', 'compatibility: all plugins', 'adapter \(', 'raytracing tier', 'upscaler: ', 'frame generation', 'low latency: ', 'options window', 'measure \w+: \d+ frames, average', 'fire: a blast', 'gpu time: our') {
+    foreach ($p in 'plugin: ', 'compatibility: all plugins', 'adapter \(', 'raytracing tier', 'DLSS', 'upscaler: ', 'frame generation', 'low latency: ', 'options window', 'measure \w+: \d+ frames, average', 'fire: a blast', 'gpu time: our') {
         $hit = @($text | Where-Object { $_ -cmatch $p }); if ($hit.Count -eq 0) { $sum += "(no line)   $p" } else { $sum += $hit | Select-Object -Last 12 | ForEach-Object { $_.Substring(0, [Math]::Min(300, $_.Length)) } } }
     $bad = @($text | Where-Object { $_ -cmatch 'access violation|device removed|DEVICE_REMOVED|DEVICE_HUNG|left alone|does not match|0x887a' }); $sum += "suspicious lines: $($bad.Count)"; $sum += $bad | Select-Object -First 20
 } else { $sum += 'No Afterglow.log: F4SE did not load the plugin. Look in Documents\My Games\Fallout4\F4SE\f4se.log' }

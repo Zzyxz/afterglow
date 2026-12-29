@@ -580,9 +580,10 @@ static void ProbeDlss(ID3D11Device* device, UINT width, UINT height)
     wchar_t dir[MAX_PATH]; DWORD n = F4WhereW(nullptr, dir, MAX_PATH);
     while (n && dir[n - 1] != L'\\') --n;
     dir[n] = 0;   // NGX writes its own logs here
+    NVSDK_NGX_FeatureCommonInfo info = {}; const wchar_t* paths[1] = { dir }; info.PathListInfo.Path = paths; info.PathListInfo.Length = 1;   // and nvngx_*.dll are here: as a plugin that is not the executable's folder, where NGX looks by itself
     // A project id of our own (any GUID-formatted string) with the "custom engine" type: no NVIDIA-issued application id.
-    NVSDK_NGX_Result r = g.mode == 3 ? NVSDK_NGX_D3D12_Init_with_ProjectID("7d1c2b7e-6a54-4e0f-9b0e-f4a1c0de0001", NVSDK_NGX_ENGINE_TYPE_CUSTOM, "0.1", dir, g.device12.Get())
-                                     : NVSDK_NGX_D3D11_Init_with_ProjectID("7d1c2b7e-6a54-4e0f-9b0e-f4a1c0de0001", NVSDK_NGX_ENGINE_TYPE_CUSTOM, "0.1", dir, device);
+    NVSDK_NGX_Result r = g.mode == 3 ? NVSDK_NGX_D3D12_Init_with_ProjectID("7d1c2b7e-6a54-4e0f-9b0e-f4a1c0de0001", NVSDK_NGX_ENGINE_TYPE_CUSTOM, "0.1", dir, g.device12.Get(), &info)
+                                     : NVSDK_NGX_D3D11_Init_with_ProjectID("7d1c2b7e-6a54-4e0f-9b0e-f4a1c0de0001", NVSDK_NGX_ENGINE_TYPE_CUSTOM, "0.1", dir, device, &info);
     if (NVSDK_NGX_FAILED(r)) { Log("DLSS: NGX init failed, 0x%08x", (unsigned)r); return; }
     if (NVSDK_NGX_FAILED(r = g.mode == 3 ? NVSDK_NGX_D3D12_GetCapabilityParameters(&g_ngx) : NVSDK_NGX_D3D11_GetCapabilityParameters(&g_ngx)) || !g_ngx) { Log("DLSS: no capability parameters, 0x%08x", (unsigned)r); return; }
     int available = 0, needsDriver = 0, init = 0; unsigned major = 0, minor = 0;
