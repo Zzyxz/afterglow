@@ -38,9 +38,9 @@ void __cdecl F4RHI_CullEnd(void);
 long __stdcall F4RHI_CreateDeviceAndSwapChain(void*, int, void*, unsigned, const void*, unsigned, unsigned, const void*, void**, void**, void*, void**);
 }
 // the game's variables the renderer module works with
-inline void* Renderer() { return G<void*>(0x14609bf80); }                // its Direct3D objects
-inline void* Targets() { return &G<char>(0x14384fd30); }                 // its render target manager
-inline float AppDelta() { return G<float>(0x145b5b6d0); }                // seconds of the last frame, with the game's time multiplier
-inline float RealDelta() { return G<float>(0x145b5b6d4); }               // and without
-inline void RatiosChanged() { if (void* m = G<void*>(0x1467220e8)) Fn<void(void*)>(0x1427da9b0)(m); }   // the image effects' full-screen shapes follow the target ratios
+inline void* Renderer() { return G<void*>(AT(0x14609bf80)); }                // its Direct3D objects
+inline void* Targets() { return &G<char>(AT(0x14384fd30)); }                 // its render target manager
+inline float AppDelta() { return G<float>(AT(0x145b5b6d0)); }                // seconds of the last frame, with the game's time multiplier
+inline float RealDelta() { return G<float>(AT(0x145b5b6d4)); }               // and without
+inline void RatiosChanged() { if (void* m = G<void*>(AT(0x1467220e8))) Fn<void(void*)>(AT(0x1427da9b0))(m); }   // the image effects' full-screen shapes follow the target ratios
 int HdrStage(int stage);

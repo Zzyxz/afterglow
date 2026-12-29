@@ -73,8 +73,8 @@ static void ParticlesHook()   // by DllMain, before the game runs
 {
     if (EnvIs("F4RHI_SMOKE", "never")) return;   // (the switch itself is live: volume.inl)
     unsigned char* exe = (unsigned char*)GetModuleHandleA(nullptr); const auto* dos = (const IMAGE_DOS_HEADER*)exe;
-    if (((const IMAGE_NT_HEADERS*)(exe + dos->e_lfanew))->OptionalHeader.SizeOfImage < 0x6000000) return;   // another program (the tests)
-    unsigned char* call = exe + 0x287eeb8, *to = exe + 0x1d24ad0; int rel; memcpy(&rel, call + 1, 4);
+    if (!GameKnown()) return;   // another program (the tests)
+    unsigned char* call = exe + RVA(0x287eeb8), *to = exe + RVA(0x1d24ad0); int rel; memcpy(&rel, call + 1, 4);
     if (*call != 0xe8 || call + 5 + rel != to) { Log("smoke: the particle call is not where it was expected; the game's own particles stay"); return; }
     unsigned char* jump = nullptr;   // within 2 GB of the call: a free page near the executable
     for (size_t off = 0x10000; off < 0x70000000 && !jump; off += 0x10000) jump = (unsigned char*)VirtualAlloc(exe - off, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);

@@ -1,5 +1,5 @@
-// Hooks into the player's own copy of the game (1.10.163). Nothing of the game's code is part of Afterglow: plugin/sites.txt names the places,
-// plugin/sites.py measures them (lengths and checksums only: sites.inc), and what a hook has to move out of the way is copied from the running game.
+// Hooks into the player's own copy of the game (1.10.163 or 1.11.240: rhi/game.h). Nothing of the game's code is part of Afterglow: plugin/sites.txt and sites_240.txt name the places,
+// plugin/sites.py measures them (lengths and checksums only: sites.inc, sites_240.inc), and what a hook has to move out of the way is copied from the running game.
 //   WRAP(name, ret, (args))   the function at the site calls ours; o_name(...) is the game's own (or that of the plugin that hooked it before us)
 //   CALL(name, ret, (args))   one call instruction calls ours; o_name(...) is what it called before
 //   MID(name)                 ours runs before the instruction at the site: c holds the registers and can change them; Goto() continues elsewhere
@@ -8,14 +8,16 @@
 #include <windows.h>
 #include <stdint.h>
 #include <xmmintrin.h>
+#include "../rhi/game.h"
 
 extern char* g_exe;
+#define AT(address) (0x140000000ull + RVA((address) - 0x140000000ull))                                                 // the source's 1.10.163 address in the version that runs
 template <class T> inline T& G(uint64_t address) { return *(T*)(g_exe + (address - 0x140000000ull)); }              // a variable of the game
 template <class F> inline F* Fn(uint64_t address) { return (F*)(g_exe + (address - 0x140000000ull)); }              // a function of the game
 void* GameTls();                                                                                                    // this thread's block of the game's thread-local variables
 
 struct Ctx {   // the order in which the stub saves them (hooks.cpp)
-    __m128 x[6]; uint64_t r15, r14, r13, r12, r11, r10, r9, r8, rdi, rsi, rbp, rbx, rdx, rcx, rax, flags, rip;
+    __m128 x[8]; uint64_t r15, r14, r13, r12, r11, r10, r9, r8, rdi, rsi, rbp, rbx, rdx, rcx, rax, flags, rip;
     char* rsp() { return (char*)(&rip + 1); }
     template <class T = uint64_t> T& sp(int at) { return *(T*)(rsp() + at); }
     template <class T = uint64_t> T& bp(int at) { return *(T*)((char*)rbp + at); }

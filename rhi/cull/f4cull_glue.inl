@@ -89,7 +89,7 @@ static void PathTick()
     static char cmds[256][48]; static unsigned next = 0; static const char* const what[4] = { "player.setpos x %.3f", "player.setpos y %.3f", "player.setpos z %.3f", "player.setangle z %.3f" };
     for (int k = 0; k < 4; ++k) {
         char* cmd = cmds[next++ & 255]; sprintf_s(cmd, 48, what[k], path.points[i][k] + (path.points[i + 1][k] - path.points[i][k]) * f);
-        reinterpret_cast<void (*)(const char*)>(reinterpret_cast<char*>(GetModuleHandleA(nullptr)) + 0x125b4a0)(cmd);
+        reinterpret_cast<void (*)(const char*)>(reinterpret_cast<char*>(GetModuleHandleA(nullptr)) + RVA(0x125b4a0))(cmd);
     }
 }
 
@@ -101,7 +101,7 @@ static void CullFrame(void* rendererData, void* renderTargetManager)
         static char cmds[64][48]; static unsigned next = 0; char* cmd = cmds[next++ & 63];   // the console queues the pointer: the text must outlive this call
         double t = turn.secs > 0 ? (NowMs() - turn.t0) / (turn.secs * 1000.0) : 1; if (t >= 1) { t = 1; turn.on = false; }
         sprintf_s(cmd, 48, "player.setangle z %.3f", turn.from + (turn.to - turn.from) * (float)t);
-        reinterpret_cast<void (*)(const char*)>(reinterpret_cast<char*>(GetModuleHandleA(nullptr)) + 0x125b4a0)(cmd);
+        reinterpret_cast<void (*)(const char*)>(reinterpret_cast<char*>(GetModuleHandleA(nullptr)) + RVA(0x125b4a0))(cmd);
     }
     PathTick();
     if (!inited || !OnMainThread()) return;

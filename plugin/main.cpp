@@ -1,4 +1,4 @@
-// Afterglow as a plugin of the Fallout 4 Script Extender (F4SE 0.6.23, game 1.10.163). The game's program file is not changed.
+// Afterglow as a plugin of the Fallout 4 Script Extender (F4SE 0.6.23 with the game 1.10.163, F4SE 0.7 with 1.11.240). The game's program file is not changed.
 //
 // F4SE loads this DLL before the game's own start-up code runs. F4SEPlugin_Load then
 //   1. starts the renderer module (rhi/f4rhi.cpp, F4Rhi_Start),
@@ -15,7 +15,7 @@ struct F4SEInterface { uint32_t f4seVersion, runtimeVersion, editorVersion, isEd
 struct PluginInfo { uint32_t infoVersion; const char* name; uint32_t version; };
 struct F4SEMessage { const char* sender; uint32_t type, dataLen; void* data; };
 struct F4SEMessaging { uint32_t interfaceVersion; bool (*RegisterListener)(uint32_t listener, const char* sender, void (*handler)(F4SEMessage*)); bool (*Dispatch)(uint32_t, uint32_t, void*, uint32_t, const char*); void* (*GetEventDispatcher)(uint32_t); };
-enum { kRuntime = 0x010A0A30, kMessaging = 1, kPostPostLoad = 1, kGameLoaded = 9 };
+enum { kRuntime = 0x010A0A30, kRuntime240 = 0x010B0F00, kMessaging = 1, kPostPostLoad = 1, kGameLoaded = 9 };
 
 #include "../rhi/where.h"
 #include "hooks.h"
@@ -26,16 +26,22 @@ void F4Rhi_Start();
 
 static void OnMessage(F4SEMessage* m) { const char* when = m->type == kPostPostLoad ? "all plugins loaded" : m->type == kGameLoaded ? "game loaded" : nullptr; if (when) HooksLookForOthers(when); }
 
+// F4SE 0.7 reads this instead of calling F4SEPlugin_Query (F4SEPluginVersionData in its PluginAPI.h)
+struct PluginVersion { uint32_t dataVersion, pluginVersion; char name[256], author[256]; uint32_t addressIndependence, structureIndependence, compatibleVersions[16], seVersionRequired, reservedNonBreaking, reservedBreaking; uint8_t reserved[512]; };
+static_assert(sizeof(PluginVersion) == 1116, "F4SE's size");
+extern "C" __declspec(dllexport) const PluginVersion F4SEPlugin_Version = { 1, 1, "Afterglow", "local-ai-demon", 0, 4, { kRuntime240 }, 0, 0, 0, {} };   // 4: the structures of 1.11
+
 extern "C" __declspec(dllexport) bool F4SEPlugin_Query(const F4SEInterface* f4se, PluginInfo* info)
 {
     info->infoVersion = 1; info->name = "Afterglow"; info->version = 1;
-    return !f4se->isEditor && f4se->runtimeVersion == kRuntime;   // every address is of 1.10.163; F4SE's log says that the plugin declined
+    return !f4se->isEditor && f4se->runtimeVersion == kRuntime;   // (F4SE 0.6 asks here, 0.7 has the table above)
 }
 
 extern "C" __declspec(dllexport) bool F4SEPlugin_Load(const F4SEInterface* f4se)
 {
     g_exe = (char*)GetModuleHandleA(nullptr);
     SetProcessDPIAware();   // 3840 x 2160 is that many pixels whatever Windows' display scaling is
+    if (f4se->runtimeVersion != (uint32_t)(GameIs() == kGame163 ? kRuntime : GameIs() == kGame240 ? kRuntime240 : 0)) return false;   // no address fits another program
     F4Rhi_Start();
     Log("plugin: F4SE %u.%u.%u, game at %p", f4se->f4seVersion >> 24, f4se->f4seVersion >> 16 & 255, f4se->f4seVersion >> 4 & 0xfff, g_exe);
     if (!PatchesInstall()) return false;

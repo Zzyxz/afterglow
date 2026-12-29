@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Measures the places plugin/sites.txt names in the user's own Fallout4.exe (1.10.163) and writes plugin/sites.inc: for each the bytes a
+"""Measures the places plugin/sites.txt names in the user's own Fallout4.exe and writes plugin/sites.inc (1.10.163) or, from
+sites_240.txt, sites_240.inc (1.11.240); the program's size says which: for each the bytes a
 hook covers (whole instructions, five or more), their checksum and where a distance has to be corrected when they are moved. None of the
 game's bytes are written. usage: sites.py <Fallout4.exe> (needs objdump). Only needed after a change of sites.txt.
 
 sites.txt: kind name address group [size old new]. kinds: wrap (a function's start), call (a call instruction), mid (any instruction), imm (a constant)"""
 import sys,re,os,struct,subprocess
 exe=sys.argv[1]; here=os.path.dirname(os.path.abspath(__file__)); B=0x140000000
-d=open(exe,'rb').read(); h=struct.unpack_from('<I',d,60)[0]; o=h+24+struct.unpack_from('<H',d,h+20)[0]
+d=open(exe,'rb').read(); h=struct.unpack_from('<I',d,60)[0]; name240='_240' if struct.unpack_from('<I',d,h+80)[0]==0x425a000 else ''; o=h+24+struct.unpack_from('<H',d,h+20)[0]
 secs=[struct.unpack_from('<4I',d,o+i*40+8) for i in range(struct.unpack_from('<H',d,h+6)[0])]
 def at(a,n):
     for vs,va,rs,rp in secs:
@@ -30,7 +31,7 @@ def dis(a):   # the function piece with address a, and its neighbours: [(address
 out=[]; bad=0; names=set()
 def fail(m):
     global bad; bad+=1; print('FAILED',m)
-for line in open(here+'/sites.txt'):
+for line in open(here+f'/sites{name240}.txt'):
     w=line.split('#')[0].split()
     if not w: continue
     kind,name,a,group=w[:4]; a=int(a,16); rva=a-B
@@ -63,5 +64,5 @@ for line in open(here+'/sites.txt'):
         if m and a<int(m[1],16)<a+n: fail(f'{name}: {x:x} jumps into it ({m[1]})')
     out.append(f'{"WRAPSITE" if kind=="wrap" else "MIDSITE"}({name}, "{group}", {rva:#x}, {n}, {crc(at(a,n)):#x}, {", ".join(map(str,parts))})')
 if bad: sys.exit(1)
-open(here+'/sites.inc','w',newline='\n').write('// Written by plugin/sites.py from sites.txt: places, lengths and checksums; none of the game\'s code\n'+'\n'.join(out)+'\n')
+open(here+f'/sites{name240}.inc','w',newline='\n').write('// Written by plugin/sites.py from sites'+name240+'.txt: places, lengths and checksums; none of the game\'s code\n'+'\n'.join(out)+'\n')
 print(len(out),'sites')

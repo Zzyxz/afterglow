@@ -1,0 +1,14 @@
+# Port to 1.11.240: what has been worked out (offsets old -> new)
+- registers: lights rsi->rbx, r12->r13, r13->r15, r15(0)->r12, r14 same (at SunPlan r14 is not loaded yet: [rax+0x208]); LampDraw lamp rcx->rdx; ShadowLamp* rsi->r14
+- lights goto: 1428537fe->1421f5d0d 1428538b3->1421f5dc3 142853990->1421f5e9f 1428539c0->1421f5ecf 142853e90->1421f638e 1428547a3->1421f6cb9 142855c9c->1421f818b
+- goto: 141d0b6aa->14181858a 14129ca3a->14106b4ca 141d6f8b2->1418752b8 141ca3bec->1417afa00 1427ae6db->1421b2192 1427b5b1e->1421b3c0a
+- VisLaunch: set r14=0 r12=0 r13=tiles, goto 1421b1cb2; VisLaunch2 same, goto 1421b1e20; self rdi->rsi; VisCollect rdi->r14
+- frametime: LockpickCursor f1->f0; ScriptClock f0->f1; TimerDelta f0->f2; RadsMeter: xmm6 = 0.9 old [rbx+160] + 0.1 target; Fade f1 [rbx+160]; QueueBudget +1424->+14a4
+- LoadingPoll +1430->+14b0, +135c->+13dc
+- texture request +8: next b8, have 100, need 104, data e8, kind 10c, chunks at r+u16[r+10], sizes r+88, first/last 108/10a; TextureQueue list r13; Unpack next list r12; Free data [r13+e8]
+- state (BSGraphics::State): +a8->+ac, +ac->+b0, before that the same (size +78, frame +98); RenderTargetManager ratios +f88->+fb8, held fa5->fe1, dynamic viewport fa7->fe4, count fb4->fe8
+- Register*: accumulator rbx->r14 (caster rdi same)
+- MergeShape: shape r12->r14, vertices r13->r12, size sp38->sp34, verts rsi->sp38, indices bp-40->rsi, count sp70->sp60, ids bp-38->r13, datas sp58->sp68, shapes r15->r8; alignment sp64->?
+- WaterLampMid: lamp rbp (light [+b8]), place r13+(rsi-1)*16, colour [sp38]+(rsi-1)*16, goto 14222c923; WaterLamps rdx->rcx, goto 14222c943/14222c7b8; Count: r9b in rcx, goto 14222c815
+- FlareColoursMid: to rcx, 0x100 bytes, goto 1421c2dc7
+- glass: constant rbx->rdi; pass [rbp+208]->?

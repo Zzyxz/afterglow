@@ -15,7 +15,7 @@
 namespace optwin {
 using classic::At; using classic::Exe; using classic::Global;
 enum : unsigned { kOpener = kIngameIdBase + 0xF0 };   // the ID of the row that opens the window: no option has it
-enum : size_t { kQueue = 0x5a5fa60, kMain = 0x5aa4278, kMessages = 0x58d0ac8, kHandOut = 0x1b2d300, kAddButton = 0x1b2d3f0, kAddStick = 0x1b2d5e0, kAddMessage = 0x204cb90, kSaveSettings = 0xbbd100, kPauseName = 0x204bc10, kMainName = 0x204b970, kLoadingName = 0x204b6d0 };
+static const size_t kQueue = RVA(0x5a5fa60), kMain = RVA(0x5aa4278), kMessages = RVA(0x58d0ac8), kHandOut = RVA(0x1b2d300), kAddButton = RVA(0x1b2d3f0), kAddStick = RVA(0x1b2d5e0), kAddMessage = RVA(0x204cb90), kSaveSettings = RVA(0xbbd100), kPauseName = RVA(0x204bc10), kMainName = RVA(0x204b970), kLoadingName = RVA(0x204b6d0);
 
 // ---- what stands where ----
 // needs: the conditions under which the row does anything, "&" between them: NAME (anything but 0) or NAME=value. cost: measured where a figure is given.
@@ -140,18 +140,18 @@ static bool RowOf(UINT id, F4RhiMenuRow* r) { bool found = false; g_rowsQuiet = 
 static double AsNumber(const gamemenu::Value& v) { const UINT t = v.type & 0x8f; return t == 5 ? v.number : t == 4 ? (double)(UINT)v.whole : t == 3 ? (double)(int)v.whole : t == 2 ? (double)(v.whole & 1) : -1; }
 static void RefreshRows()
 {
-    using gamemenu::Value; const auto Member = [](const Value& of, const char* name, Value* v) { return (of.type & 0x8f) >= 8 && of.owner && reinterpret_cast<bool (*)(void*, void*, const char*, Value*, bool)>(Exe() + 0x20a8060)(of.owner, of.object, name, v, (of.type & 0x8f) == 10); };
+    using gamemenu::Value; const auto Member = [](const Value& of, const char* name, Value* v) { return (of.type & 0x8f) >= 8 && of.owner && reinterpret_cast<bool (*)(void*, void*, const char*, Value*, bool)>(Exe() + RVA(0x20a8060))(of.owner, of.object, name, v, (of.type & 0x8f) == 10); };
     __try {
         char* const ui = static_cast<char*>(Global(classic::kUi)); if (!ui) return; const void* const* const name = reinterpret_cast<const void* const* (*)()>(Exe() + kMainName)(); const UINT n = At<UINT>(ui, 0x1a0); void** const menus = n && n < 64 ? At<void**>(ui, 0x190) : nullptr; char* menu = nullptr;
         for (UINT i = 0; menus && i < n; ++i) if (menus[i] && At<const void*>(menus[i], 0x50) == *name) menu = static_cast<char*>(menus[i]); if (!menu || !At<void*>(menu, 0x40)) return;
         Value panel, fader, list, rows; int changed = 0; const bool there = Member(At<Value>(menu, 0x20), "OptionsPanel_mc", &panel) && Member(panel, "Fader_mc", &fader) && Member(fader, "List_mc", &list) && Member(list, "entryList", &rows) && (rows.type & 0x8f) == 9;
-        const UINT count = there ? reinterpret_cast<UINT (*)(void*, void*)>(Exe() + 0x20a1e60)(rows.owner, rows.object) : 0;
+        const UINT count = there ? reinterpret_cast<UINT (*)(void*, void*)>(Exe() + RVA(0x20a1e60))(rows.owner, rows.object) : 0;
         for (UINT i = 0; i < count && i < 128; ++i) {
-            Value e, id, was; F4RhiMenuRow r; if (!reinterpret_cast<bool (*)(void*, void*, UINT, Value*)>(Exe() + 0x20a5b50)(rows.owner, rows.object, i, &e)) continue;
+            Value e, id, was; F4RhiMenuRow r; if (!reinterpret_cast<bool (*)(void*, void*, UINT, Value*)>(Exe() + RVA(0x20a5b50))(rows.owner, rows.object, i, &e)) continue;
             if (Member(e, "ID", &id) && AsNumber(id) >= kIngameIdBase && RowOf((UINT)AsNumber(id), &r) && Member(e, "value", &was) && AsNumber(was) != r.value) { gamemenu::Number(e, "value", r.value); ++changed; }
             gamemenu::Release(was); gamemenu::Release(id); gamemenu::Release(e);
         }
-        if (changed) { Value yes; yes.type = 2; yes.whole = 1; gamemenu::Set(list, "allowValueOverwrite", yes); reinterpret_cast<bool (*)(void*, void*, Value*, const char*, const Value*, size_t, bool)>(Exe() + 0x20b1d20)(list.owner, list.object, nullptr, "UpdateList", nullptr, 0, (list.type & 0x8f) == 10); yes.whole = 0; gamemenu::Set(list, "allowValueOverwrite", yes); }
+        if (changed) { Value yes; yes.type = 2; yes.whole = 1; gamemenu::Set(list, "allowValueOverwrite", yes); reinterpret_cast<bool (*)(void*, void*, Value*, const char*, const Value*, size_t, bool)>(Exe() + RVA(0x20b1d20))(list.owner, list.object, nullptr, "UpdateList", nullptr, 0, (list.type & 0x8f) == 10); yes.whole = 0; gamemenu::Set(list, "allowValueOverwrite", yes); }
         if (there) g_openerMoved = false; Log("options window: the settings page behind it: %s, %u rows, %d shown anew", there ? "found" : "not found", count, changed);
         gamemenu::Release(rows); gamemenu::Release(list); gamemenu::Release(fader); gamemenu::Release(panel);
     } __except (EXCEPTION_EXECUTE_HANDLER) { Log("options window: the settings page behind it could not be brought up to date"); }
@@ -172,7 +172,7 @@ static void __fastcall HandOut(void* queue, void* receiver)
     if (open || holding) {
         if (lettingGo) { lettingGo = false; for (const Held& h : held) if (h.device >= 0 && h.device <= 2) AddButton(queue, h.device, h.code, 0, h.secs); if (stickOut) reinterpret_cast<void (*)(void*, int, int, float, float, int, int)>(Exe() + kAddStick)(queue, 0, 0xb, 0, 0, 0, 0); }
         bool seen = false; for (int i = 0; i < toldCount; ++i) seen = seen || told[i] == receiver;
-        if (seen || toldCount == 8) { pass = false; At<UINT>(receiver, 8) = At<UINT>(queue, 0xef0); }   // as 0x141b2d3a0: what has come so far is never told to it
+        if (seen || toldCount == 8) { pass = false; At<UINT>(receiver, 8) = At<UINT>(queue, VER(0xef0, 0x1490)); }   // as 0x141b2d3a0: what has come so far is never told to it
         else told[toldCount++] = receiver;   // once more: it hears that every key is up
         if (holding && !open) { bool down = false; for (const Held& h : held) down = down || (h.device == byDevice && h.code == byCode); if (down && NowMs() - shutAt < 1500) upAt = 0; else if (!upAt) upAt = g_presentIndex + 1; else if (g_presentIndex > upAt) holding = false; came.clear(); }   // up: two presents more, until every receiver has passed over that too
     } else {
@@ -191,9 +191,10 @@ static void Start()   // once, at the first present
 {
     if (!IngameAsked()) { state = 0; return; }
     if (EnvIs("F4RHI_OPTIONS_WINDOW", "0")) { state = 0; Log("options window: off (F4RHI_OPTIONS_WINDOW=0): all rows stand in Settings > Display"); return; } if (EnvIs("F4RHI_OPTIONS_WINDOW", "2")) { state = 1; return; }
-    const IMAGE_NT_HEADERS* const nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(Exe() + reinterpret_cast<const IMAGE_DOS_HEADER*>(Exe())->e_lfanew); state = 0; if (nt->OptionalHeader.SizeOfImage < 0x5b00000) return;
+    const IMAGE_NT_HEADERS* const nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(Exe() + reinterpret_cast<const IMAGE_DOS_HEADER*>(Exe())->e_lfanew); state = 0; if (!GameKnown()) return;
     static const unsigned char first[] = { 0x40, 0x53, 0x48, 0x83, 0xec, 0x20 }, add[] = { 0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x6c, 0x24, 0x10 }, save[] = { 0x48, 0x89, 0x5c, 0x24, 0x08, 0x57, 0x48, 0x83, 0xec, 0x40 };
-    if (memcmp(Exe() + kAddButton, add, sizeof add) || memcmp(Exe() + kSaveSettings, save, sizeof save)) { Log("options window: not the executable that was expected: no window, all rows stand in Settings > Display"); return; }
+    static const unsigned char add2[] = { 0x48, 0x89, 0x6c, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18 }, save2[] = { 0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10 };   // 1.11.240: the same functions, other registers saved first
+    if (memcmp(Exe() + kAddButton, VER(add, add2), sizeof add) || memcmp(Exe() + kSaveSettings, VER(save, save2), sizeof save)) { Log("options window: not the executable that was expected: no window, all rows stand in Settings > Display"); return; }
     if (detour::Entry("the options window: the game's input", kHandOut, first, sizeof first, reinterpret_cast<void*>(HandOut), reinterpret_cast<void**>(&handOut))) { state = 1; Log("options window: ready: Settings > Display > Afterglow options, or F10 in play"); }
 }
 enum { kNowhere, kMainMenu, kPauseMenu, kPlay };
@@ -368,7 +369,7 @@ static void Give(const game::RendererData* rd)
     }
     cx->CopySubresourceRegion(bb.Get(), 0, (UINT)X, (UINT)Y, 0, tex.Get(), 0, nullptr);
     if (!arrow) return; static UINT mark[kTipW * kTipH]; static UINT64 wide[kTipW * kTipH]; const int ax = (int)mx, ay = (int)my, w = ax + kTipW > W ? W - ax : (int)kTipW, h = ay + kTipH > H ? H - ay : (int)kTipH; if (w < 1 || h < 1) return;
-    for (int y = 0; y < kTipH; ++y) for (int x = 0; x < kTipW; ++x) { bool edge; const bool in = InArrow(x, y, &edge); mark[y * kTipW + x] = in ? (edge ? 0x000000u : 0xf0f5f0u) : x < w && y < h ? px[(size_t)(ay + y) * W + ax + x] & 0xffffffu : 0u; }
+    for (int y = 0; y < kTipH; ++y) for (int x = 0; x < kTipW; ++x) { bool edge; const bool in = InArrow(x, y, &edge); mark[y * kTipW + x] = in ? (edge ? 0x000000u : 0xf0f5f0) : x < w && y < h ? px[(size_t)(ay + y) * W + ax + x] & 0xffffffu : 0u; }
     Convert(kind, mark, kTipW * kTipH, wide); cx->UpdateSubresource(tip.Get(), 0, nullptr, wide, kTipW * bytes, 0); const D3D11_BOX part = { 0, 0, 0, (UINT)w, (UINT)h, 1 }; cx->CopySubresourceRegion(bb.Get(), 0, (UINT)(X + ax), (UINT)(Y + ay), 0, tip.Get(), 0, &part);
 }
 static void Frame(const game::RendererData* rd)   // every frame of the main thread, over the finished picture and the frame counter

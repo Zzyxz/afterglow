@@ -1,4 +1,4 @@
-// The game keeps its draws as a list of commands and turns each into nine or more Direct3D 11 calls (0x141d13a10). In native Direct3D 12 mode
+// The game keeps its draws as a list of commands and turns each into nine or more Direct3D 11 calls (AT(0x141d13a10)). In native Direct3D 12 mode
 // the renderer module takes one packet for each instead (rhi/native/f4geo.h), and leaves the context as those calls would have left it.
 // Included by patches.cpp. The offsets are those of the game's command list.
 #include "../rhi/native/f4geo.h"
@@ -20,8 +20,8 @@ static char* Ready(char* b, void* context)
 {
     if (!b) return b;
     void* creator = At<void*>(Renderer(), 8); volatile unsigned& requests = At<volatile unsigned>(b, 0x44);
-    if (requests) Fn<void(void*, void*, int)>(0x141d48fb0)(creator, b, 0);
-    while (At<volatile bool>(b, 0x4e)) Fn<void(void*, void*)>(0x141d49f40)(creator, context);
+    if (requests) Fn<void(void*, void*, int)>(AT(0x141d48fb0))(creator, b, 0);
+    while (At<volatile bool>(b, 0x4e)) Fn<void(void*, void*)>(AT(0x141d49f40))(creator, context);
     if (requests) Wait(At<char*>(b, 0x28));
     return b;
 }
@@ -30,7 +30,7 @@ static void* View(const BufferUse& u, void* context)
     if (u.view == 1) return At<void*>(Ready(u.buffer, context), 0x18);
     if (u.view) return nullptr;
     volatile unsigned& requests = At<volatile unsigned>(u.buffer, 0x30);                      // a structured buffer
-    if (requests) Fn<void(void*, void*, int)>(0x141d48fb0)(At<void*>(Renderer(), 8), u.buffer, 1);
+    if (requests) Fn<void(void*, void*, int)>(AT(0x141d48fb0))(At<void*>(Renderer(), 8), u.buffer, 1);
     if (requests) Wait(At<char*>(u.buffer, 0x28));
     return At<void*>(u.buffer, 8);
 }
@@ -61,16 +61,16 @@ static void One(Run& r, Command& k)
     if (s.blend != r.blend) { r.blend = s.blend; p.blend = (decltype(p.blend))s.blend; p.set |= F4GEO_SET_BLEND; }
     if (k.raster != r.raster) {
         r.raster = k.raster; p.set |= F4GEO_SET_RASTER;
-        p.raster = (decltype(p.raster))(&G<void*>(0x14609c8c0))[((At<int>(r.state, 0xb8) * 3 + k.raster) * 9 + At<int>(r.state, 0xc0)) * 2 + At<int>(r.state, 0xc4)];
+        p.raster = (decltype(p.raster))(&G<void*>(AT(0x14609c8c0)))[((At<int>(r.state, 0xb8) * 3 + k.raster) * 9 + At<int>(r.state, 0xc0)) * 2 + At<int>(r.state, 0xc4)];
     }
     if (k.depth != r.depth || k.stencil != r.stencil) {
         r.depth = k.depth; r.stencil = k.stencil; p.stencilRef = k.stencil; p.set |= F4GEO_SET_DEPTH;
-        p.depthStencil = (decltype(p.depthStencil))(&G<void*>(0x14609bfb0))[At<int>(r.state, 0xa8) * 39 + k.depth];
+        p.depthStencil = (decltype(p.depthStencil))(&G<void*>(AT(0x14609bfb0)))[At<int>(r.state, 0xa8) * 39 + k.depth];
     }
     if (char* d = k.dynamic) {   // a shape the processor writes each frame: positions from a buffer of the frame, the rest from its own
-        At<unsigned>(d, 0x174) = G<unsigned>(0x146541f88); char* shape = At<char*>(d, 0x148); char* frame = d + 0x1a0; const unsigned bytes = At<unsigned>(d, 0x170);
-        void* to = Fn<void*(void*, void*, void*, void*, unsigned)>(0x141d0c960)(&G<char>(0x1461e0900), d, shape, frame, 0);
-        memcpy(to, Fn<const void*(void*)>(0x141bc3460)(d), bytes); Fn<void(void*)>(0x141bc3490)(d);
+        At<unsigned>(d, 0x174) = G<unsigned>(AT(0x146541f88)); char* shape = At<char*>(d, 0x148); char* frame = d + 0x1a0; const unsigned bytes = At<unsigned>(d, 0x170);
+        void* to = Fn<void*(void*, void*, void*, void*, unsigned)>(AT(0x141d0c960))(&G<char>(AT(0x1461e0900)), d, shape, frame, 0);
+        memcpy(to, Fn<const void*(void*)>(AT(0x141bc3460))(d), bytes); Fn<void(void*)>(AT(0x141bc3490))(d);
         void* moving = At<void*>(frame, 0); (*(void (***)(void*, void*, unsigned))r.context)[0x78 / 8](r.context, moving, 0);   // Unmap
         char* fixed = Ready(At<char*>(shape, 8), r.context); const uint64_t layout = At<uint64_t>(shape, 0);
         p.vb0 = At<decltype(p.vb0)>(fixed, 0); p.vbStride0 = (unsigned)(layout << 2) & 0x3c; p.vbOffset0 = At<unsigned>(fixed, 0x48);
@@ -86,13 +86,14 @@ static void One(Run& r, Command& k)
 }
 }   // namespace packets
 
-MID(DrawCommands)   // before the game's loop. rsi: the renderer's state; r15: the first command
+static const float kBlendFactor[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+MID(DrawCommands)   // before the game's loop. rsi: the renderer's state; r15: the first command (1.11.240: r15 and rsi)
 {
-    using namespace packets; char* tls = (char*)GameTls(); char* state = (char*)c.rsi;
-    Run r = { state, At<void*>(tls, 0xb18), At<char*>(tls, 0xb20), c.sp<void*>(0x38) != nullptr, c.sp<void*>(0x50) != nullptr, At<bool>(state, 0x2a), At<int>(state, 0xbc), At<int>(state, 0xac), At<unsigned>(state, 0xb4), nullptr, nullptr };
-    F4GeoRun run; run.version = 1; run.indexed = r.indexed ? 1 : 0; run.context = (decltype(run.context))r.context; run.blendFactor = &G<float>(0x142e36080);
+    using namespace packets; char* tls = (char*)GameTls(); char* state = (char*)VER(c.rsi, c.r15);
+    Run r = { state, At<void*>(tls, 0xb18), At<char*>(tls, 0xb20), c.sp<void*>(0x38) != nullptr, c.sp<void*>(VER(0x50, 0x48)) != nullptr, At<bool>(state, 0x2a), At<int>(state, 0xbc), At<int>(state, 0xac), At<unsigned>(state, 0xb4), nullptr, nullptr };
+    F4GeoRun run; run.version = 1; run.indexed = r.indexed ? 1 : 0; run.context = (decltype(run.context))r.context; run.blendFactor = kBlendFactor;
     if (!F4RHI_GeoBegin(&run)) return;                                                         // not in this mode: the game's own loop
-    Command** list = c.bp<Command**>(0xa8); for (Command* k = *list; k; k = *++list) { _mm_prefetch((const char*)list[1], _MM_HINT_T0); One(r, *k); }
+    Command** list = c.bp<Command**>(VER(0xa8, 0xb8)); for (Command* k = *list; k; k = *++list) { _mm_prefetch((const char*)list[1], _MM_HINT_T0); One(r, *k); }
     F4RHI_GeoEnd();
-    c.bp<int>(0xb0) = r.raster; c.bp<int>(0xb8) = r.depth; c.sp<unsigned>(0x30) = r.stencil; c.r15 = 0; c.Goto(0x141d143a3);   // where the loop ends
+    c.bp<int>(VER(0xb0, 0xc0)) = r.raster; c.bp<int>(VER(0xb8, 0xc8)) = r.depth; c.sp<unsigned>(0x30) = r.stencil; VER(c.r15, c.rsi) = 0; c.Goto(AT(0x141d143a3));   // where the loop ends
 }
