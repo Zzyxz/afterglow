@@ -28,7 +28,7 @@ An ongoing modernisation of Fallout 4 (PC): ray-traced lighting, frame generatio
 
 </div>
 
-<p align="center"><a href="https://github.com/local-ai-demon/afterglow/releases/tag/v0.4.0">What is new in 0.4.0</a> &nbsp;·&nbsp; <a href="https://www.nexusmods.com/fallout4/mods/113483">Nexus Mods</a><br><sub>Tested on one Linux PC with an AMD card so far. DLSS has not been run on an NVIDIA card yet.</sub></p>
+<p align="center"><a href="https://github.com/local-ai-demon/afterglow/releases/tag/v0.4.0">What is new in 0.4.0</a> &nbsp;·&nbsp; <a href="https://www.nexusmods.com/fallout4/mods/113483">Nexus Mods</a><br><sub>Tested on a Linux PC with an AMD card, and v0.3.0 on a Windows laptop with an NVIDIA card. DLSS works there (RTX 3070 Ti).</sub></p>
 
 <p align="center">
 <a href="#side-by-side"><b>Comparison</b></a> &nbsp;·&nbsp;
@@ -120,8 +120,8 @@ What Afterglow adds so far:
 - [ ] 4K textures
 
 > [!WARNING]
-> **Tested on one machine only:** Radeon RX 7900 XTX, Linux with Proton. The NVIDIA and Intel paths have not been run on
-> those cards.
+> **Tested on two machines:** Radeon RX 7900 XTX, Linux with Proton; and, with v0.3.0, GeForce RTX 3070 Ti Laptop, Windows 11,
+> where DLSS and Ray Reconstruction work. Not run on Intel cards yet.
 
 > [!NOTE]
 > The rest of this page comes from the base project; its frame rates were measured before Afterglow's changes.
