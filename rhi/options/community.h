@@ -61,7 +61,7 @@ inline void Start(const char* folder)
     char path[MAX_PATH + 64]; sprintf_s(path, "%sFO4CommunityShaders\\FO4CommunityShaders.toml", folder);
     HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr); if (f == INVALID_HANDLE_VALUE) { NoPlan(); return; }   // (never started yet: every feature is off)
     const DWORD size = GetFileSize(f, nullptr); char* text = size && size < 4u << 20 ? (char*)malloc(size + 1) : nullptr; DWORD got = 0;
-    if (text && !ReadFile(f, text, size, &got, nullptr)) got = 0; CloseHandle(f); if (!text) return; text[got] = 0;
+    if (text && !ReadFile(f, text, size, &got, nullptr)) got = 0; CloseHandle(f); if (!text) { NoPlan(); return; } text[got] = 0;
     char feature[64] = "", section[64] = "";
     for (char *line = text, *next; line; line = next) {
         next = strchr(line, '\n'); if (next) *next++ = 0;
