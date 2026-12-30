@@ -440,7 +440,7 @@ inline bool Context::PrepareDraw(bool indexed, bool packets)
         const D3D12_GPU_VIRTUAL_ADDRESS a = indexed && !packets && ib && dev->tintFor && dev->tintOn.load(std::memory_order_relaxed) && stage[kPS].shader && stage[kPS].shader->tint && CutHere() ? dev->tintFor(static_cast<ID3D11Buffer*>(ib), ibOffset + (UINT64)drawStart * (ibFormat == DXGI_FORMAT_R32_UINT ? 4 : 2)) : 0;
         if (!a != !tintHere) dirtyPipeline = true; tintHere = a; if (a) list->SetGraphicsRootConstantBufferView(kRootTint, a);
     }
-    if (stage[kPS].shader && stage[kPS].shader->exposes && dev->onExposure && !deferred) dev->onExposure();
+    if (stage[kPS].shader && stage[kPS].shader->exposes && !deferred) { if (dev->onTone) dev->onTone(); if (dev->onExposure) dev->onExposure(); }
     static const Stage order[5] = { kVS, kPS, kHS, kDS, kGS };
     {
         // Every resource this draw touches, in the state it needs. All of them when a resource has changed state since

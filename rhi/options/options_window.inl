@@ -77,6 +77,8 @@ static const Place kPlaces[] = {
     { "F4RHI_FOV_HANDS",          5, "Field of view", "", "Not measured." },
     { "F4RHI_CLASSIC",            5, "Camera", "", "Depends on how much of the city is in view." },
     { "F4RHI_HDR",                5, "Colour", "", "None seen." },
+    { "F4RHI_HDR_PAPERWHITE",     5, "Colour", "F4RHI_HDR", "Free." },
+    { "F4RHI_HDR_PEAK",           5, "Colour", "F4RHI_HDR", "Free." },
     { "F4RHI_HDR_COLOUR",         5, "Colour", "F4RHI_HDR", "Free." },
     { "F4RHI_FAR_COLOUR",         5, "Colour", "F4RHI_GGX", "Free." },
     { "F4RHI_PIPBOYSCALE",        5, "Repairs while upscaling is on", "F4RHI_DLSS", "Saves time while the Pip-Boy is open." },

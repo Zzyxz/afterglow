@@ -44,8 +44,8 @@ static struct DlssHdr {
 
 static bool DlssHdrAsked()
 {
-#ifdef F4HDR_OFF
-    return false;   // needs the replaced tone map (HdrOutPlain)
+#ifndef F4DLSS_HDR
+    return false;   // it needs a tone map that writes nothing below 0, and the game's is not replaced any more (hdr/hdr_out.inl)
 #endif
     if (g_hdr.asked < 0) { g_hdr.asked = EnvIs("F4RHI_DLSS_HDR", "1") ? 1 : 0; g_hdr.readAt = g_presentIndex;
         if (g_hdr.asked && g.mode != 3) { g_hdr.asked = 0; Log("DLSS before post-processing (F4RHI_DLSS_HDR): native mode only; DLSS stays in the anti-aliasing slot"); } }
@@ -279,7 +279,7 @@ extern "C" __declspec(dllexport) int __cdecl F4RHI_DlssHdr(int stage, void* rend
     }
     if (stage == 2) {
         const char* exe = reinterpret_cast<const char*>(GetModuleHandleA(nullptr)); const IMAGE_NT_HEADERS* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(exe + reinterpret_cast<const IMAGE_DOS_HEADER*>(exe)->e_lfanew);   // (not the game: rhi\dlss\test)
-        if (GameKnown() && !*reinterpret_cast<const int*>(exe + RVA(0x6723268))) FgTakeHudless();   // the effects wrote the back buffer (target 0); the 3D interface is drawn over it next
+        if (GameKnown() && !*reinterpret_cast<const int*>(exe + RVA(0x6723268))) { HdrOutLift(fg.layerChain ? fg.layerChain : g_hdrChain, offsets); FgTakeHudless(); }   // the effects wrote the back buffer (target 0); the 3D interface is drawn over it next
         if (!g_hdr.saved) { if (MenuScaleEnd(rendererData, mgr) || PostScaleRestore(mgr)) return 1; MenuScaleOutput(rendererData, mgr); return 0; }   // F4RHI_POSTSCALE (dlss/menu_scale.inl): the effects after DLSS were drawn at ratio 1
         if (g_hdr.open) { DlssHdrClose();   // target 1 as the effects left it, for who reads it later (the pause menu blurs it)
             const game::RendererData* rd = static_cast<const game::RendererData*>(rendererData); const UINT s = reinterpret_cast<const UINT*>(mgr + game::kRenderTargetIds)[game::RT_MAIN];

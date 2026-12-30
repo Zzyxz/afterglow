@@ -4847,7 +4847,7 @@ static void FogTick()   // once a frame
     if (n != g_fogFar) { g_fogFar = n; Log("distance fog (F4RHI_FOG_FAR): %.2f of the game's", n); }
 }
 // Two values the replacement shaders read from the layer's own constants (pixel shader b11), both live:
-// F4RHI_HDR_COLOUR (0 to 100, 100): how far a highlight keeps the hue and saturation of the game's own picture (kHdrTonemap).
+// F4RHI_HDR_COLOUR (0 to 100, 100): how far a highlight keeps the hue and saturation of the game's own picture (kHdrLift).
 // F4RHI_FAR_COLOUR (0.5 to 1.5, 1.25; 1: the game's): saturation of sunlit surfaces from 7,000 units on (df_light.hlsl).
 // F4RHI_GI_COLOUR (0 to 100, live as well, in the ray passes' own constants): how much of its colour a surface gives the light it throws back, and how much bounced sunlight keeps of the sun's own colour against the ambient's (rt_gi.hlsl, Thrown, SunTint).
 // F4RHI_DLSS_RR_HUE (0 to 100, live): Ray Reconstruction averages light in the surface's own colour (rr_guides.hlsl, ToLinear).
@@ -8200,7 +8200,7 @@ __declspec(dllexport) HRESULT __stdcall F4RHI_CreateDeviceAndSwapChain(IDXGIAdap
         g.list->Close();
         { D3D12_FEATURE_DATA_D3D12_OPTIONS5 o5 = {}; if (SUCCEEDED(g.device12->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &o5, sizeof o5))) Log("raytracing tier: %d (11 = DXR 1.1, inline ray tracing)", (int)o5.RaytracingTier); } Log("mode: native Direct3D 12 (the game's Direct3D 11 calls carried out by rhi/native)");
         if (desc && (!EnvIs("F4RHI_DLSS", "0") || FgAsked())) { ProbeDlss(*device, desc->BufferDesc.Width, desc->BufferDesc.Height); if (EnvIs("F4RHI_DLSS", "0")) g_dlss = 0; else ChooseUpscaler(desc->BufferDesc.Width, desc->BufferDesc.Height); DlssMipBias(); }   // NGX on the Direct3D 12 device (frame generation needs it too; Super Resolution stays off with F4RHI_DLSS=0)
-        g_hdrChain = *swapChain; HdrOutAfter(*swapChain, *device); HdrOutPlain(*device);   // F4RHI_HDR: before frame generation reads the swap chain's format
+        g_hdrChain = *swapChain; HdrOutAfter(*swapChain, *device);   // F4RHI_HDR: before frame generation reads the swap chain's format
         FgInit(*swapChain, desc ? desc->OutputWindow : nullptr);   // F4RHI_FG: nothing unless set
         ReflexInit(desc ? desc->OutputWindow : nullptr);           // F4RHI_REFLEX: nothing unless set
         ComPtr<IDXGISwapChain> own; own.Attach(*swapChain); *swapChain = new ProxySwapChain(own);

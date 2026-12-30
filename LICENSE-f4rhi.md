@@ -45,13 +45,13 @@ Read this before relying on the licence above. It says what that licence does no
    files around them are not ours to license.
 
 3. **The replacement shaders stand on the same footing.** `rhi\lighting\df_light.hlsl`, `df_composite.hlsl`,
-   `df_shadow.hlsl`, `df_tiled.hlsl` and the tone-map shaders in `rhi\hdr\hdr_shaders.h` were written by hand from the
+   `df_shadow.hlsl` and `df_tiled.hlsl` were written by hand from the
    arithmetic of specific shaders of the game, so that they can take those shaders' places and give the same picture
    where they are meant to. The tables `rhi\lighting\ggx_originals.tsv`, `variants.tsv`, `composite_variants.tsv` and
    `devtools\shaders\names\*.json` hold identifiers, hashes, sizes and constant names of the game's shaders. None of
    these files contains the game's shader bytecode or decompiler output. To the extent they describe the game's
-   shaders, paragraph 2 applies to them as it does to `src\`. None of them is in the plugin `Afterglow.dll`
-   (it is built with `F4HDR_OFF`); nothing of `src\` is compiled into it.
+   shaders, paragraph 2 applies to them as it does to `src\`. None of them is in the plugin `Afterglow.dll`;
+   nothing of `src\` is compiled into it.
 
 4. **Nothing of the game is included, and nothing third-party.** This tree holds no game file, no executable, no
    shader bytecode, and no file of any SDK. To build or run anything, the reader must obtain under their own

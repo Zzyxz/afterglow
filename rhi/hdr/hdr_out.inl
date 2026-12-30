@@ -11,22 +11,22 @@
 //   F4RHI_HDR_PAPERWHITE=<nits>    what the game's white (1.0 after its tone map) is shown at. Default 200.
 //   F4RHI_HDR_PEAK=<nits>          the display's peak instead of the one it reports.
 //   F4RHI_HDR_UI=<nits>            white of menus, HUD, Pip-Boy screen text, subtitles. Default: paper white.
-//   F4RHI_HDR_SHOULDER=<0.05..0.95>  the output level (linear, 1 = paper white) up to which the game's tone curve is
-//                          kept as it is. Default 0.5.
+//   F4RHI_HDR_SHOULDER=<0.2..0.9>  the brightness (linear, 1 = paper white) from which on highlights are raised. Default 0.5.
+//   F4RHI_HDR_COLOUR=<0..100>      how much of the game's own hue a raised highlight keeps (default 100); the rest is the scene's.
 //   F4RHI_HDR_GAMUT=<0..1>         0 (default): BT.709 colours are shown as they are. Above: that share of the colour is
 //                          read as BT.2020 (more saturated; not what the game's artists saw).
 //   F4RHI_HDR_GAMMA=srgb           the 8-bit signal is decoded with the sRGB curve instead of a 2.2 power (default 2.2:
 //                          what an SDR display does with it; srgb: what Windows does with an SDR window on an HDR desktop).
-//   F4RHI_HDR_TONEMAP=0            the game's tone map and colour tables stay as they are: the SDR picture in the HDR signal.
+//   F4RHI_HDR_TONEMAP=0            highlights are not raised: the SDR picture in the HDR signal.
 //   F4RHI_HDR_DEBUG=<n>            1 luminance in steps (legend in the doc), 2 grey picture with everything over paper
 //                          white orange and everything at the display's peak magenta, 3 the interface only, 4 the picture
-//                          with nothing above white. "hdrdebug N" in the F4RHI_CONSOLE list changes it.
+//                          with nothing above white, 5 how much is raised (red). "hdrdebug N" in the F4RHI_CONSOLE list changes it.
 //   F4RHI_HDR_UICLAMP=0            the menus' drawing is not held to interface white (default 1: an additive HUD element over a
 //                          bright background ends at white, as in the 8-bit picture; costs a copy of the back buffer a frame).
 //   F4RHI_HDR_SHOTFLOAT=1          screenshots (f4rhi_shots) also save NAME_nn.pfm: linear BT.709 in nits, 32-bit floats.
 #include "hdr/hdr_math.h"
 #include "hdr/hdr_shaders.h"
-#include "hdr/hdr_hook.h"      // g_hdrHook, HdrHookInstall: the replacement at ID3D11Device::CreatePixelShader (apart for rhi\hdr\test\chain_test.cpp)
+#include "hdr/hdr_hook.h"      // g_hdrHook, HdrHookInstall: finds the game's tone map at ID3D11Device::CreatePixelShader
 #include "native/n11_hdr.h"
 extern "C" void N11_SetHdr(int want, void (*encode)(ID3D11Texture2D*, ID3D11Texture2D*));
 extern "C" int N11_HdrInfo(IDXGISwapChain* layer, N11HdrInfo* out);
@@ -36,7 +36,8 @@ static struct HdrOut {
     double paper = 200, ui = 200, peak = 1000, shoulder = 0.5, gamut = 0; std::atomic<int> view{ 0 };
     N11HdrInfo info = {};
     bool tried = false, ready = false; unsigned long long presents = 0, failed = 0;
-    ComPtr<ID3D11VertexShader> vs; ComPtr<ID3D11PixelShader> ps; ComPtr<ID3D11Buffer> args;
+    ComPtr<ID3D11VertexShader> vs; ComPtr<ID3D11PixelShader> ps, liftPs; ComPtr<ID3D11Buffer> args, liftArgs, eye; ComPtr<ID3D11VertexShader> liftVs; ComPtr<ID3D11SamplerState> smooth;
+    ComPtr<ID3D11Texture2D> scene, light, plain; ComPtr<ID3D11ShaderResourceView> sceneSrv, lightSrv; UINT sceneW = 0, sceneH = 0; UINT64 sceneAt = ~0ull, liftAt = ~0ull; unsigned long long lifted = 0, without = 0; double keep = 1; bool toneBad = false;
     ComPtr<ID3D11RasterizerState> raster; ComPtr<ID3D11DepthStencilState> noDepth; ComPtr<ID3D11BlendState> noBlend;
     ComPtr<ID3D11Texture2D> before, hudEncoded, shot8; UINT64 beforeAt = ~0ull;
 } g_out;
@@ -50,38 +51,23 @@ static void HdrOutBefore()
     char e[32] = ""; f4opt::Env("F4RHI_HDR", e, sizeof e);
     g_out.want = !_stricmp(e, "1") || !_stricmp(e, "hdr10") ? 1 : !_stricmp(e, "scrgb") ? 2 : !_stricmp(e, "force") ? 5 : !_stricmp(e, "forcescrgb") ? 6 : 0;
     if (g_out.want && EnvIs("F4RHI_HDR_PRETEND", "sdr")) g_out.want |= 8;   // tests: the display is taken as SDR
-#ifdef F4HDR_OFF
-    if (g_out.want) Log("HDR output: not part of this build; the normal picture"); g_out.want = 0;
-#endif
     N11_SetHdr(g_out.want, nullptr);   // the pass is named once the swap chain has turned out to be HDR
 }
 
 static void HdrOutPresent(ID3D11Texture2D* back, ID3D11Texture2D* encoded);
-// The replacements of the game's two tone maps and its colour tables, compiled for these numbers and put in the game's way. P: the display's peak over paper white.
-static void HdrOutShaders(ID3D11Device* device, double P, double sceneLevel)
+static void HdrOutTone();
+extern "C" void N11_SetToneMap(void (*before)());
+// The numbers that may change while the game runs, once more.
+static double HdrOutNumber(const char* name, double otherwise, double least, double most) { char e[32]; double v = f4opt::Env(name, e, sizeof e) && atof(e) > 0 ? atof(e) : otherwise; return v < least ? least : v > most ? most : v; }
+static void HdrOutRead()
 {
-    int made = 0;
-    for (int i = 0; i < 3; ++i) {
-        D3D_SHADER_MACRO m[7]; HdrMacroText t; HdrMacros(m, &t, P, g_out.shoulder, sceneLevel, i == 1, P > 1.0001, true); ComPtr<ID3DBlob> err;
-        const char* src = i == 2 ? kHdrLut : kHdrTonemap; const size_t len = i == 2 ? sizeof kHdrLut - 1 : sizeof kHdrTonemap - 1;
-        HRESULT hr = D3DCompile(src, len, kHdrGameShaders[i].name, m, nullptr, "main", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &g_hdrHook.blob[i], &err);
-        if (FAILED(hr)) { g_hdrHook.blob[i].Reset(); Log("HDR output: the replacement of %s does not compile (0x%08lx): %s", kHdrGameShaders[i].name, hr, err ? (const char*)err->GetBufferPointer() : ""); } else ++made;
-    }
-    g_hdrHook.say = Log; if (g.mode == 3) g_hdrHook.made = N11_MarkExposure; const bool hooked = made && HdrHookInstall(device);   // (once for the device's class; chains with the GGX hook on the same entry: hdr_hook.h)
-    if (hooked) for (int i = 0; i < 3; ++i) if (g_hdrHook.blob[i]) N11_PsoAlias(kHdrGameShaders[i].hash, g_hdrHook.blob[i]->GetBufferPointer(), g_hdrHook.blob[i]->GetBufferSize());   // F4RHI_PSOPLAN: the plan names the game's three shaders; it then means these (as the GGX set, GgxStart)
-    Log("HDR output: %d of 3 replacement shaders compiled (peak %.3f x paper white, scene level %.4f of the interface's)%s", made, P, sceneLevel, hooked ? "; they take the place of the game's when it creates them" : "; the device could not be hooked: the game's tone map stays");
+    const double paper = g_out.paper, ui = g_out.ui, peak = g_out.peak; char e[32];
+    g_out.paper = HdrOutNumber("F4RHI_HDR_PAPERWHITE", 200, 40, 1000); g_out.ui = HdrOutNumber("F4RHI_HDR_UI", g_out.paper, 40, 1000);
+    const double reported = g_out.info.maxNits >= 100 && g_out.info.maxNits <= 10000 ? g_out.info.maxNits : 1000;
+    g_out.peak = HdrOutNumber("F4RHI_HDR_PEAK", reported, g_out.paper, 10000); g_out.keep = f4opt::Env("F4RHI_HDR_COLOUR", e, sizeof e) ? atof(e) / 100 : 1;
+    if (g_out.on && (paper != g_out.paper || ui != g_out.ui || peak != g_out.peak)) Log("HDR output: paper white %.0f nits, interface white %.0f nits, peak %.0f nits", g_out.paper, g_out.ui, g_out.peak);
 }
-// Without HDR output, but with DLSS before the tone map asked for (F4RHI_DLSS_HDR): the same three with the game's own arithmetic, only that they write nothing below 0 (hdr_shaders.h, HDR_POSITIVE).
-static void HdrOutPlain(ID3D11Device* device)
-{
-#ifdef F4HDR_OFF
-    return;
-#endif
-    if (!device || g.mode != 3 || g_hdrHook.realCreate || !EnvIs("F4RHI_DLSS_HDR", "1")) return;
-    Log("HDR output: not on; for F4RHI_DLSS_HDR the game's tone map and colour tables are replaced by the same arithmetic without negative values");
-    HdrOutShaders(device, 1.0, 1.0);
-}
-// After them: what the display said, what the swap chain became, and the replacement shaders.
+// After it: what the display said and what the swap chain became.
 static void HdrOutAfter(IDXGISwapChain* layerChain, ID3D11Device* device)
 {
     if (g_out.want <= 0 || !layerChain || !device) return;
@@ -89,21 +75,17 @@ static void HdrOutAfter(IDXGISwapChain* layerChain, ID3D11Device* device)
     if (n.outputFound) Log("HDR output: the display %ls reports colour space %d (%s), %d bits a colour, luminance %.3f to %.0f nits, %.0f nits full frame", n.device, n.colorSpace, n.colorSpace == 12 ? "HDR10: HDR is active" : n.colorSpace == 0 ? "sRGB: HDR is not active" : "neither sRGB nor HDR10", n.bitsPerColor, n.minNits, n.maxNits, n.maxFullFrameNits);
     else Log("HDR output: the display the window is on was not found among the adapters' outputs");
     if (!mode) { Log("HDR output: off: %s. The game runs as without F4RHI_HDR (swap chain format %u). Windows' own setting is not touched: switch HDR on there (Settings, System, Display) and start the game again", n.outputFound && n.colorSpace == 12 ? "the system refused the HDR swap chain (see the line above)" : "HDR is not active on this display", n.format); return; }
-    char e[32]; auto num = [&e](const char* name, double otherwise) { return f4opt::Env(name, e, sizeof e) && atof(e) > 0 ? atof(e) : otherwise; };
-    g_out.paper = num("F4RHI_HDR_PAPERWHITE", 200); if (g_out.paper < 40) g_out.paper = 40; if (g_out.paper > 1000) g_out.paper = 1000;
-    g_out.ui = num("F4RHI_HDR_UI", g_out.paper); if (g_out.ui < 40) g_out.ui = 40; if (g_out.ui > 1000) g_out.ui = 1000;
-    const double reported = n.maxNits >= 100 && n.maxNits <= 10000 ? n.maxNits : 0; const bool named = f4opt::Env("F4RHI_HDR_PEAK", e, sizeof e) && atof(e) > 0;
-    g_out.peak = named ? atof(e) : reported ? reported : 1000; if (g_out.peak < g_out.paper) g_out.peak = g_out.paper; if (g_out.peak > 10000) g_out.peak = 10000;
-    g_out.shoulder = num("F4RHI_HDR_SHOULDER", 0.5); if (g_out.shoulder < 0.05) g_out.shoulder = 0.05; if (g_out.shoulder > 0.95) g_out.shoulder = 0.95;
+    char e[32]; HdrOutRead(); const bool named = f4opt::Env("F4RHI_HDR_PEAK", e, sizeof e) && atof(e) > 0, reported = n.maxNits >= 100 && n.maxNits <= 10000;
+    g_out.shoulder = HdrOutNumber("F4RHI_HDR_SHOULDER", 0.5, 0.2, 0.9);
     g_out.gamut = GetEnvironmentVariableA("F4RHI_HDR_GAMUT", e, sizeof e) ? atof(e) : 0; if (g_out.gamut < 0) g_out.gamut = 0; if (g_out.gamut > 1) g_out.gamut = 1;
     g_out.srgb = EnvIs("F4RHI_HDR_GAMMA", "srgb"); g_out.tonemap = !EnvIs("F4RHI_HDR_TONEMAP", "0"); g_out.shotFloat = EnvIs("F4RHI_HDR_SHOTFLOAT", "1"); g_out.uiClamp = !EnvIs("F4RHI_HDR_UICLAMP", "0");
     g_out.view = GetEnvironmentVariableA("F4RHI_HDR_DEBUG", e, sizeof e) ? atoi(e) : 0;
     g_out.mode = mode; g_out.on = true; N11_SetHdr(g_out.want, HdrOutPresent);
-    Log("HDR output: on, %s (swap chain format %u)%s; paper white %.0f nits, interface white %.0f nits, peak %.0f nits (%s), the game's curve kept up to %.2f, gamut expansion %.2f, 8-bit signal decoded as %s, menus held to interface white %d, debug view %d",
+    Log("HDR output: on, %s (swap chain format %u)%s; paper white %.0f nits, interface white %.0f nits, peak %.0f nits (%s), highlights raised from %.2f of white on, gamut expansion %.2f, 8-bit signal decoded as %s, menus held to interface white %d, debug view %d",
         mode == 2 ? "scRGB" : "HDR10", n.format, n.forced ? ", forced although the display does not report HDR" : "", g_out.paper, g_out.ui, g_out.peak, named ? "F4RHI_HDR_PEAK" : reported ? "as the display reports" : "the display reports none: assumed",
         g_out.shoulder, g_out.gamut, g_out.srgb ? "sRGB" : "a 2.2 power", g_out.uiClamp ? 1 : 0, g_out.view.load());
-    if (!g_out.tonemap) { Log("HDR output: the game's tone map and colour tables are left as they are (F4RHI_HDR_TONEMAP=0): the SDR picture in the HDR signal"); return; }
-    HdrOutShaders(device, g_out.peak / g_out.paper, pow(g_out.paper / g_out.ui, 1.0 / 2.2));
+    if (!g_out.tonemap) { Log("HDR output: highlights are not raised (F4RHI_HDR_TONEMAP=0): the SDR picture in the HDR signal"); return; }
+    g_hdrHook.say = Log; g_hdrHook.mark = N11_MarkExposure; if (HdrHookInstall(device)) N11_SetToneMap(HdrOutTone); else Log("HDR output: the device could not be hooked: highlights are not raised");
 }
 
 static bool HdrOutReady()
@@ -113,6 +95,12 @@ static bool HdrOutReady()
     if (FAILED(hr = D3DCompile(kHdrEncode, sizeof kHdrEncode - 1, "hdrencode", nullptr, nullptr, "vs", "vs_5_0", 0, 0, &v, &err)) ||
         FAILED(hr = D3DCompile(kHdrEncode, sizeof kHdrEncode - 1, "hdrencode", nullptr, nullptr, "ps", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &p, &err))) {
         Log("HDR output: the encoding pass does not compile (0x%08lx): %s", hr, err ? (const char*)err->GetBufferPointer() : ""); return false; }
+    ComPtr<ID3DBlob> lv, lp; if (FAILED(hr = D3DCompile(kHdrLift, sizeof kHdrLift - 1, "hdrlift", nullptr, nullptr, "vs", "vs_5_0", 0, 0, &lv, &err)) || FAILED(hr = D3DCompile(kHdrLift, sizeof kHdrLift - 1, "hdrlift", nullptr, nullptr, "ps", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &lp, &err))) {
+        Log("HDR output: the highlight pass does not compile (0x%08lx): %s", hr, err ? (const char*)err->GetBufferPointer() : ""); return false; }
+    D3D11_BUFFER_DESC lb = {}; lb.ByteWidth = 48; lb.Usage = D3D11_USAGE_DYNAMIC; lb.BindFlags = D3D11_BIND_CONSTANT_BUFFER; lb.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE; D3D11_BUFFER_DESC eb = {}; eb.ByteWidth = 32; eb.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    D3D11_SAMPLER_DESC sm = {}; sm.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT; sm.AddressU = sm.AddressV = sm.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP; sm.MaxLOD = 0;
+    if (FAILED(hr = device->CreateVertexShader(lv->GetBufferPointer(), lv->GetBufferSize(), nullptr, &g_out.liftVs)) || FAILED(hr = device->CreatePixelShader(lp->GetBufferPointer(), lp->GetBufferSize(), nullptr, &g_out.liftPs)) || FAILED(hr = device->CreateBuffer(&lb, nullptr, &g_out.liftArgs)) ||
+        FAILED(hr = device->CreateBuffer(&eb, nullptr, &g_out.eye)) || FAILED(hr = device->CreateSamplerState(&sm, &g_out.smooth))) { Log("HDR output: objects of the highlight pass -> 0x%08lx", hr); return false; }
     D3D11_BUFFER_DESC bd = {}; bd.ByteWidth = 32; bd.Usage = D3D11_USAGE_DYNAMIC; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER; bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     D3D11_RASTERIZER_DESC r = {}; r.FillMode = D3D11_FILL_SOLID; r.CullMode = D3D11_CULL_NONE; r.DepthClipEnable = TRUE;
     D3D11_DEPTH_STENCIL_DESC d = {}; d.DepthEnable = FALSE; d.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO; d.DepthFunc = D3D11_COMPARISON_ALWAYS;
@@ -163,8 +151,49 @@ static void HdrOutPresent(ID3D11Texture2D* back, ID3D11Texture2D* encoded)
     ID3D11DeviceContext* c = g.context11.Get(); const int view = g_out.view.load();
     { ContextState11 saved(c);
       if (!HdrOutDraw(c, back, encoded, g_out.mode, view, g_out.beforeAt == g_presentIndex ? g_out.before.Get() : nullptr) && g_out.failed++ == 0) Log("HDR output: the encoding pass could not draw"); }
-    if (++g_out.presents % 6000 == 600) Log("HDR output: %llu presents encoded, %llu failed; replaced at creation: tone map %ld, tone map with fade %ld, colour tables %ld (refused %ld); debug view %d",
-        g_out.presents, g_out.failed, g_hdrHook.replaced[0].load(), g_hdrHook.replaced[1].load(), g_hdrHook.replaced[2].load(), g_hdrHook.refused.load(), view);
+    if (++g_out.presents % 6000 == 600) Log("HDR output: %llu presents encoded, %llu failed; highlights raised in %llu pictures, %llu had no scene; debug view %d",
+        g_out.presents, g_out.failed, g_out.lifted, g_out.without, view);
+}
+
+// From the layer, at the tone map's draw: the scene's light as the game's effects find it, the light the eye is used to and the settings of this place are kept.
+static void HdrOutTone()
+{
+    if (!g_out.on || g_out.toneBad || !HdrOutReady()) return; ID3D11DeviceContext* const c = g.context11.Get(); ID3D11Device* const dev = g.device11.Get();
+    ComPtr<ID3D11ShaderResourceView> v[3]; ComPtr<ID3D11Buffer> cb; ID3D11ShaderResourceView* raw[3] = {}; c->PSGetShaderResources(0, 3, raw); for (int i = 0; i < 3; ++i) v[i].Attach(raw[i]); c->PSGetConstantBuffers(2, 1, &cb); if (!v[1] || !v[2] || !cb) return;
+    // The scene and its glow are t1 and t0 in 1.10.163, t0 and t1 in 1.11.240: the scene is the wider one.
+    if (v[0]) { UINT wide[2] = {}; for (int i = 0; i < 2; ++i) { ComPtr<ID3D11Resource> r; v[i]->GetResource(&r); ComPtr<ID3D11Texture2D> x; if (SUCCEEDED(r.As(&x))) { D3D11_TEXTURE2D_DESC q; x->GetDesc(&q); wide[i] = q.Width; } } if (wide[0] > wide[1]) std::swap(v[0], v[1]); }
+    D3D11_BUFFER_DESC bd; cb->GetDesc(&bd); D3D11_VIEWPORT vp = {}; UINT n = 1; c->RSGetViewports(&n, &vp); if (bd.ByteWidth < 32 || !n || vp.Width < 16) return;
+    ComPtr<ID3D11Texture2D> t[2]; D3D11_TEXTURE2D_DESC d[2]; D3D11_SHADER_RESOURCE_VIEW_DESC sd[2]; UINT mip[2] = {};
+    for (int i = 0; i < 2; ++i) { ComPtr<ID3D11Resource> r; v[1 + i]->GetResource(&r); if (FAILED(r.As(&t[i]))) return; t[i]->GetDesc(&d[i]); v[1 + i]->GetDesc(&sd[i]); if (sd[i].ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D) return; mip[i] = sd[i].Texture2D.MostDetailedMip; }
+    UINT w = (UINT)(vp.Width + 0.5f), h = (UINT)(vp.Height + 0.5f); if (w > d[0].Width) w = d[0].Width; if (h > d[0].Height) h = d[0].Height;
+    D3D11_TEXTURE2D_DESC have = {}; if (g_out.scene) g_out.scene->GetDesc(&have);
+    if (!g_out.scene || have.Width != d[0].Width || have.Height != d[0].Height || have.Format != sd[0].Format) {
+        auto make = [&](ComPtr<ID3D11Texture2D>& x, ComPtr<ID3D11ShaderResourceView>& view, UINT mw, UINT mh, DXGI_FORMAT f) { D3D11_TEXTURE2D_DESC m = {}; m.Width = mw; m.Height = mh; m.MipLevels = m.ArraySize = m.SampleDesc.Count = 1; m.Format = f; m.BindFlags = D3D11_BIND_SHADER_RESOURCE; x.Reset(); view.Reset(); return SUCCEEDED(dev->CreateTexture2D(&m, nullptr, &x)) && SUCCEEDED(dev->CreateShaderResourceView(x.Get(), nullptr, &view)); };
+        if (!make(g_out.scene, g_out.sceneSrv, d[0].Width, d[0].Height, sd[0].Format) || !make(g_out.light, g_out.lightSrv, 1, 1, sd[1].Format)) { g_out.toneBad = true; Log("HDR output: no room for the scene's copy: highlights are not raised"); return; }
+        Log("HDR output: the scene before the tone map is %ux%u in a texture of %ux%u, format %d; the eye's light is %ux%u, format %d", w, h, d[0].Width, d[0].Height, (int)sd[0].Format, d[1].Width >> mip[1], d[1].Height >> mip[1], (int)sd[1].Format);
+    }
+    const D3D11_BOX all = { 0, 0, 0, w, h, 1 }, one = { (d[1].Width >> mip[1]) / 2, (d[1].Height >> mip[1]) / 2, 0, (d[1].Width >> mip[1]) / 2 + 1, (d[1].Height >> mip[1]) / 2 + 1, 1 }, rows = { 0, 0, 0, 32, 1, 1 };
+    c->CopySubresourceRegion(g_out.scene.Get(), 0, 0, 0, 0, t[0].Get(), mip[0], &all); c->CopySubresourceRegion(g_out.light.Get(), 0, 0, 0, 0, t[1].Get(), mip[1], &one); c->CopySubresourceRegion(g_out.eye.Get(), 0, 0, 0, 0, cb.Get(), 0, &rows);
+    g_out.sceneW = w; g_out.sceneH = h; g_out.sceneAt = g_presentIndex;
+}
+// From F4RHI_DlssHdr, stage 2: the game's effects have written the back buffer, the 3D interface and the menus follow. offsets: the frame's jitter in clip space.
+static void HdrOutLift(IDXGISwapChain* chain, const float* offsets)
+{
+    if (!g_out.on || !g_out.tonemap || g_out.liftAt == g_presentIndex || !chain || !HdrOutReady()) return; g_out.liftAt = g_presentIndex;
+    if (g_presentIndex % 16 == 0) HdrOutRead();
+    if (g_out.sceneAt != g_presentIndex) { ++g_out.without; return; }
+    ComPtr<ID3D11Texture2D> back; if (FAILED(chain->GetBuffer(0, IID_PPV_ARGS(&back))) || !back || !HdrOutTexture(g_out.plain, back.Get(), DXGI_FORMAT_R16G16B16A16_FLOAT)) return;
+    ID3D11DeviceContext* const c = g.context11.Get(); ID3D11Device* const dev = g.device11.Get(); D3D11_TEXTURE2D_DESC td; back->GetDesc(&td); ContextState11 saved(c); ID3D11RenderTargetView* noRt = nullptr; c->OMSetRenderTargets(1, &noRt, nullptr); c->CopyResource(g_out.plain.Get(), back.Get());
+    ComPtr<ID3D11ShaderResourceView> srv; ComPtr<ID3D11RenderTargetView> rtv; D3D11_MAPPED_SUBRESOURCE map; if (FAILED(dev->CreateShaderResourceView(g_out.plain.Get(), nullptr, &srv)) || FAILED(dev->CreateRenderTargetView(back.Get(), nullptr, &rtv)) || FAILED(c->Map(g_out.liftArgs.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &map))) return;
+    const float w = (float)g_out.sceneW, h = (float)g_out.sceneH; const bool jittered = offsets && (g_out.sceneW < td.Width || g_dlss);
+    const float a[12] = { w / td.Width, h / td.Height, jittered ? offsets[0] * 0.5f * w : 0, jittered ? -offsets[1] * 0.5f * h : 0, w - 0.5f, h - 0.5f, (float)(g_out.peak / g_out.paper), (float)(g_out.paper / g_out.ui),
+        (float)g_out.keep, (float)g_out.shoulder, (float)(g_presentIndex % 64), g_out.view.load() == 5 ? 1.0f : 0.0f }; memcpy(map.pData, a, sizeof a); c->Unmap(g_out.liftArgs.Get(), 0);
+    D3D11_VIEWPORT v = { 0, 0, (float)td.Width, (float)td.Height, 0, 1 }; D3D11_RECT sc = { 0, 0, (LONG)td.Width, (LONG)td.Height }; const float factor[4] = {};
+    ID3D11ShaderResourceView* in[3] = { srv.Get(), g_out.sceneSrv.Get(), g_out.lightSrv.Get() }; ID3D11ShaderResourceView* none[3] = {}; ID3D11RenderTargetView* target = rtv.Get(); ID3D11Buffer* cb[2] = { g_out.liftArgs.Get(), g_out.eye.Get() }; ID3D11SamplerState* sm = g_out.smooth.Get();
+    c->PSSetShaderResources(0, 3, none); c->OMSetRenderTargets(1, &target, nullptr); c->OMSetBlendState(g_out.noBlend.Get(), factor, 0xffffffff); c->OMSetDepthStencilState(g_out.noDepth.Get(), 0); c->RSSetState(g_out.raster.Get()); c->RSSetViewports(1, &v); c->RSSetScissorRects(1, &sc);
+    c->IASetInputLayout(nullptr); c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); c->VSSetShader(g_out.liftVs.Get(), nullptr, 0); c->PSSetShader(g_out.liftPs.Get(), nullptr, 0); c->GSSetShader(nullptr, nullptr, 0); c->HSSetShader(nullptr, nullptr, 0); c->DSSetShader(nullptr, nullptr, 0);
+    c->PSSetShaderResources(0, 3, in); c->PSSetConstantBuffers(0, 2, cb); c->PSSetSamplers(0, 1, &sm); c->Draw(3, 0); c->PSSetShaderResources(0, 3, none); c->OMSetRenderTargets(1, &noRt, nullptr);
+    if (g_out.lifted++ == 0) Log("HDR output: highlights are raised (jitter %.3f %.3f texels)", a[2], a[3]);
 }
 
 // From F4RHI_FgHudless (the game calls it just before the menus are drawn): the picture as it is now is kept, so that

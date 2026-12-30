@@ -1,134 +1,50 @@
-// HDR output: the shaders. docs\port\hdr_output.md.
-// Shared by rhi\hdr\hdr_out.inl (the DLL compiles them when the game starts) and rhi\hdr\test\hdr_test.cpp.
+// HDR output: the shaders (docs/port/hdr_output.md). All of them are our own; none of the game's is replaced.
 //
-// kHdrTonemap and kHdrLut take the place of three of the game's pixel shaders (HDRTonemapBlendCinematic,
-// HDRTonemapBlendCinematicFade, GammaCorrectLUT), which are recognised by the hash of their bytecode. They are written
-// from the arithmetic of those shaders (docs\port\hdr_output.md section 2) and bind what those bind: the same
-// constant rows, textures and samplers. kHdrEncode is the pass of our own at Present.
-//
-// Macros (HdrMacros): HDR_PEAK = display peak over paper white; HDR_SHOULDER = the output level up to which the game's
-// curve is kept; HDR_FADE = 1 for the variant with the fade row; HDR_SCENE = (paper white / interface white)^(1/2.2);
-// HDR_POSITIVE = 1: nothing below 0 is written. The contrast step takes dark pixels below it; the game's R11G11B10 target
-// has no sign and stores 0 there, a 16-bit float target (F4RHI_DLSS_HDR) would keep it for the blurs that follow.
+// kHdrLift runs once a frame, when the game's effects have finished their picture and before the 3D interface and the menus are drawn over it.
+// It has that picture (what an SDR display would show), the scene's light as it was before the game's tone map, and the light the eye is used
+// to. From those it works out how much brighter than white a place really is, and raises the picture there. Dark and middle tones, and the
+// colour the game (or a mod: weather, ENB-like tables, image spaces) gave the picture, stay.
+// kHdrEncode is the pass at Present: the picture with its interface into the swap chain's encoding.
 #pragma once
-#include <stdio.h>
 
-#ifdef F4HDR_OFF   // a build without HDR output: the two shaders written after the game's are not in it (LICENSE-f4rhi.md, paragraph 3)
-static const char kHdrTonemap[] = "", kHdrLut[] = "";
-#else
-static const char kHdrTonemap[] = R"f4hdr(
-#if HDR_FADE
-cbuffer Params : register(b2) { float4 P[6]; }
-#else
-cbuffer Params : register(b2) { float4 P[5]; }
-#endif
-// rows: 1 = exposure (x most, y least, z key value, w curve parameter E); 2 = x saturation, z contrast, w brightness;
-//       3 = tint colour and amount; 4 = zw bloom texture coordinate scale; 5 = fade colour and amount
-#if HDR_EXTEND
-cbuffer Colour : register(b11) { float4 colour; }   // the module's own (N11_SetTuning): x = 1 + F4RHI_HDR_COLOUR / 100; 0: not given, all of it
-#endif
-SamplerState sBloom : register(s0); SamplerState sScene : register(s1); SamplerState sAdapt : register(s2); SamplerState sMask : register(s3);
-Texture2D<float4> tBloom : register(t0); Texture2D<float4> tScene : register(t1); Texture2D<float4> tAdapt : register(t2); Texture2D<float4> tMask : register(t3);
+static const char kHdrLift[] = R"f4hdr(
+cbuffer Args : register(b0) {
+    float2 toScene, shift;         // output pixel -> texel of the scene's copy; the frame's jitter in its texels
+    float2 sceneMost; float peak, level;   // the last texel; the display's peak over paper white; paper white over interface white
+    float keep, knee, noise, show; // how much of the picture's own hue a highlight keeps; where raising begins; frame number; 1: a view of the raise
+};
+cbuffer Eye : register(b1) { float4 unused, eye; }   // eye: x most, y least exposure, z the brightness aimed at (the game's settings for this place)
+Texture2D<float4> tPicture : register(t0); Texture2D<float4> tScene : register(t1); Texture2D<float4> tLight : register(t2); SamplerState smooth : register(s0);
+struct V { float4 pos : SV_Position; };
+V vs(uint id : SV_VertexID) { V o; float2 uv = float2((id << 1) & 2, id & 2); o.pos = float4(uv * float2(2, -2) + float2(-1, 1), 0, 1); return o; }
+static const float3 kLum = float3(0.2126, 0.7152, 0.0722);
 
-#if HDR_POSITIVE
-float4 Shown(float4 v) { return float4(max(v.xyz, 0.0), v.w); }
-#else
-float4 Shown(float4 v) { return v; }
-#endif
+float3 Scene(float2 at) { float2 size; tScene.GetDimensions(size.x, size.y); return max(tScene.SampleLevel(smooth, clamp(at, 0.5, sceneMost) / size, 0).xyz, 0.0); }
 
-// the game's curve: F(2c) / F(11.2) with F(x) = (x (0.15 x + 0.05) + 0.2 E) / (x (0.15 x + 0.5) + 0.06) - E / 0.3
-float3 Curve(float3 c, float E, float white)
+// How bright a place is to be, and how bright a picture that ends at white shows it, both with 1 = paper white, for exposed light x.
+// Under the knee they are the same. Over it the first goes on in proportion to the light and bends towards the display's peak.
+float Wanted(float x) { float over = max(0.5 * x - knee, 0.0), room = max(peak - knee, 1e-3); return knee + room * (1.0 - exp(-over / room)); }
+float Shown(float x) { return 1.0 - (1.0 - knee) * exp(-0.54 * max(x - 2.0 * knee, 0.0)); }
+float Raise(float3 c) { float x = max(dot(c, kLum), 0.6 * max(c.x, max(c.y, c.z))); return clamp(Wanted(x) / Shown(x), 1.0, peak); }
+
+float4 ps(V i) : SV_Target
 {
-    float3 x = c + c;
-    float3 num = x * (c * 0.3 + 0.05) + E * 0.2;
-    float3 den = x * (c * 0.3 + 0.5) + 0.060000002;
-    return (num / den - E * 3.3333333) * white;
-}
-
-// saturation, tint, brightness, contrast about the adapted luminance (and the fade): the game's own, on linear values
-float4 Grade(float3 tm, float adapted)
-{
-    float lum = dot(tm, float3(0.2125, 0.7154, 0.0721));
-    float4 v = float4(tm, 0.0) - lum;
-    v = P[2].x * v + lum;
-    float4 tinted = lum * P[3] - v;
-    v = P[3].w * tinted + v;
-    v = P[2].w * v - adapted;
-    v = P[2].z * v + adapted;
-#if HDR_FADE
-    v = P[5].w * (P[5] - v) + v;
-#endif
-    return v;
-}
-
-float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_Target0
-{
-    float3 scene = tScene.Sample(sScene, uv).xyz;
-    float mask = tMask.Sample(sMask, uv).w;
-    float3 bloom = tBloom.Sample(sBloom, uv * P[4].zw).xyz;
-    if (abs(mask * 255.0 - 4.0) < 0.25) return Shown(float4(scene, 1.0));   // pixels the game leaves as they are
-    float adapted = tAdapt.Sample(sAdapt, uv).x;
-    float exposure = P[1].z / (adapted + 0.001);
-    exposure = exposure < P[1].y ? P[1].y : exposure;
-    exposure = P[1].x < exposure ? P[1].x : exposure;
-    float3 c = (scene + bloom) * exposure;
-    float E = P[1].w;
-    float white = 1.0 / ((E * 0.2 + 19.376) * 0.04085635 - E * 3.3333333);
-    float3 tm = Curve(c, E, white);
-#if HDR_EXTEND
-    // Above the output level s the same curve, enlarged about the point where it reaches s by k = (peak - s) / (1 - s):
-    // the slope at s is the game's, and the display's peak is reached where the game's curve, so enlarged, reaches 1.
-    const float s = HDR_SHOULDER, k = (HDR_PEAK - s) / (1.0 - s);
-    float q = s / white + E * 3.3333333;
-    float qa = 0.15 * (1.0 - q), qb = 0.5 * (0.1 - q), qc = 0.2 * (E - q * 0.3);
-    if (qa > 1e-4) {
-        float cs = 0.5 * (-qb + sqrt(max(qb * qb - 4.0 * qa * qc, 0.0))) / (2.0 * qa);
-        float3 wide = s + k * (Curve(cs + (c - cs) / k, E, white) - s);
-        // The game's curve flattens the channels towards each other and its picture clips at 1: a bright orange is shown
-        // yellow, a bright red paler. The enlarged curve does neither, so those colours would lean to orange and deep
-        // red (docs\port\hdr_output.md 3.3). So the picture the game would have shown gives the colour, and the enlarged
-        // curve its luminance; F4RHI_HDR_COLOUR says how much of that is done.
-        const float keep = colour.x >= 1.0 ? saturate(colour.x - 1.0) : 1.0;
-        if (any(c > cs)) {
-            const float3 weights = float3(0.2126, 0.7152, 0.0722);
-            float4 v = Grade(c > cs ? wide : tm, adapted);
-            float3 game = saturate(Grade(tm, adapted).xyz);
-            float3 match = game * (dot(max(v.xyz, 0.0), weights) / max(dot(game, weights), 1e-4));
-            return Shown(float4(lerp(v.xyz, match, keep), v.w));
-        }
-    }
-#endif
-    return Shown(Grade(tm, adapted));
+    float3 v = tPicture.Load(int3(i.pos.xy, 0)).xyz, lin = pow(max(v, 0.0), 2.2);
+    float light = tLight.Load(int3(0, 0, 0)).x, exposure = clamp(eye.z / max(light, 1e-3), eye.y, max(eye.y, eye.x));
+    // nine samples about the place, weighted to a tent, and the raise averaged as a ratio: the scene's copy is not anti-aliased, the picture is
+    float2 at = i.pos.xy * toScene + shift; float sum = 0; float3 near = 0;
+    [unroll] for (int y = -1; y <= 1; ++y) [unroll] for (int x = -1; x <= 1; ++x) {
+        float w = (2 - abs(x)) * (2 - abs(y)) / 16.0; float3 c = Scene(at + float2(x, y)) * exposure; sum += w * log2(Raise(c)); near += w * c / (1.0 + dot(c, kLum)); }
+    // only where the picture itself is bright: not on smoke, a fade to black, a menu's grey or a blurred edge in front of a lamp
+    float raise = exp2(sum * smoothstep(0.12, 0.55, max(lin.x, max(lin.y, lin.z))));
+    float3 wide = lin * raise;
+    if (keep < 1.0 && raise > 1.0) { float3 own = near * (dot(wide, kLum) / max(dot(near, kLum), 1e-4)); wide = lerp(wide, own, (1.0 - keep) * saturate((raise - 1.0) * 2.0)); }
+    if (show > 0) return float4(pow(saturate(log2(raise) / log2(max(peak, 1.01))), 1 / 2.2), dot(lin, kLum) * 0.5, 0, 1);
+    float3 o = pow(wide * level, 1 / 2.2);
+    float n = frac(52.9829189 * frac(dot(i.pos.xy + 5.588238 * noise, float2(0.06711056, 0.00583715)))) - 0.5;   // the game's picture has 8 bits: no steps where it is raised
+    return float4(raise > 1.001 ? max(o + n / 255.0 * pow(raise, 1 / 2.2), 0.0) : o, 1);
 }
 )f4hdr";
-
-static const char kHdrLut[] = R"f4hdr(
-cbuffer Params : register(b2) { float4 P[2]; }   // row 1: the weights of the four tables
-SamplerState s0 : register(s0); SamplerState s3 : register(s3); SamplerState s4 : register(s4); SamplerState s5 : register(s5); SamplerState s6 : register(s6);
-Texture2D<float4> tColour : register(t0);
-Texture3D<float4> tLut0 : register(t3); Texture3D<float4> tLut1 : register(t4); Texture3D<float4> tLut2 : register(t5); Texture3D<float4> tLut3 : register(t6);
-float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_Target0
-{
-    float4 c = tColour.Sample(s0, uv);
-    // No channel can be shown above the display's peak. Up to 1 the game's arithmetic as it is. Above: the colour is
-    // brought to "largest channel = 1", graded there, and given its level back: the tables decide the hue of a
-    // highlight as they do for the brightest colours of the 8-bit picture, and the level is not clipped.
-    float3 lin = min(c.xyz, HDR_PEAK);
-#if HDR_POSITIVE
-    lin = max(lin, 0.0);
-#endif
-    float level = max(max(lin.x, lin.y), max(lin.z, 1.0));
-    float3 g = exp2(log2(lin / level) * 0.45454547);
-    g = g * 0.9375 + 0.03125;
-    float3 o = tLut1.Sample(s4, g).xyz * P[1].y;
-    o = tLut0.Sample(s3, g).xyz * P[1].x + o;
-    o = tLut2.Sample(s5, g).xyz * P[1].z + o;
-    o = tLut3.Sample(s6, g).xyz * P[1].w + o;
-    return float4(o * (exp2(log2(level) * 0.45454547) * HDR_SCENE), c.w);
-}
-)f4hdr";
-
-#endif   // F4HDR_OFF
 
 // The pass at Present: the float back buffer (2.2-encoded values relative to interface white, not clipped at 1) into
 // the swap chain's encoding. Also the debug views, and the 8-bit picture for screenshots.
@@ -180,18 +96,3 @@ float4 ps(V i) : SV_Target
     return float4(Pq(min(max(wide, 0.0), peakNits)), 1);
 }
 )f4hdr";
-
-// The game's three pixel shaders that are replaced: FNV-1a of the bytecode and its length (ShadersFX\Shaders011.fxp of 1.10.163).
-static const struct { unsigned long long hash; size_t size; const char* name; } kHdrGameShaders[3] = {
-    { 0xd017c42271805785ull, 1772, "HDRTonemapBlendCinematic" }, { 0x58afb48e5e4d13d4ull, 1848, "HDRTonemapBlendCinematicFade" }, { 0x05840cb639a564c6ull, 928, "GammaCorrectLUT" } };
-static unsigned long long HdrFnv(const void* p, size_t n) { unsigned long long h = 14695981039346656037ull; const unsigned char* b = static_cast<const unsigned char*>(p); for (size_t i = 0; i < n; ++i) { h ^= b[i]; h *= 1099511628211ull; } return h; }
-
-struct HdrMacroText { char peak[32], shoulder[32], scene[32]; };
-// Fills `m` (six entries and the terminator) for D3DCompile. extend: the highlight extension is compiled in.
-#ifdef D3D_COMPILE_STANDARD_FILE_INCLUDE
-inline void HdrMacros(D3D_SHADER_MACRO* m, HdrMacroText* t, double peakOverPaper, double shoulder, double sceneScale, bool fade, bool extend, bool positive)
-{
-    snprintf(t->peak, sizeof t->peak, "%.9f", peakOverPaper); snprintf(t->shoulder, sizeof t->shoulder, "%.9f", shoulder); snprintf(t->scene, sizeof t->scene, "%.9f", sceneScale);
-    m[0] = { "HDR_PEAK", t->peak }; m[1] = { "HDR_SHOULDER", t->shoulder }; m[2] = { "HDR_SCENE", t->scene }; m[3] = { "HDR_FADE", fade ? "1" : "0" }; m[4] = { "HDR_EXTEND", extend ? "1" : "0" }; m[5] = { "HDR_POSITIVE", positive ? "1" : "0" }; m[6] = { nullptr, nullptr };
-}
-#endif

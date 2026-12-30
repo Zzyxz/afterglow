@@ -128,7 +128,7 @@ inline const MenuPlace* MenuOrder(int* count)
         { "F4RHI_SMOKE", "" }, { "F4RHI_FIRE", "" }, { "F4RHI_FIRE_LIGHT", "" }, { "F4RHI_GODRAYS", "" }, { "F4RHI_GODRAYS_SCALE", "F4RHI_GODRAYS" }, { "F4RHI_FOG_STYLE", "F4RHI_GODRAYS" }, { "F4RHI_AIR", "F4RHI_GODRAYS" }, { "F4RHI_AIR_WARM", "F4RHI_AIR" },
         { "F4RHI_FOV_FIRST", "" }, { "F4RHI_FOV_THIRD", "" }, { "F4RHI_FOV_HANDS", "" },
         { "F4RHI_SKIN", "" }, { "F4RHI_HAIR", "" }, { "F4RHI_CHARLIGHT", "" }, { "F4RHI_METAL", "" }, { "F4RHI_RTREFLECT", "" }, { "F4RHI_RTREFLECT_RAYS", "F4RHI_RTREFLECT" }, { "F4RHI_RTREFLECT_WATER", "" }, { "F4RHI_WAVES", "F4RHI_RTREFLECT_WATER" }, { "F4RHI_FOAM", "F4RHI_RTREFLECT_WATER" }, { "F4RHI_WATER_COLOUR", "F4RHI_RTREFLECT_WATER" }, { "F4RHI_MIRROR_MOTION", "" }, { "F4RHI_FOG_FAR", "" }, { "F4RHI_FOG_BRIGHT", "" }, { "F4RHI_GRASS_FAR", "" }, { "F4RHI_CONTACTSHADOWS", "" },
-        { "F4RHI_FAR_COLOUR", "" }, { "F4RHI_HDR", "" }, { "F4RHI_HDR_COLOUR", "F4RHI_HDR" },
+        { "F4RHI_FAR_COLOUR", "" }, { "F4RHI_HDR", "" }, { "F4RHI_HDR_PAPERWHITE", "F4RHI_HDR" }, { "F4RHI_HDR_PEAK", "F4RHI_HDR" }, { "F4RHI_HDR_COLOUR", "F4RHI_HDR" },
         { "F4RHI_POSTSCALE", "" }, { "F4RHI_FLARESCALE", "" }, { "F4RHI_LOADSCALE", "" },   // repairs under a render scale: on in play, seldom touched
     };
     *count = (int)(sizeof k / sizeof k[0]); return k;
@@ -145,8 +145,8 @@ struct Table
         F4OPT("F4RHI_DLSS_RR_HUE", "True colours in shade (%)", "Upscaling", SLIDER, LIVE, 0, 100, 5, "", "", "60", "How closely light bounced into the shade keeps the colour of the surface it falls on. Lower is more vivid: yellows turn orange and reds go deep. Needs Ray Reconstruction."),
         F4OPT("F4RHI_DLSS_HDR", "Upscale before effects", "Upscaling", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "The upscaler works on the scene's own light, before bloom, tone map and depth of field. A steadier picture, smoother skies and true black in dark rooms, which look darker for it. Needs DLSS."),
         F4OPT("F4RHI_HDR", "HDR output", "Display", CHOICE, RESTART, 0, 0, 0, "0|1|scrgb", "Off|HDR10|scRGB", "0", "The picture in HDR while HDR is on in Windows for this display. Off: the normal picture, HDR in Windows or not. With HDR off in Windows this row changes nothing."),
-        F4OPT("F4RHI_HDR_PAPERWHITE", "HDR paper white (nits)", "Display", SLIDER, RESTART, 40, 1000, 10, "", "", "200", "Brightness of white in the scene under HDR."),
-        F4OPT("F4RHI_HDR_PEAK", "HDR peak (nits, 0 = as the display reports)", "Display", SLIDER, RESTART, 0, 10000, 50, "", "", "0", "Brightest value sent to the display under HDR."),
+        F4OPT("F4RHI_HDR_PAPERWHITE", "HDR brightness of white (nits)", "Display", SLIDER, LIVE, 80, 500, 10, "", "", "200", "How bright white in the picture and in the menus is under HDR. Higher: the whole picture is brighter. Lamps, fire and the sun go beyond it."),
+        F4OPT("F4RHI_HDR_PEAK", "HDR peak (nits, 0 = as the display reports)", "Display", SLIDER, LIVE, 0, 10000, 50, "", "", "0", "Brightest value sent to the display under HDR."),
         F4OPT("F4RHI_HDR_COLOUR", "HDR colour match (%)", "Display", SLIDER, LIVE, 0, 100, 5, "", "", "100", "How far bright colours under HDR keep the hue and strength they have without it. At 0 bright yellows lean to orange and bright reds are deeper."),
         F4OPT("F4RHI_FAR_COLOUR", "Distant colour strength", "Display", SLIDER, LIVE, 0.5, 1.5, 0.05, "", "", "1", "Colour of sunlit surfaces far away (100 m and more). 1 is the game's own. Needs GGX lighting."),
         F4OPT("F4RHI_METAL", "Metal surfaces", "Display", TOGGLE, RESTART, 0, 1, 1, "", "", "0", "Bare metal reflects like metal: stronger, in its own colour, with less of a flat body colour. The game's materials do not say what is metal; it is worked out from the material files. Needs GGX lighting."),
@@ -231,9 +231,7 @@ struct Table
         for (const char* n : { "F4RHI_CLASSIC", "F4RHI_CLASSIC_SELF", "F4RHI_CLASSIC_WASD", "F4RHI_CLASSIC_CLEANSTEP", "F4RHI_CLASSIC_SECTIONS", "F4RHI_CLASSIC_PIPLIGHT" }) if (Option* p = Find(n)) p->offer = "";   // Fallout Classic needs a shader package of its own that Afterglow does not carry
         if (Option* p = Find("F4RHI_FG")) p->offer = "0|2";          // more pictures than 2x would hold the renderer to a third or a quarter of the display's rate
         if (Option* p = Find("F4RHI_HDR")) p->offer = "0|1";         // scRGB shows the same picture (hdr/hdr_out.inl); for tests and capture tools
-#ifdef F4HDR_OFF
-        for (const char* n : { "F4RHI_HDR", "F4RHI_HDR_COLOUR", "F4RHI_DLSS_HDR" }) if (Option* p = Find(n)) p->offer = "";   // not part of this build
-#endif
+        if (Option* p = Find("F4RHI_DLSS_HDR")) p->offer = "";       // not part of this build (dlss/dlss_hdr.inl)
         if (Option* p = Find("F4RHI_GGX")) p->offer = "0|1";         // 2 is the comparison mode (lighting\ggx_hook.cpp), a developer's tool
         { int n = 0; const PlayValue* k = PlayOptions(&n); for (int i = 0; i < n; ++i) if (Option* p = Find(k[i].name)) p->play = k[i].value; }
         path[0] = 0; extra[0] = 0; Load();

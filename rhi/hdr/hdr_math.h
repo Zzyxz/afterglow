@@ -40,35 +40,6 @@ inline bool Invert3(const double a[3][3], double o[3][3])
     return true;
 }
 
-// ---- the game's tone curve (HDRTonemapBlendCinematic) and its extension -----------------------------------------------
-// c: scene colour plus bloom, times the exposure. E: the game's curve parameter (constant row 1, w).
-//   F(x) = (x (0.15 x + 0.05) + 0.2 E) / (x (0.15 x + 0.5) + 0.06) - E / 0.3,   curve(c) = F(2c) / F(11.2)
-inline double GameWhite(double E) { return 1.0 / ((E * 0.2 + 19.376) * 0.04085635 - E * 3.3333333); }
-inline double GameCurve(double c, double E) { const double x = c + c; return ((x * (c * 0.3 + 0.05) + E * 0.2) / (x * (c * 0.3 + 0.5) + 0.060000002) - E * 3.3333333) * GameWhite(E); }
-// Where the game's curve reaches the output level s (in c). Negative when it does not (the caller then does not extend).
-inline double ShoulderInput(double s, double E)
-{
-    const double q = s / GameWhite(E) + E * 3.3333333, a = 0.15 * (1 - q), b = 0.5 * (0.1 - q), c0 = 0.2 * (E - q * 0.3);
-    if (!(a > 1e-4)) return -1; const double disc = b * b - 4 * a * c0; return 0.5 * (-b + sqrt(disc > 0 ? disc : 0)) / (2 * a);
-}
-// The extended curve: the game's own up to the output level s; above it the same curve, enlarged about the point
-// (cs, s) by k = (P - s) / (1 - s) in both directions, so that it has the game's slope at s and reaches P (the display's
-// peak over paper white) where the game's curve, enlarged, reaches 1. P <= 1: the game's curve itself.
-inline double ExtendedCurve(double c, double E, double P, double s)
-{
-    const double cs = ShoulderInput(s, E);
-    if (!(P > 1) || cs < 0 || !(c > cs)) return GameCurve(c, E);
-    const double k = (P - s) / (1 - s); return s + k * (GameCurve(cs + (c - cs) / k, E) - s);
-}
-
-// The colour of a highlight (kHdrTonemap): `wide` is the pixel with the extended curve, `game` with the game's own, both
-// graded. keep = 1: the hue and saturation of the game's clipped picture at the luminance of `wide`; 0: `wide` as it is.
-inline void MatchColour(const double wide[3], const double game[3], double keep, double out[3])
-{
-    const double w[3] = { 0.2126, 0.7152, 0.0722 }; double lw = 0, lg = 0, g[3];
-    for (int i = 0; i < 3; ++i) { g[i] = game[i] < 0 ? 0 : game[i] > 1 ? 1 : game[i]; lg += w[i] * g[i]; lw += w[i] * (wide[i] > 0 ? wide[i] : 0); }
-    for (int i = 0; i < 3; ++i) out[i] = wide[i] + keep * (g[i] * (lw / (lg > 1e-4 ? lg : 1e-4)) - wide[i]);
-}
 // Oklab (B. Ottosson) of a linear BT.709 colour: lightness, chroma, hue in degrees. For the tests and the document's figures.
 inline void OkLch(const double c[3], double* L, double* C, double* H)
 {

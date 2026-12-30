@@ -122,6 +122,7 @@ extern "C" void N11_TintOn(int on) { if (n11::g_device) n11::g_device->core.tint
 // The outline (rhi\classic\outline.inl): draws of some meshes into the world's g-buffer are repeated into `view`. maskFor: whose mesh it is (the stencil value) and where the view's picture stands (x, y, width, height), from the draw's index buffer, first byte, bones and world matrix; 0: nobody's.
 extern "C" void N11_SetMask(int (*maskFor)(const void*, unsigned long long, const float*, const float*, unsigned*, float*), ID3D11DepthStencilView* view) { if (n11::g_device) { n11::g_device->core.maskFor = maskFor; n11::g_device->core.maskView = static_cast<n11::DepthStencilView*>(view); } }
 extern "C" void N11_MaskOn(int on) { if (n11::g_device) n11::g_device->core.maskOn.store(on && n11::g_device->core.maskFor && n11::g_device->core.maskView, std::memory_order_relaxed); }
+extern "C" void N11_SetToneMap(void (*before)()) { if (n11::g_device) n11::g_device->core.onTone = before; }   // called at the draws of the shaders N11_MarkExposure names (hdr/hdr_out.inl)
 extern "C" void N11_MarkExposure(ID3D11PixelShader* s) { if (s) static_cast<n11::PixelShader*>(s)->s.exposes = true; }
 // What is cut open by placed objects (rhi\classic\objects_gpu.inl; Device::objFor). N11_Objects: 1 when the package has the shaders for it. On: from the next draw outside a run of packets.
 extern "C" int N11_Objects() { return n11::g_device && n11::g_device->core.objects ? 1 : 0; }

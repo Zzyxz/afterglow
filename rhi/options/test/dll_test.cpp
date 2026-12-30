@@ -43,7 +43,7 @@ int main()
             printf("row %2d id %08x type %d value %.3f %s", rows, r.id, r.movieType, r.value, r.text); for (int c = 0; c < r.choiceCount; ++c) printf(" [%s]", r.choices[c]); printf("\n");
             CHECK(r.id >= 0xFF400000u && r.id < 0xFF400100u); CHECK(r.movieType >= 0 && r.movieType <= 2); CHECK((r.movieType == 1) == (r.choiceCount > 0)); CHECK(r.value >= 0 && (r.movieType == 1 || r.value <= 1));
         }
-        CHECK(rows == 55);   // the 26 live options that menus offer and 14 restart ones
+        CHECK(rows == 59);   // the 26 live options that menus offer and 14 restart ones
         {   // the order (options.h MenuOrder): every offered live option once, the list followed exactly, an option below the one it needs
             int places = 0; f4opt::MenuPlace k[64] = {}; { int all = 0; const f4opt::MenuPlace* o = f4opt::MenuOrder(&all); for (int i = 0; i < all; ++i) { const int at = find(o[i].name); F4RhiOptionInfo oi = {}; oi.size = sizeof oi; if (at >= 0 && info(at, &oi) && (!oi.offered || oi.offered[0]) && places < 64) k[places++] = o[i]; } }   // (rows a build leaves out, HDR in the plugin, are not looked for)
             int at[64], live = 0, liveRows = 0; CHECK(places == rows);

@@ -93,6 +93,7 @@ What Afterglow adds so far:
 | **Upscaling** | NVIDIA DLSS with Ray Reconstruction on RTX cards, AMD FSR on every other card. The files of both are in the download. |
 | **Frame generation** | AMD FSR, or NVIDIA DLSS on RTX 40 and newer. Output is held just under the display's refresh rate. |
 | **Low latency** | AMD Anti-Lag 2, NVIDIA Reflex (from 0.6.0 on) or Intel XeLL, by graphics card. |
+| **HDR** | HDR10 output (from 0.6.0 on): lamps, fire and the sun go beyond white, up to what the display can show; the rest of the picture and the menus look as before. Switched on in the settings; HDR must be on for the display. [How it works](docs/port/hdr_output.md) |
 | **Skin and hair** | Light spreads under the skin, ears and fingers glow with the light behind them, and hair shines strand by strand. [How it works](docs/port/skin_hair.md). |
 | **Settings** | A window of its own with six pages: Settings > Display > Afterglow options, or F10 while playing (the key can be changed there). It says what each setting does and costs. |
 | **High frame rates** | Game speed and jump height no longer change with the frame rate. With High FPS Physics Fix installed, Afterglow leaves this to that mod (from 0.6.0 on). |
@@ -218,7 +219,7 @@ unchanged game by hooking the game's own functions in memory. On top of that:
 
 - ray-traced sun shadows, lamp shadows, one bounce of indirect light and sun shafts (DXR 1.1 ray queries); metal
   reflections, which are off by default;
-- DLSS Super Resolution and Ray Reconstruction, or AMD FSR upscaling; NVIDIA Reflex; HDR10 output (not in the plugin's builds, see [`LICENSE-f4rhi.md`](LICENSE-f4rhi.md));
+- DLSS Super Resolution and Ray Reconstruction, or AMD FSR upscaling; NVIDIA Reflex; HDR10 output (from 0.6.0 on);
 - GGX highlights in the deferred lights;
 - work against hitches: pooled video memory and acceleration structures, scene work off the main thread, a pipeline
   cache, shorter loads;
@@ -280,8 +281,7 @@ On Linux, in a container: [`devtools/linux/README.md`](devtools/linux/README.md)
 AMD's FSR SDK, NVIDIA's DLSS SDK if you want DLSS, each from its owner, and no game file. The result is `rhi/out/Afterglow.dll`. A Windows build of the plugin does not exist yet.
 
 > [!NOTE]
-> The plugin hooks the game's own functions in memory; nothing of the decompiled game is compiled into it any more. HDR output is
-> left out, because its two shaders were written after the game's tone mapping ([`LICENSE-f4rhi.md`](LICENSE-f4rhi.md), paragraph 3).
+> The plugin hooks the game's own functions in memory; nothing of the decompiled game is compiled into it any more.
 
 ### Install
 
@@ -333,7 +333,7 @@ are in effect, and every fallback says why in a sentence:
 | No DLSS (not an NVIDIA card, or the DLL missing) | FSR upscaling, `FSR ...` |
 | Neither DLSS nor FSR | full resolution with the game's own anti-aliasing; `DLSS: ...` |
 | No Ray Reconstruction DLL | DLSS Super Resolution with our own denoisers |
-| An HDR display | the normal picture; HDR output is not part of the plugin's builds |
+| An HDR display | HDR10 output, when HDR is on in the system's display settings and *HDR output* is on in Afterglow's settings (from 0.6.0 on) |
 
 Only a person can check the Pip-Boy, VATS, the pause menu, scopes and workbenches; no test of ours sends input to the
 game. Section 5 of [`docs\port\CHANGES.md`](docs/port/CHANGES.md) lists what is known and open.
