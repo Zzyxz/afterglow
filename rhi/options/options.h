@@ -81,7 +81,7 @@ inline const PlayValue* PlayOptions(int* count)
         { "F4RHI_PIPBOYLIGHT_MODE", "1" },   // the player's own light casts shadows; the Display row offers Game's own / Shadows / Flashlight
         { "F4RHI_AIR", "1" }, { "F4RHI_LAMPAIR", "1" }, { "F4RHI_WETGROUND", "1" }, { "F4RHI_RAINBOW", "1" }, { "F4RHI_CLOUDS", "1" }, { "F4RHI_CLOUDSHADOWS", "0.6" }, { "F4RHI_SMOKE", "1" }, { "F4RHI_SKIN", "1" }, { "F4RHI_HAIR", "1" }, { "F4RHI_FIRE", "1" }, { "F4RHI_FIRE_LIGHT", "1" }, { "F4RHI_FG", "2" }, { "F4RHI_LOWLATENCY", "auto" }, { "F4RHI_WAVES", "1" }, { "F4RHI_FOAM", "1" }, { "F4RHI_WATER_COLOUR", "1" }, { "F4RHI_MIRROR_MOTION", "1" }, { "F4RHI_FOG_BRIGHT", "0.6" }, { "F4RHI_FOG_FAR", "0.12" },
         { "F4RHI_SMOOTH", "1" }, { "F4RHI_RELEASEMS", "1" }, { "F4RHI_PLACED", "2" }, { "F4RHI_LOADHOLD", "5" },
-        { "F4RHI_LOADSCALE", "1" }, { "F4RHI_PIPBOYSCALE", "0" }, { "F4RHI_POSTSCALE", "1" }, { "F4RHI_FLARESCALE", "1" },
+        { "F4RHI_LOADSCALE", "1" }, { "F4RHI_PIPBOYSCALE", "1" }, { "F4RHI_POSTSCALE", "1" }, { "F4RHI_FLARESCALE", "1" },
     };
     *count = (int)(sizeof k / sizeof k[0]); return k;
 }
@@ -220,7 +220,7 @@ struct Table
         F4OPT("F4RHI_FOV_HANDS", "Hands and weapon FOV (70 to 130)", "Camera", SLIDER, LIVE, 70, 130, 1, "", "", "", "Field of view the hands and the weapon are drawn with. Larger makes them smaller. Not set: what the save holds."),
         F4OPT("F4RHI_FOV_THIRD", "Third-person FOV (70 to 130)", "Camera", SLIDER, LIVE, 70, 130, 1, "", "", "", "The view in third person, in degrees. Not set: the game's own (fDefaultWorldFOV)."),
         F4OPT("F4RHI_LOADSCALE", "Loading screens at full size", "Screens", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "Loading screens fill the whole screen while DLSS is on."),
-        F4OPT("F4RHI_PIPBOYSCALE", "Pip-Boy keeps the render scale", "Screens", CHOICE, LIVE, 0, 0, 0, "0|1|2", "Off|Pip-Boy|All such screens", "0", "The world behind the Pip-Boy stays at the size DLSS renders it, so the frame rate does not drop when it opens."),
+        F4OPT("F4RHI_PIPBOYSCALE", "Pip-Boy keeps the render scale", "Screens", CHOICE, LIVE, 0, 0, 0, "0|1|2", "Off|Pip-Boy|All such screens", "1", "The world behind the Pip-Boy stays at the size DLSS renders it, so the frame rate does not drop when it opens."),
         F4OPT("F4RHI_POSTSCALE", "Effects after DLSS at full size", "Screens", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "Effects drawn after DLSS (VATS and others) fill the whole screen."),
         F4OPT("F4RHI_FLARESCALE", "Sun glare follows the render scale", "Screens", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "The sun's glare stays hidden behind buildings while DLSS is on."),
         F4OPT("F4RHI_OPTIONS_KEY", "Key for this window", "Display", CHOICE, LIVE, 0, 0, 0, "F10|F7|F9|F11|Home|End|Insert|none", "F10|F7|F9|F11|Home|End|Insert|None", "F10", "The key that opens this window while playing, for when another mod uses F10. None: only through Settings > Display > Afterglow options."),
@@ -229,7 +229,6 @@ struct Table
     {
         while (count < MAX && o[count].name) ++count;
         // Not offered in menus (decided 2026-12-25); still in the store, the file and the environment, for tests:
-        if (Option* p = Find("F4RHI_PIPBOYSCALE")) p->offer = "";    // with it the middle of the Pip-Boy's screen is black under an upscaler (seen 2026-12-28): withdrawn
         if (Option* p = Find("F4RHI_LOWLATENCY")) p->offer = "0|auto";
         if (Option* p = Find("F4RHI_REFLEX")) p->offer = "";         // "Low latency" switches Reflex on NVIDIA cards; the switch stays for tests (2: boost)
         if (Option* p = Find("F4RHI_CLASSIC_BOUNCES")) p->offer = "";   // further bounces in opened buildings: hardly to be seen; for tests
