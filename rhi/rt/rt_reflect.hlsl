@@ -236,7 +236,7 @@ float3 ShadeHit(uint2 h, float3 at, RtHit ht)
     float3 from = at + ht.normal * g_rayBias, light = Sky(ht.normal) * r_hitAmbient;
     if (g_flags & RT_FLAG_SUN) {
         float nl = dot(ht.normal, g_toSun);
-        if (nl > 0) light += g_sunColor * nl * Visibility(from, SunSample(float2(Rand(h, g_frame, 2), Rand(h, g_frame, 3))), 0, g_shadowRayLength);
+        g_solidFirst = true; if (nl > 0) light += g_sunColor * nl * Visibility(from, SunSample(float2(Rand(h, g_frame, 2), Rand(h, g_frame, 3))), 0, g_shadowRayLength);
     }
     light += LocalLights(at, ht.normal, from, Rand(h, g_frame, 4), Rand(h, g_frame, 5));
     return ht.emissive + ht.albedo * light;

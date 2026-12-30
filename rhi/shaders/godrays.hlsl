@@ -9,13 +9,19 @@ RaytracingAccelerationStructure scene : register(t1);
 #include "cutout.hlsli"
 cbuffer c : register(b0) { row_major float4x4 clipToWorld; uint sizePacked; uint steps; float reach; float sigma; float3 toSun; float depthMin; float3 origin; float airHeight; float2 airDrift; float airBase; float airSigma; }
 
+static uint g_shaded = 0;   // points in a row, up to the last one asked about, that lay in shadow: after two the next probably does too
 float SunReaches(float3 p, float3 s)
 {
     RayDesc r; r.Origin = p; r.Direction = s; r.TMin = 0; r.TMax = 1e6;
     // `steps` bit 19 (F4RHI_GODRAYS_OPAQUE): cut-out surfaces (leaves, fences) stop the ray like solid ones, so the loop below
     // never runs: with a low sun a ray crosses whole rows of trees, and each leaf triangle on the way cost a texture read.
-    RayQuery<RAY_FLAG_NONE> q; q.TraceRayInline(scene, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | ((steps & 0x80000) ? RAY_FLAG_FORCE_OPAQUE : 0), 0xeb, r); TRACE(q)
-    return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0 : 1;
+    // `steps` bit 22: where the last point was in shadow, the solid things first and then the cut-outs (rt_common.hlsli, Visibility).
+    const bool two = g_shaded > 1 && (steps & 0x480000) == 0x400000; RayQuery<RAY_FLAG_NONE> q;
+    [loop] for (uint round = two ? 0 : 1; round < 2; ++round) {
+        q.TraceRayInline(scene, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | ((steps & 0x80000) ? RAY_FLAG_FORCE_OPAQUE : 0), round == 0 ? 0xc9 : two ? 0x22 : 0xeb, r); TRACE(q)
+        if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) { ++g_shaded; return 0; }
+    }
+    g_shaded = 0; return 1;
 }
 #define GODRAY_LIT(p, s) SunReaches(p, s)
 #include "../rt/rt_godrays.hlsli"

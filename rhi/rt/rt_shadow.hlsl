@@ -33,6 +33,11 @@ void main(uint3 id : SV_DispatchThreadID)
     if (away && (g_flags & RT_FLAG_SKIN) && !wantT && t_depth.Load(int3(px, 0)) > g_depthMin && IsSkin(t_b.Load(int3(px, 0)).w)) {
         u_0[px] = float4(SkinPass(pos, n, SunSample(float2(Rand(px, g_frame, 0), Rand(px, g_frame, 1))), g_shadowRayLength), 1); return;
     }
+    if (g_flags & RT_FLAG_SOLID_FIRST) {   // deep in a shadow last frame, here and around (t_a: the denoiser's history): a wall's, not a tree's. It only chooses the order of the search
+        static const int2 kAround[5] = { int2(0, 0), int2(14, 5), int2(-5, 14), int2(-14, -5), int2(5, -14) }; float lit = 0;
+        for (uint a = 0; a < 5; ++a) lit = max(lit, t_a.Load(int3(clamp(int2(px) + kAround[a], int2(0, 0), int2(g_size) - 1), 0)).g);
+        g_solidFirst = lit < 0.02;
+    }
     uint spp = max(g_shadowSpp, 1u); float3 sum = 0; float tNear = kRtNoOccluder;
     for (uint s = 0; s < spp; ++s) {
         uint k = g_frame * spp + s;

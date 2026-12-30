@@ -71,9 +71,11 @@ cbuffer PassCb : register(b1) { uint p_a, p_b, p_c, p_d; }   // per dispatch; me
 #define RT_FLAG_TRANSMIT  0x10000u // thin things (RT_INST_THIN: leaves, cloth, shades) let a tinted share of the light through instead of stopping it (docs\port\rt_transmission.md)
 #define RT_FLAG_TRANSMIT_DEBUG 0x20000u // light that came through a thin layer is returned magenta
 #define RT_FLAG_SKIN      0x100000u // F4RHI_SKIN: light through thin parts of a body (SkinPass); the sun's pass has the game's material target in t_b
+#define RT_FLAG_SOLID_FIRST 0x200000u // Visibility: the solid things first, then the cut-outs and glass (rtp::FLAG_SOLID_FIRST)
 #define RT_FLAG_CONTACT   0x80000u // F4RHI_CONTACTSHADOWS: a short march through the depth buffer toward the light covers the stretch a shadow ray's start offset skips (ContactShadow)
 
 // Instance masks (D3D12_RAYTRACING_INSTANCE_DESC::InstanceMask). Shadow rays take OPAQUE|CUTOUT|GLASS, indirect and
+// An instance carries the one bit of its kind (rtp::KindMask; until 2026-12-29 all but the special ones carried every bit, and a ray for one kind met all).
 // occlusion rays OPAQUE|CUTOUT. Nothing traces PARTICLE today; the bit keeps them tellable if they ever enter the scene.
 #define RT_MASK_OPAQUE   0x01
 #define RT_MASK_CUTOUT   0x02
@@ -294,12 +296,20 @@ float3 ThinShown(float3 through, uint layers) { return (layers && (g_flags & RT_
 // The local lights' shadow rays (LightShadow) and the sun at hits of the indirect light come through here too.
 static float g_ownSheet = 0;   // rt_shadow.hlsl alone: up to this distance along the ray cut-outs and thin things do not count (the leaf the pixel itself lies on)
 bool OwnSheet(RtInstance i, float t) { return t < g_ownSheet && ((i.flags & RT_INST_CUTOUT) || ((g_flags & RT_FLAG_TRANSMIT) && (i.flags & RT_INST_THIN))); }
+static bool g_solidFirst = false;   // set by a pass that expects the next ray to be stopped (Visibility, below)
 float3 Visibility(float3 o, float3 d, float tMin, float tMax)
 {
     RayDesc r; r.Origin = o; r.Direction = d; r.TMin = tMin; r.TMax = tMax;
     RT_QUERY;
-    q.TraceRayInline(g_scene, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, RT_MASK_OPAQUE | RT_MASK_CUTOUT | RT_MASK_GLASS | RT_MASK_LOD | g_rtBody, r);
     float3 through = 1; uint layers = 0;
+    // g_solidFirst: two rounds, the solid things and then the rest, so nothing is tested twice. The first solid surface ends a
+    // ray, but which box a ray opens first is up to the driver's tree: behind Diamond City's stands a ray to the evening sun went through every tree,
+    // cloth and body on its way in one start of the game and met the wall first in the next (2.2 ms against 0.8 for the sun's rays, 2026-12-29).
+    // A ray that arrives has to pass everything in either case, and pays for the second round: so only where shadow is likely.
+    const bool two = g_solidFirst && (g_flags & RT_FLAG_SOLID_FIRST);
+    const uint solid = RT_MASK_OPAQUE | g_rtBody, rest = RT_MASK_CUTOUT | RT_MASK_GLASS | RT_MASK_LOD;   // (by mask and not by ray flag: whole instances are passed over, and the flags stay a constant the compiler builds on)
+    [loop] for (uint round = two ? 0 : 1; round < 2; ++round) {
+    q.TraceRayInline(g_scene, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, round == 0 ? solid : two ? rest : solid | rest, r);
     while (q.Proceed()) {
         if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
         RtInstance i = g_instances[q.CandidateInstanceIndex()]; if (OwnSheet(i, q.CandidateTriangleRayT())) continue;
@@ -310,7 +320,9 @@ float3 Visibility(float3 o, float3 d, float tMin, float tMax)
             if (max(through.r, max(through.g, through.b)) < 0.004) { q.Abort(); return 0; }
         } else if ((!(i.flags & RT_INST_CUTOUT) || m.a >= i.alphaRef) && !ThinPass(i, q.CandidatePrimitiveIndex(), m, through, layers)) q.CommitNonOpaqueTriangleHit();
     }
-    return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0 : ThinShown(through, layers);
+    if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) return 0;
+    }
+    return ThinShown(through, layers);
 }
 
 // As Visibility, for a denoiser that needs the distance to the occluder (RT_FLAG_OCCLUDER_DIST): the search does not

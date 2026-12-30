@@ -856,7 +856,9 @@ static ID3D12CommandAllocator* List12Allocator()
 }
 // GPU time of the ray tracing passes (rt/rt_gputime.h): queries around each, read back when the GPU has got there, one
 // log line every 600 frames. F4RHI_GPUTIME=0: no queries.
+static bool EnvIs(const char* name, const char* value);
 static UINT g_rtTune; static UINT64 g_gpuWindow;   // console list "rttune BITS" (development: 512 F4RHI_GI_PACK, 1024 F4RHI_RTSKIPFLAT the other way round, within one run) and "gputime NAME" (the passes' GPU time since the last rttune); g_gpuWindow: the present the window began at, 0 none
+static bool SolidFirst() { static const bool on = !EnvIs("F4RHI_RTSOLIDFIRST", "0"); return on != ((g_rtTune & 8192) != 0); }   // sun rays that will probably be stopped look for a solid thing first (rt_common.hlsli, Visibility); "rttune 8192": the other way round
 static rtp::GpuTimer g_gpuTime;
 static void GpuTimeFrame()
 {
@@ -3403,7 +3405,7 @@ static void RayViewBuild(const RayViewArgs& a)
             }
             memcpy(&scene.instAt[n], &rec, sizeof rec);
         }
-        memcpy(&scene.instanceAt[n++], &d, sizeof d);
+        d.InstanceMask = rtp::KindMask(d.InstanceMask, d.Flags); memcpy(&scene.instanceAt[n++], &d, sizeof d);
     }
     scene.thinInstances = thinNow;
     scene.cutoutInstances = cutNow; scene.glassInstances = glassNow; scene.emissiveInstances = emitNow; scene.tableInstances = tableNow;
@@ -3459,7 +3461,7 @@ static void RayViewBuild(const RayViewArgs& a)
             D3D12_RAYTRACING_INSTANCE_DESC d = {};
             d.Transform[0][0] = d.Transform[1][1] = d.Transform[2][2] = 1;
             for (int r = 0; r < 3; ++r) d.Transform[r][3] = -(scene.usePosAdjust ? a.posAdjust[r] : 0);
-            d.InstanceMask = !g_playerGeoms.empty() && g_playerGeoms.count(skinKey) ? rtp::MASK_PLAYERBODY : PipboyTagging() && PipboyOwn(skinKey, nullptr) ? rtp::MASK_PLAYER : 0xff; d.InstanceID = e.id & 0xffffff; d.AccelerationStructure = e.blasVa; ++live;
+            d.InstanceMask = !g_playerGeoms.empty() && g_playerGeoms.count(skinKey) ? rtp::MASK_PLAYERBODY : PipboyTagging() && PipboyOwn(skinKey, nullptr) ? rtp::MASK_PLAYER : rtp::MASK_OPAQUE; d.InstanceID = e.id & 0xffffff; d.AccelerationStructure = e.blasVa; ++live;
             if (SceneDiag() & 2) d.InstanceMask = 0;
             if (scene.instAt) { rtp::Instance rec = {}; rec.attrBase = rec.tex = ~0u; rec.albedo[0] = rec.albedo[1] = rec.albedo[2] = rtAlbedo; memcpy(&scene.instAt[n], &rec, sizeof rec); }   // no attributes: a hit is shaded as facing the ray
             memcpy(&scene.instanceAt[n++], &d, sizeof d); BurstSkinned(skinKey, e, 1);
@@ -6116,6 +6118,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
         const bool sunAtHits = rn.forceSun >= 0 ? rn.forceSun != 0 : !lr.interior;
         const bool litNow = rn.useLit && rn.lit12 && rn.litAt == g_presentIndex && continued && !jumped;   // the copy made at the Present just before this frame
         c.flags = (haveSun && sunAtHits ? rtp::FLAG_SUN : 0) | rtp::FLAG_FEEDBACK | rtp::FLAG_AMB_GAMMA | rtp::FLAG_TEX_GAMMA | (litNow ? rtp::FLAG_LIT : 0) | (rn.backSun ? rtp::FLAG_BACKSUN : 0) | (rn.backSheets ? rtp::FLAG_BACK_SHEETS : 0) | (rn.backBlack ? rtp::FLAG_BACK_BLACK : 0);
+        { if (SolidFirst()) c.flags |= rtp::FLAG_SOLID_FIRST; }   // rt_common.hlsli, Visibility ("rttune 8192": the other way round)
         c.flags |= (rn.geoNormal ? rtp::FLAG_GEO_NORMAL : 0) | (rn.rescue ? 0 : rtp::FLAG_NO_RESCUE) | (rn.jitterExact ? rtp::FLAG_JITTER_EXACT : 0);
 
         {   // F4RHI_GI_PACK=0 | 1: the indirect light's shadow rays gathered into lists before they are traced (rt_gi.hlsl, tracePacked; the same picture). Unset: on AMD's cards, where it more than halves the trace; not measured on others

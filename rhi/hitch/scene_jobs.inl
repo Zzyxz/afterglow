@@ -446,7 +446,7 @@ static void FillChunk(int c, void* p)
             o.rec.push_back(rec);
         }
         if (j.infos) o.info.insert(o.info.end(), info, info + 4);
-        o.desc.push_back(d);
+        d.InstanceMask = rtp::KindMask(d.InstanceMask, d.Flags); o.desc.push_back(d);
     }
 }
 static void CopyChunk(int c, void* p)
