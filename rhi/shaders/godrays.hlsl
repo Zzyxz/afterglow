@@ -7,7 +7,8 @@
 Texture2D<float> depthTex : register(t0);
 RaytracingAccelerationStructure scene : register(t1);
 #include "cutout.hlsli"
-cbuffer c : register(b0) { row_major float4x4 clipToWorld; uint sizePacked; uint steps; float reach; float sigma; float3 toSun; float depthMin; float3 origin; float airHeight; float2 airDrift; float airBase; float airSigma; }
+cbuffer c : register(b0) { row_major float4x4 clipToWorld; uint sizePacked; uint steps; float reach; float sigma; float3 toSun; float depthMin; float3 origin; float airHeight; float2 airDrift; uint airBases; float airSigma; }
+static const float airBase = f16tof32(airBases), airWater = f16tof32(airBases >> 16);   // where the fog lies, and the water
 
 static uint g_shaded = 0;   // points in a row, up to the last one asked about, that lay in shadow: after two the next probably does too
 float SunReaches(float3 p, float3 s)
@@ -51,7 +52,7 @@ float4 main(float4 pos : SV_Position) : SV_Target
     if (raw < 0.99999) len = min(len, length(Unproject(ndc, saturate((raw - depthMin) / (1 - depthMin))) - eye));
     const float phase = (steps >> 24) / 256.0;   // F4RHI_GODRAYS_JITTER
     if (airSigma > 0) {   // F4RHI_AIR: the same rays also give the haze's mean density along the view ray (green, as a square root of half of it) and how much of it is lit (blue)
-        len = min(len, AirWater(eye.z + origin.z, dir.z, airBase));
+        len = min(len, AirWater(eye.z + origin.z, dir.z, airWater));
         float sum = 0, weights = 0, air = 0, airLit = 0, seen = 0; uint count = steps & 0xffff; float offset = GodRayOffset(cell, phase), deep = 0;
         for (uint i = 0; i < count; ++i) {
             float t = len * (float(i) + offset) / float(count), w = exp(-sigma * t); float3 p = eye + dir * t;

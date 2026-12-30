@@ -839,7 +839,7 @@ static void WaitForD3D12(UINT64 value)
 // ms a wait in the 3840x2160 logs. List12Allocator hands out an allocator the GPU is through with, from a few. The one
 // wait that stays is in RayViewBuild, once a frame, for LAST frame's lists (it rewrites the upload buffers they read).
 // F4RHI_LISTWAIT=1: a wait before every list, as it was.
-struct ListRing { enum { kMax = 8 }; ComPtr<ID3D12CommandAllocator> a[kMax]; UINT64 fence[kMax] = {}; int made = 0, last = -1; long waits = 0; };
+struct ListRing { enum { kMax = 12 }; ComPtr<ID3D12CommandAllocator> a[kMax]; UINT64 fence[kMax] = {}; int made = 0, last = -1; long waits = 0; };
 static ListRing g_listRing;
 static ID3D12CommandAllocator* List12Allocator()
 {
@@ -850,7 +850,7 @@ static ID3D12CommandAllocator* List12Allocator()
         const UINT64 done = g.fence12->GetCompletedValue();
         for (int i = 0; i < r.made && pick < 0; ++i) if (r.fence[i] <= done) pick = i;
         if (pick < 0 && r.made < ListRing::kMax && SUCCEEDED(g.device12->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&r.a[r.made])))) pick = r.made++;
-        if (pick < 0 && r.made) { pick = 0; for (int i = 1; i < r.made; ++i) if (r.fence[i] < r.fence[pick]) pick = i; WaitForD3D12(r.fence[pick]); ++r.waits; }   // the GPU is eight lists behind
+        if (pick < 0 && r.made) { pick = 0; for (int i = 1; i < r.made; ++i) if (r.fence[i] < r.fence[pick]) pick = i; WaitForD3D12(r.fence[pick]); ++r.waits; }   // the GPU is twelve lists behind
     }
     if (pick < 0) { WaitForD3D12(dv.lastSubmitted); g.allocator->Reset(); r.last = -1; return g.allocator.Get(); }
     r.a[pick]->Reset(); r.last = pick; return r.a[pick].Get();
@@ -5357,7 +5357,9 @@ __declspec(dllexport) int __cdecl F4RHI_LocalLights(int stage, void* lights, int
 // One full-screen ray tracing pass in the middle of the game's frame: Direct3D 11 copies the depth and signals, Direct3D 12
 // builds the scene (if this frame has not yet), draws with `pso` into `target12`, signals; Direct3D 11 waits for it.
 // `c24`: the 24 root constants (b0). The root signature is the scene's (depth table, scene, constants).
-static bool TracePass(ID3D11Texture2D* depth, const RayViewArgs& ray, ID3D12PipelineState* pso, ID3D12Resource* target12, D3D12_CPU_DESCRIPTOR_HANDLE rtv, const float* c24, const char* gpuName = "trace pass", const D3D12_RECT* runOn = nullptr, UINT constants = 24, D3D12_GPU_VIRTUAL_ADDRESS extra = 0)   // runOn: the pixels the pass is run for when not the rendered rectangle (the sun shafts' packed trace)
+struct TraceAlso { bool due = false; ID3D12PipelineState* pso = nullptr; ID3D12Resource* target = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE rtv = {}; float c[32]; D3D12_GPU_VIRTUAL_ADDRESS extra = 0; D3D12_RECT run = {}; const char* name = ""; };   // a second picture traced in the same list: a list of its own costs both APIs a round trip
+static TraceAlso g_traceAlso;
+static bool TracePass(ID3D11Texture2D* depth, const RayViewArgs& ray, ID3D12PipelineState* pso, ID3D12Resource* target12, D3D12_CPU_DESCRIPTOR_HANDLE rtv, const float* c24, const char* gpuName = "trace pass", const D3D12_RECT* runOn = nullptr, UINT constants = 24, D3D12_GPU_VIRTUAL_ADDRESS extra = 0, TraceAlso* also = nullptr)   // runOn: the pixels the pass is run for when not the rendered rectangle (the sun shafts' packed trace)
 {
     HRESULT hr;
     AtlasService();
@@ -5393,7 +5395,13 @@ static bool TracePass(ID3D11Texture2D* depth, const RayViewArgs& ray, ID3D12Pipe
     g.list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST); g.list->DrawInstanced(3, 1, 0, 0);
     Transition(dv.depth12.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON);
     Transition(target12, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COMMON); AtlasUse(false);
-    g_gpuTime.End(g.list.Get(), gpuName); g_gpuTime.Resolve(g.list.Get());
+    g_gpuTime.End(g.list.Get(), gpuName);
+    if (also && also->due) {
+        also->due = false; g_gpuTime.Begin(g.list.Get(), also->name); Transition(dv.depth12.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE); Transition(also->target, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_RENDER_TARGET); AtlasUse(true);
+        g.list->SetPipelineState(also->pso); g.list->SetGraphicsRoot32BitConstants(2, 32, also->c, 0); if (also->extra) g.list->SetGraphicsRootShaderResourceView(5, also->extra); g.list->RSSetScissorRects(1, &also->run); g.list->OMSetRenderTargets(1, &also->rtv, FALSE, nullptr); g.list->DrawInstanced(3, 1, 0, 0);
+        Transition(dv.depth12.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON); Transition(also->target, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COMMON); AtlasUse(false); g_gpuTime.End(g.list.Get(), also->name);
+    }
+    g_gpuTime.Resolve(g.list.Get());
     if (FAILED(hr = g.list->Close())) { Log("trace pass: list Close -> 0x%08lx", hr); return false; }
     ID3D12CommandList* lists[] = { g.list.Get() }; subq::Execute(g.queue.Get(), 1, lists);
     UINT64 drawn = ++g.fenceValue; subq::Signal(g.queue.Get(), g.fence12.Get(), drawn); dv.lastSubmitted = drawn; g_gpuTime.Submitted(drawn);
@@ -5523,6 +5531,7 @@ static bool ReadCameraMore(int entry, CameraMore* o)   // the same cache entry R
 // translation) and whether the cell is an interior (byte 0x146721bc4). From the source; to be checked in the game.
 struct LightRead2 { float sun[3]; float amb[4][3]; bool interior; };
 static UINT FireLightsAppend(rtp::Light* lights, UINT n, UINT room, const float* posAdjust, const float* eyeWorld, std::vector<const void*>* keys);   // fire/firelight.inl
+static std::vector<rtp::Light> g_airLamps; static UINT64 g_airLampsAt = 0;   // this frame's lamps, from where the indirect light reads them (sky/air.inl)
 struct SmokeLight { float sun[3], amb[4][3]; UINT64 at; }; static SmokeLight g_smokeLight = {};   // for the smoke (smoke/volume.inl), noted where the indirect light reads it
 static bool ReadSunAndAmbient(LightRead2* o)
 {
@@ -6205,7 +6214,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
             if (read >= 0) read = (int)armlight::Append(lights, (UINT)read, kRtMaxLights, cam.posAdjust, nullptr);   // classic/armlight.inl: the light the character carries indoors
             if (read >= 0) {
                 LightSetsTake(rn.lightSets, (UINT64)kRtMaxLights * sizeof(rtp::Light), (UINT64)kRtGridUints * 4, rn.lightBuf, rn.lightAt, rn.gridBuf, rn.gridAt);   // hitch-s1d: a set no list in flight reads
-                rn.lightCount = (UINT)read; rn.lightsBox = boxes; if (read) memcpy(rn.lightAt, lights, (size_t)read * sizeof(rtp::Light));
+                rn.lightCount = (UINT)read; rn.lightsBox = boxes; if (read) memcpy(rn.lightAt, lights, (size_t)read * sizeof(rtp::Light)); g_airLamps.assign(lights, lights + read); g_airLampsAt = g_presentIndex + 1;
                 rtp::BuildLightGrid(lights, rn.lightCount, eye, 6000.0f, rn.gridC, rn.grid);
                 if (rn.grid.size() > kRtGridUints) { rn.grid.clear(); rn.gridC.gridDim[0] = rn.gridC.gridDim[1] = rn.gridC.gridDim[2] = 0; }   // (cannot happen with the builder's cap; then every light is a candidate everywhere)
                 if (!rn.grid.empty()) memcpy(rn.gridAt, rn.grid.data(), rn.grid.size() * 4);
@@ -6954,6 +6963,7 @@ __declspec(dllexport) int __cdecl F4RHI_Ambient(int stage, void* rendererData, v
 #include "smoke/particles.inl"   // the game's particles as they are drawn (F4RHI_SMOKE): ParticlesHook, ParticlesList
 #include "fire/firelight.inl"       // flames as lights (F4RHI_FIRE_LIGHT)
 #include "sky/clouds.inl"
+#include "sky/air.inl"     // lamps in the air, the haze of rooms (F4RHI_LAMPAIR)
 #include "sun/godrays.inl"   // sun shafts without the cascades (F4RHI_GODRAYS): F4RHI_SunGodrays, GodraysOn
 #include "smoke/volume.inl"        // F4RHI_SMOKE: the smoke puffs as a volume
 #include "fire/flames.inl"           // F4RHI_FIRE: the flames coloured by their heat

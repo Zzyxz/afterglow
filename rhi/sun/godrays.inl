@@ -94,7 +94,7 @@ static std::string GodraysApplyText(bool pack)
         "  float raw = depthTex.Load(int3(p, 0)), len = toSun.w;\n"
         "  if (raw < 0.99999) len = min(len, length(Unproject(ndc, saturate((raw - misc.z) / (1 - misc.z))) - eye));\n"
         "  float3 seen; [branch] if (air0.w > 0) {\n"
-        "#ifdef GODRAY_TRACED4\n seen = GodRayFilterLen(p, min(len, AirWater(air0.x + eye.z, dir.z, air0.y)));\n#else\n seen = GodRayFilter3(p);\n#endif\n"
+        "#ifdef GODRAY_TRACED4\n seen = GodRayFilterLen(p, min(len, AirWater(air0.x + eye.z, dir.z, fog[0].w)));\n#else\n seen = GodRayFilter3(p);\n#endif\n"
         "  } else {\n"
         "#ifdef GODRAY_TRACED4\n seen = GodRayFilterLen(p, len);\n#else\n seen = GodRayFilter(p);\n#endif\n"
         "  } float lit = seen.x;\n"
@@ -102,7 +102,7 @@ static std::string GodraysApplyText(bool pack)
         // reaches, the light in shadow, how much more the sun gives, the share of the haze that the sky keeps; air2: the sun's colour (its brightest channel 1) and the glow toward the sun; fog: the weather's six rows
         "  float3 hazeLight = 0; float hazeAmount = 0;\n"
         "  if (air0.w > 0) {\n"
-        "    float water = AirWater(air0.x + eye.z, dir.z, air0.y); len = min(len, water);\n"
+        "    float water = AirWater(air0.x + eye.z, dir.z, fog[0].w); len = min(len, water);\n"
         "    float all = raw < 0.99999 ? length(Unproject(ndc, saturate((raw - misc.z) / (1 - misc.z))) - eye) : 1e9; all = min(min(all, water), air1.x);\n"
         "    float deep = seen.y * seen.y * 2 * min(all, len), z0 = air0.x + eye.z;\n"
         "    if (all > len && raw < 0.99999) { float tail = 0; for (int i = 0; i < 6; ++i) tail += AirHeight(z0 + dir.z * lerp(len, all, (i + 0.5) / 6), air0.y, air0.z); deep += tail / 6 * (all - len); }\n"
@@ -203,10 +203,35 @@ static float WorldWaterLevel()   // TES::pWorldSpace->fLODWaterHeight (src\f4sta
     } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
 static void SmokeDraw(void* a, void* b); static void FlamesDraw(void* a, void* b);
+// How much of the ground fog (F4RHI_AIR) there is now, of 1: a clear noon has next to none, a dawn has banks, rain leaves some behind, foggy weather has the most. Follows over some seconds.
+static float g_airNow = 0; static struct { float drift[2], base, height, sigma; UINT64 at; } g_airLast;
+static float AirWeather()
+{
+    static double last = 0; static float now = -1; const double t = NowMs(), dt = last ? (std::min)((t - last) * 0.001, 0.25) : 1e9; last = t; SkyRead s; if (!SkyReadNow(&s)) return now < 0 ? 0.3f : now;
+    auto of = [](int k) { return k < 0 ? 0.3f : k & 0x18 ? 1.5f : k & 4 ? 0.85f : k & 2 ? 0.7f : 0.22f; }; auto bump = [&](float at, float wide) { const float d = (s.hour - at) / wide; return expf(-d * d); };
+    float want = of(s.kind[0]); if (s.kind[1] >= 0 && s.pct < 1) want = of(s.kind[1]) + (want - of(s.kind[1])) * s.pct; want += 0.75f * bump(6.3f, 1.3f) + 0.22f * bump(20, 1.5f) + (s.hour > 20 || s.hour < 5 ? 0.2f : 0) + 0.5f * (std::min)((std::max)(s.wet, 0.0f), 1.0f) * (s.kind[0] & 4 ? 0 : 1);
+    static float hour = -1; const bool jump = now < 0 || fabsf(s.hour - hour) > 0.2f; hour = s.hour; now = jump ? want : now + (want - now) * (float)(std::min)(1.0, dt / 6); return now;
+}
+static UINT AirHalf(float v) { const float a = fabsf(v); if (a < 1) return 0; int e; const float m = frexpf((std::min)(a, 65000.0f), &e); return (v < 0 ? 0x8000u : 0u) | ((UINT)(e + 14) << 10) | ((UINT)(m * 2048) & 1023); }
+// The height the ground fog lies on: the land's around the eye, not the sea's. It follows as one walks (over 60 m of way), so a jump or a ladder leaves it where it is.
+static float AirGround(const RayViewArgs& ray, float water)
+{
+    static float ground = 0, was[2] = {}; static UINT64 at = 0; const float w = ray.clipToWorld[15] ? ray.clipToWorld[15] : 1, x = ray.posAdjust[0] + ray.clipToWorld[3] / w, y = ray.posAdjust[1] + ray.clipToWorld[7] / w, z = ray.posAdjust[2] + ray.clipToWorld[11] / w - 125;
+    const float way = hypotf(x - was[0], y - was[1]); was[0] = x; was[1] = y; if (!at || way > 3000 || g_presentIndex - at > 600) ground = z; else ground += (z - ground) * (1 - expf(-way / 4200)); at = g_presentIndex; return (std::max)(ground, water);
+}
+static int GodraysRun(int stage, void* a, void* b);
 extern "C" __declspec(dllexport) int __cdecl F4RHI_SunGodrays(int stage, void* a, void* b)
+{
+    const int r = GodraysRun(stage, a, b); if (stage == 1) LampAirLay(a, b); return r;   // the lamps' air is traced with the shafts when there are any, in one submission
+}
+static int GodraysRun(int stage, void* a, void* b)
 {
     if (stage == 1) N11_GpuProfStage("post");   // [gpu4k] F4RHI_GPUPROF: the scene is drawn, the image-space effects follow (nothing unless that switch is on)
     if (stage == 1) ReflectKeepScene(a, b);   // ray-traced reflections (rt\rt_reflect_game.inl): this is the one call the game makes after the scene is lit and before the interface
+    if (stage == 1) {
+        if (g_air > 0) g_airNow = g_air * AirWeather(); const bool fog = g_air > 0 && g_presentIndex + 1 - g_airLast.at <= 2;
+        LampAirPrepare(a, b, fog ? (std::min)(g_airLast.sigma / 0.8e-4f, 4.0f) : 0, fog ? g_airLast.drift : nullptr, g_airLast.base, g_airLast.height);
+    }
     if (stage == 1) { SmokeDraw(a, b); FlamesDraw(a, b); }   // F4RHI_SMOKE (smoke\volume.inl), F4RHI_FIRE (fire\flames.inl)
     if (!Bridged() || dv.failed || !GodraysOn()) return 0;
     if (stage == 0) {
@@ -227,12 +252,15 @@ extern "C" __declspec(dllexport) int __cdecl F4RHI_SunGodrays(int stage, void* a
         RayViewArgs ray = {}; ray.fromGame = true; ray.depthMin = GameDepthMin(); ray.bias = 1.0f; CameraRead cam = {}; CameraPick pick = {};
         if (!ReadCameraCache(&cam, &pick) || !ClipToWorld(cam.viewProj, cam.viewDir, ray.clipToWorld, nullptr) || !ReadSun(ray.toSun)) return 0;
         memcpy(ray.posAdjust, cam.posAdjust, sizeof ray.posAdjust); memset(gr.p, 0, sizeof gr.p); gr.ray = ray; gr.paramsAt = g_presentIndex + 1;
+        SkyRead s; LightRead2 l; if (SkyReadNow(&s) && (s.hour > 19.6f || s.hour < 5.4f) && !(s.kind[0] & 0x1e) && ReadSunAndAmbient(&l) && CloudsLum(l.sun) > 0.01f && ray.toSun[2] > 0.1f) {   // a clear night: the moon has its shafts too (the game gives it none); a medium without the day's amber
+            const float medium[11] = { 0.05f, 0.06f, 0.08f, 0.7f, 0.75f, 0.8f, 3.9f, 4.0f, 4.1f, 0.8f, 0.55f }; const float most = (std::max)((std::max)(l.sun[0], l.sun[1]), l.sun[2]); const float low = (std::min)(1.0f, (std::min)(fabsf(s.hour - 19.6f), fabsf(s.hour - 5.4f)) * 2);
+            for (int i = 0; i < 3; ++i) gr.p[i] = l.sun[i] * 0.55f * low; gr.p[3] = most > 0 ? 1.0f : 0.0f; memcpy(gr.p + 4, medium, sizeof medium); }
     }
     if (gr.paramsAt != g_presentIndex + 1 || !a || !b) return 0;
     gr.paramsAt = 0;
     if (classic::NoHaze()) return 0;   // the classic mode: no haze between the camera and the player
     const float* m = gr.p + 4;   // air 0-2, forward 3-5, backward 6-8, the two phase numbers 9, 10
-    const float lightScale = gr.p[3] * gr.scale;
+    const float lightScale = gr.p[3] * gr.scale * CloudsSunHere();   // (sky\clouds.inl: a cloud before the sun)
     if (gr.dark && !gr.debug && !air && !(gr.p[0] * lightScale > 0 || gr.p[1] * lightScale > 0 || gr.p[2] * lightScale > 0)) return 0;   // the apply pass would add zero
     hitch::Scope hsPass(hitch::kRtPass);   // hitch: this call was in no bucket (it showed as the game's own time)
     const double tCall = NowMs(); double tMade = 0, tTextures = 0, tTrace = 0;   // where a long call went (logged below)
@@ -289,13 +317,13 @@ extern "C" __declspec(dllexport) int __cdecl F4RHI_SunGodrays(int stage, void* a
     static struct { float height, base, drift[2], sigma, far_, shade, glow, sun, sky, hue, warm; } haze;
     if (air) {
         static UINT64 readAt = 0; static float tune[8] = {}; if (!readAt || g_presentIndex - readAt >= 30) { readAt = g_presentIndex;
-            const char* const name[8] = { "F4RHI_AIR_HEIGHT", "F4RHI_AIR_SUN", "F4RHI_AIR_SHADE", "F4RHI_AIR_GLOW", "F4RHI_AIR_WIND", "F4RHI_AIR_LEAST", "F4RHI_AIR_SKY", "F4RHI_AIR_WARM" }; const float usual[8] = { 3000, 1.7f, 0.15f, 0.4f, 40, 0.6f, 0.4f, 0 };
+            const char* const name[8] = { "F4RHI_AIR_HEIGHT", "F4RHI_AIR_SUN", "F4RHI_AIR_SHADE", "F4RHI_AIR_GLOW", "F4RHI_AIR_WIND", "F4RHI_AIR_LEAST", "F4RHI_AIR_SKY", "F4RHI_AIR_WARM" }; const float usual[8] = { 1300, 1.7f, 0.15f, 0.4f, 40, 0.6f, 0.4f, 0 };
             for (int i = 0; i < 8; ++i) { char e[32]; tune[i] = f4opt::Env(name[i], e, sizeof e) ? (float)atof(e) : usual[i]; } }
-        const double s = fmod(NowMs() * 0.001 * tune[4], 2600.0 * 4096); haze.height = tune[0] > 1 ? tune[0] : 1; haze.base = waterLevel; haze.shade = tune[2]; haze.glow = tune[3]; haze.sun = GetEnvironmentVariableA("F4RHI_AIR_SUN", nullptr, 0) ? tune[1] : tune[1] / (g_air >= 1 ? 1.0f : g_air > 0.4f ? g_air : 0.4f);   /* less haze, the same beams: under 1 the sun gives it as much more as there is less of it */ haze.sky = tune[6]; haze.warm = tune[7] > 0 ? (tune[7] < 1 ? tune[7] : 1) : 0;
+        const double s = fmod(NowMs() * 0.001 * tune[4], 2600.0 * 4096); haze.height = tune[0] > 1 ? tune[0] : 1; haze.base = AirGround(gr.ray, waterLevel); haze.shade = tune[2]; haze.glow = tune[3]; haze.sun = GetEnvironmentVariableA("F4RHI_AIR_SUN", nullptr, 0) ? tune[1] : tune[1] / (g_airNow >= 1 ? 1.0f : g_airNow > 0.3f ? g_airNow : 0.3f); haze.sun *= CloudsSunHere();   /* less haze, the same beams: under 1 the sun gives it as much more as there is less of it */ haze.sky = tune[6]; haze.warm = tune[7] > 0 ? (tune[7] < 1 ? tune[7] : 1) : 0;
         haze.drift[0] = (float)s; haze.drift[1] = (float)(s * 0.35); {   // thickness: what the weather's own fog hides at 10,000 units, spread evenly (its curve rises steeply near the eye and is flat beyond)
             const float at = 10000 * g_airFog[0] - g_airFog[2]; float hides = at > 0 ? powf(at, g_airFog[7]) : 0; if (!(hides >= 0)) hides = 0; { const float own = (hides - 0.35f) / 0.4f; haze.hue = 0.15f + 0.85f * (own < 0 ? 0 : own > 1 ? 1 : own); }   // a clear day's fog colour is the blue of the sky: near haze is grey (the original game's street haze: red 112, green 116, blue 119). Weather with a fog of its own keeps its colour
             if (hides < tune[5]) hides = tune[5]; if (hides > 0.95f) hides = 0.95f;   // never less than F4RHI_AIR_LEAST: a clear day's own fog is nothing over the length of a street, and beams need air to show in
-            haze.sigma = gr.ray.posAdjust[2] < waterLevel ? 0 : g_air * -logf(1 - hides) / 10000; haze.far_ = 60000;   // (under water: the game's own fog alone)
+            haze.sigma = gr.ray.posAdjust[2] < waterLevel ? 0 : g_airNow * -logf(1 - hides) / 10000; haze.far_ = 60000; memcpy(g_airLast.drift, haze.drift, 8); g_airLast.base = haze.base; g_airLast.height = haze.height; g_airLast.sigma = haze.sigma; g_airLast.at = g_presentIndex + 1;   // (under water: the game's own fog alone)
         }
         static UINT64 said = 0; if (!said || g_presentIndex - said >= 600) { said = g_presentIndex; const float* f = g_airFog;
             Log("outdoor haze: water level %.0f; weather's fog reaches %.0f units (offset %.3f, power %.2f, limit %.2f); near low %.3f %.3f %.3f, near high %.3f %.3f %.3f, far low %.3f %.3f %.3f, far high %.3f %.3f %.3f; high part x%.2f, heights %.6f %.6f %.3f %.3f; shafts' light %.2f %.2f %.2f",
@@ -306,14 +334,14 @@ extern "C" __declspec(dllexport) int __cdecl F4RHI_SunGodrays(int stage, void* a
     const double t0 = NowMs();
     {
         float c[32] = {}; memcpy(c, gr.ray.clipToWorld, 64);
-        if (air) { memcpy(&c[24], gr.ray.posAdjust, 12); c[27] = haze.height; c[28] = haze.drift[0]; c[29] = haze.drift[1]; c[30] = haze.base; c[31] = haze.sigma; }
+        if (air) { memcpy(&c[24], gr.ray.posAdjust, 12); c[27] = haze.height; c[28] = haze.drift[0]; c[29] = haze.drift[1]; { const UINT two = AirHalf(haze.base) | AirHalf(waterLevel) << 16; memcpy(&c[30], &two, 4); } c[31] = haze.sigma; }
         static UINT64 askedAt = 0; static bool jitter = true, edges = true; if (!askedAt || g_presentIndex - askedAt >= 30) { askedAt = g_presentIndex; jitter = !EnvIs("F4RHI_GODRAYS_JITTER", "0"); edges = !EnvIs("F4RHI_GODRAYS_EDGES", "0"); char e[16]; if (GetEnvironmentVariableA("F4RHI_GODRAYS_STEPS", e, sizeof e) && atoi(e) > 0 && atoi(e) <= 64) gr.steps = (UINT)atoi(e); else gr.steps = jitter && gr.pack && gr.psKeep && !(GetEnvironmentVariableA("F4RHI_GODRAYS_KEEP", e, sizeof e) && atoi(e) < 2) ? 4 : 8; }   // four are enough where 16 frames are averaged: 4 looked like 8 under the highway, 3 and 2 did not (docs\port\water.md)
         const UINT size = (RenderW() & 0xffff) | (RenderH() << 16), stepsWord = gr.steps | (SolidFirst() ? 0x400000u : 0u) | (gr.pack ? 0x10000u : 0u) | (gr.pack && gr.stride == 4 ? 0x20000u : 0u) | (gr.opaque ? 0x80000u : 0u) | (dull ? 0x100000u : 0u) | (edges ? 0x200000u : 0u) | (jitter ? ((UINT)(g_presentIndex * 159) & 255) << 24 : 0u);   // (159 of 256: the golden ratio)
         memcpy(&c[16], &size, 4); memcpy(&c[17], &stepsWord, 4); c[18] = gr.reach;
         c[19] = (m[0] + m[1] + m[2] + m[3] + m[4] + m[5] + m[6] + m[7] + m[8]) / 3 * 0.0001f * gr.unit;   // mean extinction a game unit: weights the samples by what reaches the eye
         memcpy(&c[20], gr.ray.toSun, 12); c[23] = gr.ray.depthMin;
         const D3D12_RECT packed = { 0, 0, (LONG)((RenderW() + gr.stride - 1) / gr.stride), (LONG)((RenderH() + gr.stride - 1) / gr.stride) };   // one traced pixel for every 2 x 2 of the rendered rectangle
-        if (!TracePass(depth, gr.ray, gr.pso.Get(), gr.lit12.Get(), gr.rtvHeap->GetCPUDescriptorHandleForHeapStart(), c, "god rays", gr.pack ? &packed : nullptr, 32)) return 0;
+        if (!TracePass(depth, gr.ray, gr.pso.Get(), gr.lit12.Get(), gr.rtvHeap->GetCPUDescriptorHandleForHeapStart(), c, "god rays", gr.pack ? &packed : nullptr, 32, 0, &g_traceAlso)) return 0;
     }
     tTrace = NowMs() - t0; gr.ms += tTrace;
     {
@@ -322,7 +350,7 @@ extern "C" __declspec(dllexport) int __cdecl F4RHI_SunGodrays(int stage, void* a
         if (air) {
             v[40] = gr.ray.posAdjust[2]; v[41] = haze.base; v[42] = haze.height; v[43] = haze.sigma; v[44] = haze.far_; v[45] = dull ? 0.7f : haze.shade; v[46] = haze.sun; v[47] = haze.sky;
             const float top = gr.p[0] > gr.p[1] ? (gr.p[0] > gr.p[2] ? gr.p[0] : gr.p[2]) : (gr.p[1] > gr.p[2] ? gr.p[1] : gr.p[2]);
-            for (int i = 0; i < 3; ++i) v[48 + i] = top > 0 ? gr.p[i] / top : 1.0f; v[51] = haze.glow; memcpy(&v[52], g_airFog, sizeof g_airFog); v[52] = haze.hue; v[53] = haze.warm; v[55] = 0;   // (the shader has no use for the fog's reach)
+            for (int i = 0; i < 3; ++i) v[48 + i] = top > 0 ? gr.p[i] / top : 1.0f; v[51] = haze.glow; memcpy(&v[52], g_airFog, sizeof g_airFog); v[52] = haze.hue; v[53] = haze.warm; v[55] = waterLevel;   // (the shader has no use for the fog's reach)
         }
         v[16] = gr.p[0] * k; v[17] = gr.p[1] * k; v[18] = gr.p[2] * k; v[19] = 0;
         v[20] = m[0] * s; v[21] = m[1] * s; v[22] = m[2] * s; v[23] = m[9] > 0.999f ? 0.999f : m[9];

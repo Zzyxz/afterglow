@@ -105,6 +105,8 @@ static void CloudsConstants(float* k, const float* clipToWorld)
 // One draw of the sky's shader, before the game sets it up. `property`: a BSSkyShaderProperty: colour +0x70, layer +0xa4, type +0xa8 (3: a sheet of clouds). 1: this draw shows nothing (its colour is taken away).
 extern "C" __declspec(dllexport) int __cdecl F4RHI_SkyDraw(void* rendererData, void* renderTargetManager, const char* property, unsigned)
 {
+    // 0: draw it as it is; 1: not at all; 2 and more: that many thousandths of it, and two. The sun's disc is far brighter than the picture holds: the last hundredth that a closed sheet lets through still shows as a coin.
+    if (property && *(const int*)(property + 0xa8) == 0 && cl_.on && cl_.maps >= 2 && cl_.now.sheet > 0.05f && g_presentIndex + 1 - cl_.shownAt <= 2 && OnMainThread()) { const float v = (std::min)((std::max)((0.85f - cl_.now.sheet) / 0.8f, 0.0f), 1.0f); return 2 + (int)(1000 * v * v); }
     if (!property || *(const int*)(property + 0xa8) != 3 || g.mode != 3 || !Bridged() || dv.failed || !dv.deferred || !CloudsOn() || !rendererData || !renderTargetManager || !OnMainThread()) return 0;
     Clouds& c = cl_; const UINT64 frame = g_presentIndex + 1; const game::RendererData* rd = static_cast<const game::RendererData*>(rendererData); const UINT main = reinterpret_cast<const UINT*>(static_cast<const char*>(renderTargetManager) + game::kRenderTargetIds)[game::RT_MAIN];
     if (c.failed || main >= 101 || !rd->renderTargets[main].rtView) return 0; ComPtr<ID3D11RenderTargetView> v; ComPtr<ID3D11DepthStencilView> z; g.context11->OMGetRenderTargets(1, &v, &z); if (v.Get() != rd->renderTargets[main].rtView || !z) return 0;   // the world's own picture alone
@@ -117,7 +119,9 @@ extern "C" __declspec(dllexport) int __cdecl F4RHI_SkyDraw(void* rendererData, v
     ID3D11DeviceContext* dc = dv.deferred.Get(); const bool show = CloudsMarch(dc, s);
     {   // light: what the weather's own clouds have at this hour; how much of it is the sun's, from the sun against the sky
         const float scale = SkyScale(), ratio = CloudsLum(l.sun) / (CloudsLum(l.amb[3]) + 0.02f), sunny = ratio / (ratio + 0.9f); float up[3], low[3]; for (int i = 0; i < 3; ++i) { up[i] = CloudsLinear(s.colors[0][i]) * scale; low[i] = CloudsLinear(s.colors[8][i]) * scale; }
-        const float top = (std::max)(CloudsLum(l.sun), 1e-4f); for (int i = 0; i < 3; ++i) { const float own = seenW > 0 ? seen[i] / seenW * scale : low[i], hue = own * (0.6f + 0.4f * l.sun[i] / top); c.bright[i] = hue * (0.25f + 1.35f * sunny); c.darkC[i] = (own * (0.85f - 0.55f * sunny) + (0.35f - 0.1f * sunny) * up[i] + 0.15f * low[i]) * (1 + 2 * s.flash); }
+        const float top = (std::max)(CloudsLum(l.sun), 1e-4f); for (int i = 0; i < 3; ++i) { const float own = seenW > 0 ? seen[i] / seenW * scale : low[i], hue = own * (0.6f + 0.4f * l.sun[i] / top); c.bright[i] = hue * (0.25f + 0.88f * sunny); c.darkC[i] = (own * (0.78f - 0.58f * sunny) + (0.33f - 0.08f * sunny) * up[i] + 0.13f * low[i]) * (1 + 2 * s.flash); }
+        {   // the game paints its sheets in strong colours, a pink dawn above all: on a body with a light and a dark side half of that is enough. And no brighter than leaves the picture room for the shading
+            const float a = CloudsLum(c.bright), b = CloudsLum(c.darkC), most = 1.05f, fit = a > 0.6f ? (0.6f + (most - 0.6f) * (1 - expf(-(a - 0.6f) / (most - 0.6f)))) / a : 1; for (int i = 0; i < 3; ++i) { c.bright[i] = (a + (c.bright[i] - a) * 0.5f) * fit; c.darkC[i] = b + (c.darkC[i] - b) * 0.65f; } }
         static UINT64 said = 0; if (!said || frame - said > 1500) { said = frame; Log("clouds: cover %.2f %.2f %.2f, sheet %.2f; weather %08x class %d, %.2f from class %d; wind %.2f toward %.2f; map %llu took %.0f ms; sky light x %.2f, sun to sky %.2f, sunny side %.3f %.3f %.3f, shade %.3f %.3f %.3f", c.now.cover[0], c.now.cover[1], c.now.cover[2], c.now.sheet, s.form[0], s.kind[0], s.pct, s.kind[1], s.wind, s.angle, c.maps, c.span, scale, ratio, c.bright[0], c.bright[1], c.bright[2], c.darkC[0], c.darkC[1], c.darkC[2]); }
         if (show) {
             float k[52]; CloudsConstants(k, clip); memcpy(&k[36], low, 12); UINT vps = 1; D3D11_VIEWPORT vp = {}; g.context11->RSGetViewports(&vps, &vp); vp.MinDepth = 0; vp.MaxDepth = 1; ID3D11Buffer* cb = c.show.Get(); const float one[4] = { 1, 1, 1, 1 };
@@ -127,12 +131,24 @@ extern "C" __declspec(dllexport) int __cdecl F4RHI_SkyDraw(void* rendererData, v
     }
     ComPtr<ID3D11CommandList> list; if (SUCCEEDED(dc->FinishCommandList(FALSE, &list))) g.context11->ExecuteCommandList(list.Get(), TRUE); return show;
 }
+// How much of the sun gets to the land around the eye through the clouds, 0..1, over the last second: for its shafts. Sixteen texels of the shadow map, read back some frames later.
+static struct { ComPtr<ID3D11Texture2D> back[4]; UINT64 asked[4] = {}, at = 0; float now = 1, want = 1; double last = 0; int next = 0; } csh;
+static float CloudsSunHere() { return csh.at && g_presentIndex + 1 - csh.at < 30 ? csh.now : 1.0f; }
+static void CloudsSunAsk(const CloudMap& m, float u, float v, float strength)
+{
+    const UINT64 frame = g_presentIndex + 1; D3D11_TEXTURE2D_DESC t = {}; t.Width = t.Height = 4; t.MipLevels = t.ArraySize = 1; t.SampleDesc.Count = 1; t.Format = DXGI_FORMAT_R16_FLOAT; t.Usage = D3D11_USAGE_STAGING; t.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    const int i = csh.next; csh.next = (i + 1) & 3; if (!csh.back[i] && FAILED(g.device11->CreateTexture2D(&t, nullptr, &csh.back[i]))) return;
+    if (csh.asked[i] && frame - csh.asked[i] >= 3) { D3D11_MAPPED_SUBRESOURCE p; if (SUCCEEDED(g.context11->Map(csh.back[i].Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &p))) { float sum = 0; for (int y = 0; y < 4; ++y) for (int x = 0; x < 4; ++x) { const UINT h = ((const UINT16*)((const char*)p.pData + y * p.RowPitch))[x]; const int e = h >> 10 & 31; sum += e ? ldexpf((float)(1024 + (h & 1023)), e - 25) : 0; } g.context11->Unmap(csh.back[i].Get(), 0); const float s = sum / 16; if (s >= 0 && s <= 1.01f) { csh.want = 1 + (s - 1) * strength; csh.at = frame; } } }
+    const UINT x = (UINT)(std::min)((std::max)(u * kShadeN - 2, 0.0f), kShadeN - 4.0f), y = (UINT)(std::min)((std::max)(v * kShadeN - 2, 0.0f), kShadeN - 4.0f); const D3D11_BOX b = { x, y, 0, x + 4, y + 4, 1 }; g.context11->CopySubresourceRegion(csh.back[i].Get(), 0, 0, 0, 0, m.shade.Get(), 0, &b); csh.asked[i] = frame;
+    const double now = NowMs(); const float k = csh.last ? (float)(std::min)((now - csh.last) / 900, 1.0) : 1; csh.last = now; csh.now += (csh.want - csh.now) * k;
+}
 // After the sun's mask: what the clouds hold back of it. The targets are the ones the mask was multiplied into (F4RHI_SunShadows).
 static void CloudsShadow(const ApplyTargets& t, const RayViewArgs& ray)
 {
     Clouds& c = cl_; if (!CloudsOn() || !(c.shadows > 0) || c.maps < 2 || !c.made || g_presentIndex + 1 - c.shownAt > 3 || !dv.depth11 || !dv.multiply11) return;   // (no sky seen lately: indoors)
     if (c.depthOf != dv.depth11.Get()) { c.depthSrv.Reset(); if (FAILED(g.device11->CreateShaderResourceView(dv.depth11.Get(), nullptr, &c.depthSrv))) return; c.depthOf = dv.depth11.Get(); }
     float k[52]; CloudsConstants(k, ray.clipToWorld); if (k[39] < 0.01f) return; memcpy(&k[40], ray.toSun, 12); const double px = g_cameraPos[0] * kCloudMetres + c.drift[0], py = g_cameraPos[1] * kCloudMetres + c.drift[1]; k[20] = (float)(px - c.map[c.older].place[0]); k[21] = (float)(py - c.map[c.older].place[1]); k[24] = (float)(px - c.map[c.newer].place[0]); k[25] = (float)(py - c.map[c.newer].place[1]);
+    if (!(g_presentIndex & 3)) { const float up = (std::max)(ray.toSun[2], 0.12f); CloudsSunAsk(c.map[c.newer], (k[24] - ray.toSun[0] / up * c.eyeZ) / kShadeWide + 0.5f, (k[25] - ray.toSun[1] / up * c.eyeZ) / kShadeWide + 0.5f, 0.85f * (1 - c.now.sheet)); }
     ID3D11DeviceContext* dc = dv.deferred.Get(); D3D11_VIEWPORT vp = { 0, 0, (float)RenderW(), (float)RenderH(), 0, 1 }; const float one[4] = { 1, 1, 1, 1 }; ID3D11Buffer* cb = c.show.Get(); ID3D11SamplerState* sm = c.clamp.Get(); ID3D11ShaderResourceView* sr[3] = { c.map[c.older].shadeFrom.Get(), c.map[c.newer].shadeFrom.Get(), c.depthSrv.Get() }, *no[3] = {};
     dc->UpdateSubresource(cb, 0, nullptr, k, 0, 0); dc->OMSetRenderTargets((UINT)t.count, t.rtv, nullptr); dc->OMSetBlendState(dv.multiply11.Get(), one, ~0u); dc->RSSetState(c.raster.Get()); dc->RSSetViewports(1, &vp); dc->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     dc->VSSetShader(c.vs.Get(), nullptr, 0); dc->PSSetShader(c.ps[3].Get(), nullptr, 0); dc->PSSetConstantBuffers(1, 1, &cb); dc->PSSetShaderResources(4, 3, sr); dc->PSSetSamplers(1, 1, &sm); dc->Draw(3, 0); dc->PSSetShaderResources(4, 3, no);

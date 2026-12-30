@@ -50,6 +50,7 @@ if ($LASTEXITCODE) { throw "dxc failed ($LASTEXITCODE)" }
 & $dxc.FullName -nologo -T ps_6_5 -E main -O3 -Vn kGodraysPs -Fh (Join-Path $out 'godrays_ps.h') (Join-Path $here 'shaders\godrays.hlsl') | Out-Null
 if ($LASTEXITCODE) { throw "dxc failed ($LASTEXITCODE)" }
 & $dxc.FullName -nologo -T ps_6_5 -E main -O3 -Vn kSmokePs -Fh (Join-Path $out 'smoke_ps.h') (Join-Path $here 'shaders\smoke.hlsl') | Out-Null
+& $dxc.FullName -nologo -T ps_6_5 -E main -O3 -Vn kAirPs -Fh (Join-Path $out 'air_ps.h') (Join-Path $here 'shaders\air.hlsl') | Out-Null
 if ($LASTEXITCODE) { throw "dxc failed ($LASTEXITCODE)" }
 [IO.File]::WriteAllText((Join-Path $out 'godrays_hlsli.h'), "static const char kGodraysHlsli[] = R`"f4rhi(`n" + [IO.File]::ReadAllText((Join-Path $here 'rt\rt_godrays.hlsli')) + ")f4rhi`";`n")
 

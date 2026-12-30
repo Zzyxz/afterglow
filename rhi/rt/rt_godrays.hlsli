@@ -100,11 +100,13 @@ float AirNoise(float3 p)
 // The base is the water level: where the view ray meets it (1e9: nowhere). The depth buffer holds the bed under the water, not its surface.
 float AirWater(float eyeZ, float dirZ, float base) { return eyeZ > base && dirZ < -1e-5 ? (base - eyeZ) / dirZ : 1e9; }
 float AirHeight(float z, float base, float h) { float up = max(z - base, 0); return 0.85 * exp(-up / h) + 0.15 * exp(-up / (6 * h)); }
+float AirNoise2(float2 p) { int2 i = int2(floor(p)); float2 f = p - floor(p); f = f * f * (3 - 2 * f); return lerp(lerp(AirHash(int3(i, 0)), AirHash(int3(i + int2(1, 0), 0)), f.x), lerp(AirHash(int3(i + int2(0, 1), 0)), AirHash(int3(i + 1, 0)), f.x), f.y); }
 float AirDensity(float3 w, float2 drift, float base, float h)
 {
-    float3 p = float3(w.xy + drift, w.z * 2.5);
-    float n = 0.65 * AirNoise(p / 2600.0) + 0.35 * AirNoise(float3(p.xy + drift * 0.6, p.z) / 800.0);
-    return AirHeight(w.z, base, h) * lerp(1.0, smoothstep(0.2, 0.8, n) * 2.0, 0.6);
+    float high = AirHeight(w.z, base, h); if (high < 0.004) return high; float3 p = float3(w.xy + drift, w.z * 2.5);   // (far above it: nothing to be uneven)
+    float n = 0.65 * AirNoise2(p.xy / 2600.0) + 0.35 * AirNoise(float3(p.xy + drift * 0.6, p.z) / 800.0);
+    float bank = smoothstep(0.3, 0.72, AirNoise2((w.xy + drift * 1.4) / 9000.0));   // banks of it, with thinner air between them
+    return high * lerp(1.0, smoothstep(0.2, 0.8, n) * 2.0, 0.6) * (0.4 + 1.2 * bank);
 }
 
 // Light scattered toward the eye along a view ray `reach` long (in the medium's unit of length), of which the share

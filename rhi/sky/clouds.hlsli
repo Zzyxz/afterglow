@@ -25,34 +25,39 @@ float ToShell(float3 d, float h) { float r = kEarth + place.z, b = r * d.z, e = 
 float Height(float3 p) { return p.z + place.z + dot(p.xy, p.xy) / (2 * kEarth); }
 float Remap(float x, float a, float b) { return saturate((x - a) / max(b - a, 1e-4)); }
 
-// How thick the low layer is at p, 0..1. fine: with the frayed edges.
+// How thick the low layer is at p, 0..1. fine: with the frayed edges. Heaps come from four sizes of the same noise, so an outline is ragged at every size, and thin out
+// toward their edges instead of ending there; two sizes of finer noise, pulled about by a third, draw them into shreds.
 float LowAt(float3 p, float mip, bool fine)
 {
     float h = (Height(p) - kLow.x) / (kLow.y - kLow.x); if (h <= 0 || h >= 1) return 0;
-    float2 g = p.xy + place.xy; float lean = h * 350; float3 q = float3(g + wind.xy * lean, 0);                       // tops lean with the wind
-    float4 wide = tShape.SampleLevel(wrapSampler, float3(g / 19000, place.w), 0); float land = saturate(cover.x + (wide.b - 0.5) * 0.9 * (1 - cover.w));   // where there are more of them and where fewer
-    float top = lerp(lerp(0.32, 0.95, Remap(wide.g, 0.3, 0.75)), 0.8, cover.w), rise = smoothstep(0, 0.09, h) * smoothstep(top, top * 0.45, h);
-    float s = tShape.SampleLevel(wrapSampler, float3(q.xy / 5600, h * 0.29 + place.w * 2.3), mip).r;
-    float d = Remap(s * lerp(rise, sqrt(rise), cover.w), 1 - (1.05 + 0.06 * cover.w) * land, 1); if (d <= 0) return 0; if (!fine) return saturate((d - 0.2 * (1 - cover.w)) * 4);
-    float3 e = tFine.SampleLevel(wrapSampler, float3(q.xy / 1500, h * 1.05 + place.w * 9), mip).rgb, e2 = tFine.SampleLevel(wrapSampler, float3(q.yx / 330 + 0.37, h * 4.7 - place.w * 17), mip + 0.5).rgb;
-    float f = 1 - (dot(e, float3(0.5, 0.3, 0.2)) * 0.68 + dot(e2, float3(0.5, 0.3, 0.2)) * 0.32); f = saturate((f - 0.5) * 1.8 + 0.5); f = lerp(1 - f, f, saturate(h * 6 + 0.3));   // wisps below, billows above
-    return saturate(Remap(d, f * 0.64 * (1 - 0.45 * cover.w), 1) * lerp(4, 3, cover.w)) * (0.55 + 0.45 * saturate(h * 2.5));
+    float2 g = p.xy + place.xy; float lean = h * 420; float3 q = float3(g + wind.xy * lean, 0); float form = place.w * 2.3;
+    float4 wide = tShape.SampleLevel(wrapSampler, float3(g / 23000, place.w), 0); float land = saturate(cover.x + (wide.b - 0.5) * 1.0 * (1 - cover.w));
+    float top = lerp(lerp(0.22, 0.95, wide.g * wide.g), 0.8, cover.w), rise = smoothstep(0, 0.12, h) * smoothstep(top, top * 0.25, h);
+    float up = lerp(rise, sqrt(rise), cover.w), least = 1 - (0.98 + 0.12 * cover.w) * land, s = 0.60 * tShape.SampleLevel(wrapSampler, float3(q.xy / 7400, h * 0.22 + form), mip).r;
+    if ((s + 0.40 - 0.1552) * 1.45 * up <= least) return 0;   // whatever the smaller sizes add
+    s += 0.27 * tShape.SampleLevel(wrapSampler, float3(q.yx / 2900 + 0.31, h * 0.55 + form * 2), mip).r; s += fine ? 0.13 * tShape.SampleLevel(wrapSampler, float3(q.xy / 1130 + 0.67, h * 1.4 + form * 4), mip + 0.5).r : 0.065;
+    s = saturate((s - 0.5) * 1.45 + 0.5); float d = Remap(s * up, least, 1); if (d <= 0) return 0; if (!fine) return saturate((d - 0.10 * (1 - cover.w)) * 2.2);
+    float3 pull = tShape.SampleLevel(wrapSampler, float3(q.xy / 1700, h * 0.9 + form * 3), mip).rgb - 0.5; float2 w = q.xy + pull.xy * 260 * (1.3 - h);
+    float3 e = tFine.SampleLevel(wrapSampler, float3(w / 900, h * 1.7 + place.w * 9), mip).rgb; float e2 = tShape.SampleLevel(wrapSampler, float3(w.yx / 420, h * 3.6 - place.w * 17), mip + 0.5).r;
+    float f = lerp(1 - dot(e, float3(0.5, 0.3, 0.2)), e2, 0.45); f = saturate((f - 0.5) * 1.6 + 0.5); f = lerp(1 - f, f, saturate(h * 5 + 0.2));
+    d = Remap(d, f * 0.42 * (1 - 0.45 * cover.w), 1); return saturate(d * lerp(2.3, 2.6, cover.w)) * (0.35 + 0.65 * saturate(h * 2.2));
 }
-float MiddleAt(float3 p, float mip)
+float MiddleAt(float3 p, float mip)   // a thin veil that has broken up into ripples and shreds
 {
     float h = (Height(p) - kMiddle.x) / (kMiddle.y - kMiddle.x); if (h <= 0 || h >= 1 || cover.y <= 0.01) return 0; float2 g = p.xy + place.xy * 1.35 + 7100;
-    float wide = tShape.SampleLevel(wrapSampler, float3(g / 31000, 0.37 + place.w), 0).b, land = saturate(cover.y + (wide - 0.5) * 1.4);
-    float s = Remap(tShape.SampleLevel(wrapSampler, float3(g / 9900, h * 0.07 + 0.6), mip).r * (1 - pow(abs(2 * h - 1), 3)), 1 - land, 1); if (s <= 0) return 0;   // rows of small ones, in fields
-    float3 e = tFine.SampleLevel(wrapSampler, float3(g / 3300, h * 0.21 + place.w * 3), mip).rgb, e2 = tFine.SampleLevel(wrapSampler, float3(g.yx / 900, h * 0.8), mip + 0.5).rgb;
-    float f = 1 - (0.75 * dot(e, float3(0.55, 0.3, 0.15)) + 0.25 * e2.r); return saturate(Remap(s, saturate((f - 0.5) * 1.8 + 0.5) * 0.72, 1) * 2) * 0.7;
+    float wide = tShape.SampleLevel(wrapSampler, float3(g / 37000, 0.37 + place.w), 0).b, land = saturate(cover.y + (wide - 0.5) * 1.5); if (land <= 0.02) return 0;
+    float2 pull = tShape.SampleLevel(wrapSampler, float3(g / 5200, 0.2 + place.w * 3), mip).rb - 0.5; g += pull * 900;
+    float s = 0.5 * tShape.SampleLevel(wrapSampler, float3(g / 13000, h * 0.05 + 0.6), mip).r + 0.3 * tShape.SampleLevel(wrapSampler, float3(g.yx / float2(3400, 5200), h * 0.15), mip).r + 0.2 * tShape.SampleLevel(wrapSampler, float3(g / 1300, h * 0.4), mip + 0.5).r;
+    s = Remap(saturate((s - 0.5) * 1.5 + 0.5) * (1 - pow(abs(2 * h - 1), 2)), 1 - land, 1.05); return s * s * 1.6 + s * 0.15;
 }
 float HighAt(float2 g0, float mip)
 {
     if (cover.z <= 0.01) return 0; float2 g = g0 + place.xy * 1.8 - 5200, a = wind.xy, o = float2(dot(g, a), dot(g, float2(-a.y, a.x)));
     float bend = tShape.SampleLevel(wrapSampler, float3(g / 61000, 0.81), 0).b; o.y += bend * 3000;                 // long threads, combed by the wind up there
     float wide = tShape.SampleLevel(wrapSampler, float3(g / 41000, 0.13 + place.w), 0).b, land = saturate(cover.z + (wide - 0.5) * 1.5);
-    float s = 0.6 * tShape.SampleLevel(wrapSampler, float3(o.x / 38000, o.y / 9000, 0.45), mip).r + 0.27 * tShape.SampleLevel(wrapSampler, float3(o.x / 15000, o.y / 2300, 0.2), mip).r + 0.13 * tShape.SampleLevel(wrapSampler, float3(o.x / 6000, o.y / 700, 0.7), mip).r;
-    return Remap(s, 1 - 0.8 * land, 1.25);
+    float2 pull = tShape.SampleLevel(wrapSampler, float3(g / 19000, 0.33), mip).rb - 0.5; o += pull * float2(2600, 900);
+    float s = 0.45 * tShape.SampleLevel(wrapSampler, float3(o.x / 42000, o.y / 14000, 0.45), mip).b + 0.33 * tShape.SampleLevel(wrapSampler, float3(o.x / 26000, o.y / 5200, 0.2), mip).r + 0.14 * tShape.SampleLevel(wrapSampler, float3(o.x / 13000, o.y / 2300, 0.7), mip).r + 0.08 * tShape.SampleLevel(wrapSampler, float3(o.x / 5200, o.y / 1100, 0.9), mip + 0.5).r;
+    s = Remap(s, 0.78 - 0.55 * land, 1); return s * s * 1.7;
 }
 float Hg(float g, float c) { return (1 - g * g) / (4 * kPi * pow(max(1 + g * g - 2 * g * c, 1e-4), 1.5)); }
 // Sunlight that has come through `deep` of cloud and goes on to the eye: once scattered, and what has been thrown about inside (softer and further each time).
@@ -65,20 +70,20 @@ float Order(float2 p) { return frac(52.9829189 * frac(dot(p, float2(0.06711056, 
 // One place of the sky's map. r: sunlight, g: light of the sky, both of what the clouds send; b: how far off they are (kilometres, weighted); a: what gets through.
 float4 sky(V i) : SV_Target
 {
-    float3 d = MapToSky(i.pos.xy / wind.w), sun = toSun.xyz; float c = dot(d, sun), through = 1, lit = 0, own = 0, way = 0, seen = 0, jitter = 0.15 + 0.7 * Order(i.pos.xy + 37 * frac(place.w * 7919));
+    float3 d = MapToSky(i.pos.xy / wind.w), sun = toSun.xyz; float c = dot(d, sun), through = 1, lit = 0, own = 0, way = 0, seen = 0, jitter = 0.125 + 0.25 * (((uint)i.pos.x & 1) * 2 + (((uint)i.pos.x ^ (uint)i.pos.y) & 1));
     if (d.z < -0.045) return float4(0, 0, 0, 1);
     {   // low
-        float a = ToShell(d, kLow.x), b = ToShell(d, kLow.y), len = min(b - a, 14000), n = clamp(len / 28, 56, 144), dt = len / n, t = a + dt * jitter, mip = clamp(log2(a / 9000), 0, 3);
+        float a = ToShell(d, kLow.x), b = ToShell(d, kLow.y), len = min(b - a, 14000), n = clamp(len / 26, 60, 144), dt = len / n, t = a + dt * jitter, mip = clamp(log2(a / 9000), 0, 3);
         [loop] for (int k = 0; k < (int)n && through > 0.01; ++k, t += dt) {
             float3 p = d * t; float m = LowAt(p, mip, true); if (m <= 0) continue; float h = saturate((Height(p) - kLow.x) / (kLow.y - kLow.x)), x = m * wind.z, deep = 0, s0 = 25;
             [loop] for (int j = 0; j < 6; ++j) { float s1 = s0 * 1.9; deep += LowAt(p + sun * (0.5 * (s0 + s1)), mip + 0.5 * j, j < 2) * (s1 - s0); s0 = s1; } deep *= wind.z;
-            float step = exp(-x * dt), w = through * (1 - step), powder = 1 - 0.55 * exp(-deep * 2 - x * 60) * saturate(0.6 - 0.4 * c);
+            float step = exp(-x * dt), w = through * (1 - step), powder = 1 - 0.45 * exp(-deep * 1.5 - x * 40) * saturate(0.6 - 0.4 * c);
             lit += w * Scatter(deep, c) * powder; own += w * (0.22 + 0.78 * h) * lerp(1, 0.62, cover.w * (1 - h)); way += w * t; seen += w; through *= step;
         }
     }
     [branch] if (through > 0.02) {   // middle
         float a = ToShell(d, kMiddle.x), b = ToShell(d, kMiddle.y), len = min(b - a, 9000), dt = len / 16, t = a + dt * jitter, mip = clamp(log2(a / 16000), 0, 3);
-        for (int k = 0; k < 16; ++k, t += dt) { float3 p = d * t; float m = MiddleAt(p, mip); if (m <= 0) continue; const float thick = 0.006; float deep = (m * 120 + MiddleAt(p + sun * 160, mip + 1) * 240) * thick, step = exp(-m * thick * dt), w = through * (1 - step);
+        for (int k = 0; k < 16; ++k, t += dt) { float3 p = d * t; float m = MiddleAt(p, mip); if (m <= 0) continue; const float thick = 0.0042; float deep = (m * 120 + MiddleAt(p + sun * 160, mip + 1) * 240) * thick, step = exp(-m * thick * dt), w = through * (1 - step);
             lit += w * Scatter(deep, c); own += w * 0.85; way += w * t; seen += w; through *= step; }
     }
     [branch] if (through > 0.02) {   // high
@@ -109,10 +114,9 @@ cbuffer Show : register(b1) {
 float4 Map(Texture2D<float4> t, float3 d, float2 moved)
 {
     float far = t.SampleLevel(clampSampler, SkyToMap(d), 0).b * 1000; float2 uv = SkyToMap(normalize(float3(d.xy * far + moved, d.z * far)));
-    float2 p = uv * size.w - 0.5, i = floor(p), f = p - i, w0 = f * (-0.5 + f * (1 - 0.5 * f)), w1 = 1 + f * f * (1.5 * f - 2.5), w2 = f * (0.5 + f * (2 - 1.5 * f)), w3 = f * f * (0.5 * f - 0.5), w12 = w1 + w2;   // Catmull-Rom in five reads: the texels do not show
-    float2 a = (i - 0.5) / size.w, b = (i + 0.5 + w2 / w12) / size.w, c = (i + 2.5) / size.w; float4 s = 0; float n = 0, w;
-    w = w12.x * w0.y; s += w * t.SampleLevel(clampSampler, float2(b.x, a.y), 0); n += w; w = w0.x * w12.y; s += w * t.SampleLevel(clampSampler, float2(a.x, b.y), 0); n += w; w = w12.x * w12.y; s += w * t.SampleLevel(clampSampler, b, 0); n += w;
-    w = w3.x * w12.y; s += w * t.SampleLevel(clampSampler, float2(c.x, b.y), 0); n += w; w = w12.x * w3.y; s += w * t.SampleLevel(clampSampler, float2(b.x, c.y), 0); n += w; s /= n; return float4(max(s.rgb, 0), saturate(s.a));
+    // Four reads half a texel out: any two neighbours count alike, so the four offsets the march uses in turn (sky, jitter) cancel out exactly.
+    float2 e = 0.5 / size.w; float4 s = 0.25 * (t.SampleLevel(clampSampler, uv - e, 0) + t.SampleLevel(clampSampler, uv + e, 0) + t.SampleLevel(clampSampler, uv + float2(e.x, -e.y), 0) + t.SampleLevel(clampSampler, uv + float2(-e.x, e.y), 0));
+    return float4(max(s.rgb, 0), saturate(s.a));
 }
 float4 lay(V i) : SV_Target
 {
