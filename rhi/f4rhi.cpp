@@ -7996,6 +7996,18 @@ extern "C++" {   // (this stretch of the file is inside an extern "C" block; Opt
 #include "classic/parts.inl"      // ... tests: whether a part of a list counts, what the cutaway costs
 #include "options/options_window.inl"   // our options in a window of their own, drawn into the picture: Settings > Display > Ray tracing options, or F10
 }
+// Whether a frame of the world needs the game's temporal anti-aliasing pass: the upscaler, Ray Reconstruction, frame generation and the motion
+// vectors all sit in it. A player who has anti-aliasing off or at FXAA (sAntiAliasing in Fallout4Prefs.ini; many who use Community Shaders or an
+// upscaler of another mod) had none of them: a stretched, grainy picture without a camera shift and no generated pictures (0.6.0, two logs of
+// players: "anti-aliasing state 0"). plugin/patches.cpp then switches it on in memory. F4RHI_GAMETAA=0 leaves the game's own setting.
+__declspec(dllexport) int __cdecl F4RHI_TaaWanted(int was, int fxaa)
+{
+    static const bool off = EnvIs("F4RHI_GAMETAA", "0"); if (off) return 0;
+    DlssOnInit();
+    if (!((g_dlssOn && g_dlss) || fg.most || MvWanted())) return 0;
+    static int said = 0; if ((was != 1 || fxaa) && said++ < 3) Log("anti-aliasing: the game has its temporal anti-aliasing off (state %d, FXAA %d); switched on in memory, the upscaler and frame generation need it (F4RHI_GAMETAA=0 leaves it)", was, fxaa);
+    return 1;
+}
 __declspec(dllexport) int __cdecl F4RHI_DlssGame(void* rendererData, void* renderTargetManager, unsigned sourceId, unsigned destId, float offsetX, float offsetY)
 {
     static bool was = false; bool down = (KeyDownState(VK_SUBTRACT) & 0x8000) != 0;
@@ -8489,6 +8501,8 @@ static void IntroSkip(const char* where)
     if (writable) **text = 0; else *text = empty;
     if (said++ < 3) Log("intro: sIntroSequence:General was '%s'; emptied in memory %s (call %d), so the start-up movie is not played (F4RHI_SKIPINTRO=0 keeps it)", was, where, calls);
 }
+
+extern "C" void F4RHI_Say(const char* text) { Log("%s", text); }   // plugin/sysdll.cpp
 
 // What the module does once, before the game's own start-up code runs: by F4SEPlugin_Load (plugin/main.cpp) when the script extender has
 // found the game to be the right version, by DllMain in the tests, where this is no plugin.

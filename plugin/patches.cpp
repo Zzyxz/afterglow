@@ -35,7 +35,16 @@ MID(IdleDrawMid) { F4RHI_ReflexMark(2); }
 
 // Frame generation: the picture without the HUD
 static bool s_background;
-WRAP(DrawWorldAndUi, void, (bool background)) { s_background = background; o_DrawWorldAndUi(background); }
+// The game's temporal anti-aliasing is on while something of ours sits in its pass (F4RHI_TaaWanted). The game sets the state once, from
+// sAntiAliasing, and switches FXAA (image effect 17) on beside it, which would blur the finished picture. A picture held for a menu has the state
+// at 0 on purpose, with the old one kept aside (0x140d3cbe0): those frames are left alone.
+static void KeepTaa()
+{
+    int& state = G<int>(AT(0x146541f98)); char* m = G<char*>(AT(0x1467220e8)); char* list = m ? *(char**)(m + 0x18) : nullptr; char* fxaa = list ? *(char**)(list + 0x88) : nullptr;
+    if (G<bool>(AT(0x145aa467c)) || (state == 1 && !(fxaa && fxaa[8])) || !F4RHI_TaaWanted(state, fxaa ? fxaa[8] : 0)) return;
+    state = 1; if (fxaa) fxaa[8] = 0;
+}
+WRAP(DrawWorldAndUi, void, (bool background)) { s_background = background; KeepTaa(); o_DrawWorldAndUi(background); }
 CALL(DrawUi, void*, (void* a, void* b, void* c, void* d)) { F4RHI_FgHudless(s_background ? 1 : 0); return o_DrawUi(a, b, c, d); }
 
 // Menus at full size over a world at the render scale

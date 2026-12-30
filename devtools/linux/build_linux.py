@@ -23,6 +23,7 @@ for v in range(8):
     sh(rhi+'/lighting/df_light.hlsl','ps_6_0','main',f'kDfGame{v}',f'{out}/rt/lights_test_game_ps_{v}.h',d); inc+=f'#include "lights_test_game_ps_{v}.h"\n'
 open(out+'/rt/lights_test_game_ps.h','w').write(inc)
 g=open(rhi+'/rt/rt_godrays.hlsli',newline='').read(); open(out+'/godrays_hlsli.h','w',newline='').write('static const char kGodraysHlsli[] = R"f4rhi(\n'+g+')f4rhi";\n')
+g=open(rhi+'/sky/clouds.hlsli',newline='').read(); open(out+'/clouds_hlsli.h','w',newline='').write('static const char kCloudsHlsli[] = R"f4rhi(\n'+g+')f4rhi";\n')
 def run(name,cmd):
     p=subprocess.run(cmd,env=ENV,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors='replace'); return name,p.returncode,p.stdout
 bad=0
@@ -61,8 +62,8 @@ EH=lambda s:['/EHa'] if '__try' in open(f'{rhi}/{s}',errors='replace').read() el
 obj=lambda t,s:f"{out}/obj/{t.replace('/','_')}__{s.replace('/','_')}.obj"
 batch(((obj(t,s),['clang-cl',*CF,*EH(s),*D(t),*RX(s),f'/Fo{obj(t,s)}','--',f'{rhi}/{s}']) for t,(ss,_,_) in T_.items() for s in ss),'C++ files',12)
 # the plugin: the module's objects, its hooks into the game and F4SE's entry points
-batch([(f'{out}/obj/plugin_{f}.obj',['clang-cl',*CF,f'/Fo{out}/obj/plugin_{f}.obj','--',f'{R}/plugin/{f}.cpp']) for f in ('main','hooks','patches')],'plugin files',3)
-batch(((t,['lld-link','/nologo',*x,*L,f'/out:{out}/{t}',*[obj('f4rhi.dll' if t=='Afterglow.dll' else t,s) for s in ss],*([f'{out}/obj/plugin_{f}.obj' for f in ('main','hooks','patches')] if t=='Afterglow.dll' else []),*([NV+'/lib/nvsdk_ngx_s.lib','shell32.lib','ole32.lib','version.lib','setupapi.lib','cfgmgr32.lib','crypt32.lib','wintrust.lib'] if HAVE_NV and t in ('f4rhi.dll','Afterglow.dll') else []),*([NA+'/amd64/nvapi64.lib'] if HAVE_NA and not FAKE and t in ('f4rhi.dll','Afterglow.dll') else []),*[l+'.lib' for l in ls]]) for t,(ss,ls,x) in list(T_.items())+[('Afterglow.dll',(T_['f4rhi.dll'][0],T_['f4rhi.dll'][1]+['gdi32'],['/dll','/errorlimit:60','/map:'+out+'/Afterglow.map']))]),'links',6)
+batch([(f'{out}/obj/plugin_{f}.obj',['clang-cl',*CF,f'/Fo{out}/obj/plugin_{f}.obj','--',f'{R}/plugin/{f}.cpp']) for f in ('main','hooks','patches','sysdll')],'plugin files',3)
+batch(((t,['lld-link','/nologo',*x,*L,f'/out:{out}/{t}',*[obj('f4rhi.dll' if t=='Afterglow.dll' else t,s) for s in ss],*([f'{out}/obj/plugin_{f}.obj' for f in ('main','hooks','patches','sysdll')] if t=='Afterglow.dll' else []),*([NV+'/lib/nvsdk_ngx_s.lib','shell32.lib','ole32.lib','version.lib','setupapi.lib','cfgmgr32.lib','crypt32.lib','wintrust.lib'] if HAVE_NV and t in ('f4rhi.dll','Afterglow.dll') else []),*([NA+'/amd64/nvapi64.lib'] if HAVE_NA and not FAKE and t in ('f4rhi.dll','Afterglow.dll') else []),*[l+'.lib' for l in ls]]) for t,(ss,ls,x) in list(T_.items())+[('Afterglow.dll',(T_['f4rhi.dll'][0],[l for l in T_['f4rhi.dll'][1] if l not in ('d3d11','d3d12','dxgi')]+['gdi32'],['/dll','/errorlimit:60','/map:'+out+'/Afterglow.map']))]),'links',6)
 # a pointer to the start of the module among its constants is an import that was never filled in: the call through it would crash
 import struct
 p=out+'/Afterglow.dll'
