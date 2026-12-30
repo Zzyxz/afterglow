@@ -744,6 +744,15 @@ static void S07d_ArrayUpdateSubresource(D dev, C ctx)
     ctx->PSSetShaderResources(1, 1, srvOne.GetAddressOf()); td.Draw("PSArr", 0, 0, 64, 0, 16, 16); td.Draw("PSArr", 1, 0, 64, 16, 16, 16);
     CapTex(dev, ctx, "four slices, two mips, and a one-slice view", t.tex.Get());
 }
+static void S07d2_UpdatePastTheLastSlice(D dev, C ctx)   // Direct3D 11 leaves such a write out
+{
+    ComPtr<ID3D11Texture2D> tex = Tex2D(dev, 16, 16, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_SHADER_RESOURCE, 1, 4); auto srv = SRV(dev, tex.Get());
+    for (UINT s : { 0u, 4u, 1u, 9u, 2u, 3u, 14u }) { MipData m; m.Add(16, 16, 40 + s * 4, 3); ctx->UpdateSubresource(tex.Get(), s, nullptr, m.levels[0].data(), m.pitch[0], 0); }
+    Target t = MakeTarget(dev, 64, 16); Clear(ctx, t.rtv.Get(), 0, 0, 0, 1); SetRT(ctx, t.rtv.Get());
+    auto point = Samp(dev, D3D11_FILTER_MIN_MAG_MIP_POINT, D3D11_TEXTURE_ADDRESS_CLAMP); ctx->PSSetSamplers(0, 1, point.GetAddressOf()); TexDraw td(dev, ctx);
+    ctx->PSSetShaderResources(1, 1, srv.GetAddressOf()); for (int s = 0; s < 4; ++s) td.Draw("PSArr", 0, (float)s, (float)s * 16, 0, 16, 16);
+    CapTex(dev, ctx, "the four slices there are", t.tex.Get());
+}
 static void S07e_Texture3DInitData(D dev, C ctx)
 {
     D3D11_TEXTURE3D_DESC d = {}; d.Width = 8; d.Height = 8; d.Depth = 4; d.MipLevels = 2; d.Format = DXGI_FORMAT_R8G8B8A8_UNORM; d.Usage = D3D11_USAGE_DEFAULT; d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
@@ -3106,7 +3115,7 @@ static const Scenario kScenarios[] = {
     SC(S04a_CbDiscardBetweenDrawsNoRebind), SC(S04b_CbSlots0_1_2_12VsPs), SC(S04c_Cb65520Bytes), SC(S04d_CbDefaultUpdateSubresource), SC(S04e_CbUnboundReadsZero),
     SC(S05a_Mrt4FormatsDepth), SC(S05b_BlendStates), SC(S05c_DepthStates), SC(S05d_StencilStates), SC(S05e_RasterCullFrontCcw), SC(S05f_DepthBiasAndClip), SC(S05g_ScissorRects),
     SC(S06a_ReadOnlyDsvWithDepthSrv), SC(S06b_ReadOnlyDsvAfterWritableSameStates), SC(S06c_SrvThenBoundAsRenderTargetReadsZero), SC(S06d_HazardUnbindsPersistently), SC(S06e_ComputeReadsOneMipWritesTheNext),
-    SC(S07a_InitDataFullMipChain), SC(S07b_BlockCompressedMipChains), SC(S07c_CubeMap), SC(S07d_ArrayUpdateSubresource), SC(S07e_Texture3DInitData), SC(S07f_DynamicTextureMapDiscard),
+    SC(S07a_InitDataFullMipChain), SC(S07b_BlockCompressedMipChains), SC(S07c_CubeMap), SC(S07d_ArrayUpdateSubresource), SC(S07d2_UpdatePastTheLastSlice), SC(S07e_Texture3DInitData), SC(S07f_DynamicTextureMapDiscard),
     SC(S07g_StagingMapWriteCopyRegion), SC(S07h_StagingReusedBetweenCopies), SC(S07i_CopySubresourceRegionBox), SC(S07j_ResolveMsaa4x), SC(S07k_GenerateMips), SC(S07m_SrgbViews),
     SC(S08a_FilterAndAddressModes), SC(S08b_LodClampAndBias), SC(S08c_ComparisonSampler), SC(S08d_DefaultSamplerAndHighSlots), SC(S08e_ManySamplerCombinations),
     SC(S09a_InstancedIndexed), SC(S09b_DrawInstancedStepRate), SC(S09c_TwoStreamsAppendAligned), SC(S09d_IndexedInstancedPerVertexLayout), SC(S09e_VertexShaderReadsBuffersAndTexture), SC(S09f_DynamicStructuredBufferSrv), SC(S09g_Topologies),

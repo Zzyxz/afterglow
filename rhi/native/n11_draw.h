@@ -890,6 +890,10 @@ inline void STDMETHODCALLTYPE Context::CopySubresourceRegion(ID3D11Resource* dst
 inline void Context::WriteSubresource(ResourceCore* dst, UINT sub, const D3D11_BOX* box, const void* data, UINT rowPitch, UINT depthPitch)
 {
     Note("write", sub); CheckAlive(dev, "start of a texture write"); hitch::Scope hs(hitch::kTexWrite);
+    if (sub >= dst->mips * dst->array) {   // Direct3D 11 leaves such a write out; Direct3D 12 refuses the whole command list for it
+        static std::atomic<int> said{ 0 }; if (said++ < 20) Log("native: a write to part %u of a texture with %u parts was left out: %ux%u, format %d, %u mips, %u slices", sub, dst->mips * dst->array, dst->width, dst->height, (int)dst->format, dst->mips, dst->array);
+        return;
+    }
     UINT mip = sub % dst->mips;
     UINT w = dst->width >> mip, h = dst->height >> mip, dp = dst->dim == D3D11_RESOURCE_DIMENSION_TEXTURE3D ? dst->depth >> mip : 1; if (!w) w = 1; if (!h) h = 1; if (!dp) dp = 1;
     UINT x = 0, y = 0, z = 0;
