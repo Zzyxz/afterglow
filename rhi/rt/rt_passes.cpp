@@ -161,6 +161,7 @@ bool Passes::Init(ID3D12Device5* device, UINT width, UINT height, UINT maxMateri
     if (FAILED(D3D12SerializeRootSignature(&rd, D3D_ROOT_SIGNATURE_VERSION_1_0, &blob, &err)) ||
         FAILED(device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&root_)))) { error_ = "root signature"; return false; }
 
+    static_assert((int)P_COUNT == (int)kPipelines, "rt_passes.h: kPipelines");
     static const struct { const unsigned char* code; size_t size; } shaders[P_COUNT] = {
         { kRtPrepCs, sizeof kRtPrepCs }, { kRtShadowCs, sizeof kRtShadowCs }, { kRtGiTraceCs, sizeof kRtGiTraceCs },
         { kRtGiUpsampleCs, sizeof kRtGiUpsampleCs }, { kRtTemporalCs, sizeof kRtTemporalCs }, { kRtAtrousCs, sizeof kRtAtrousCs },

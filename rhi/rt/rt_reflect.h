@@ -75,9 +75,11 @@ struct ReflectSettings {
     // Water (F4RHI_RTREFLECT_WATER). Off: nothing of it exists.
     bool  water = false;            // the water pass (rt_reflect.hlsl): where ReflectFrame::water covers the scene, Result() is rgb = what a mirror ray off the water
                                     // met and a = MINUS the share of the game's water colour to replace with it (read at Init)
+    bool  motion = false;           // live: Motion() holds the motion of what each pixel shows (rt_reflect.hlsl, REFL_MOTION)
     float waterReach = 4096.0f;     // its ray's length; a ray that meets nothing leaves the game's own water alone
     float waterGain = 1.0f;         // x Schlick's Fresnel term for water (0.02 at normal incidence)
     float waterCap = 0.9f;          // the largest share replaced
+    bool  waterMoves = false;       // live: the mirror rays go through the jittered pixel, for a temporal upscaler to gather detail from; off: the same rays every frame
     bool  waterOnly = false;        // water and nothing else: no surface is traced or filtered (F4RHI_RTREFLECT=0 with F4RHI_RTREFLECT_WATER=1)
     bool  waterFar = false;         // a mirror ray that meets nothing takes the sky or the far land the camera sees in its direction (fading toward the picture's edge)
     float waterRipple = 0;          // how much the waves move what is mirrored (0: a flat mirror)
@@ -114,6 +116,8 @@ public:
     ID3D12RootSignature* RootSignature() const { return root_.Get(); }
 
     ID3D12Resource* Result() const { return result_.r.Get(); }   // the game's target size, R16G16B16A16_FLOAT
+    ID3D12Resource* Motion() const { return move_.r.Get(); }       // ReflectSettings::motion: R16G16_FLOAT, the game's target size, as its motion vectors
+    void ParkMotion(ID3D12GraphicsCommandList4* list) { Use(list, move_, D3D12_RESOURCE_STATE_COMMON); }   // for a reader on another list, which leaves it in the common state again
     ID3D12Resource* HitDistance() const { return hit_.r.Get(); }   // ReflectSettings::rawOut: R16_FLOAT, the game's target size: how far the pixel's ray went, scene units (65504: it met nothing; 0: no ray)
     ID3D12Resource* Raw() const { return raw_.r.Get(); }         // the traced grid (for tests and NRD)
     ID3D12Resource* Geo() const { return geo_[rawMade_ ? 0 : (cur_ + 1) & 1].r.Get(); }   // the last Run's geometry on the traced grid
@@ -139,7 +143,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D12PipelineState> pso_[5];
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> heap_;
     Microsoft::WRL::ComPtr<ID3D12Resource> cb_, dummy_, blueUpload_, waterBuf_;
-    Tex blue_, raw_, geo_[2], hist_[2], mom_[2], filt_[2], result_, hit_, wraw_, wgeo_;
+    Tex blue_, raw_, geo_[2], hist_[2], mom_[2], filt_[2], result_, hit_, move_, wraw_, wgeo_;
     unsigned char* cbAt_ = nullptr; float* waterAt_ = nullptr; UINT waterNow_ = 0; bool waterMade_ = false, waterBound_ = false, rawMade_ = false;
     UINT w_ = 0, h_ = 0, rw_ = 0, rh_ = 0, tw_ = 0, th_ = 0, ratioMade_ = 0, sparse_ = 1, inc_ = 0, maxTex_ = 0, pass_ = 0, cbSlot_ = 0, cur_ = 0;
     float lastScale_[2] = { 0, 0 }; UINT lastRatio_ = 0;

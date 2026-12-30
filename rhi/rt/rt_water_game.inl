@@ -61,6 +61,20 @@ static bool WaterInputs11()
     }
     rfw.inputsAt = g_presentIndex + 1; return true;
 }
+// The motion of what each pixel shows (F4RHI_MIRROR_MOTION, live; docs\port\mirror_motion.md), for the upscaler and frame generation: the water pass's where it
+// ran this frame (it starts from the reflections'), or the reflections'. Not for Ray Reconstruction, which has the reflections' ray lengths instead.
+static struct { UINT64 at = 0, readAt = 0; ID3D12Resource* map = nullptr; bool on = false; long used = 0; } mirrorMotion;
+static bool MirrorMotionOn()
+{
+    if (!mirrorMotion.readAt || g_presentIndex - mirrorMotion.readAt > 15) { char t[8]; mirrorMotion.readAt = g_presentIndex; mirrorMotion.on = f4opt::Env("F4RHI_MIRROR_MOTION", t, sizeof t) && t[0] == '1'; }
+    return mirrorMotion.on && !RrActive();
+}
+static ID3D12Resource* MirrorMotion(ID3D12Resource* game)   // in the common state, and to be left so
+{
+    if (mirrorMotion.at != g_presentIndex + 1 || !mirrorMotion.map || !game) return game;
+    const D3D12_RESOURCE_DESC a = game->GetDesc(), b = mirrorMotion.map->GetDesc(); if (a.Width != b.Width || a.Height != b.Height) return game;
+    if (++mirrorMotion.used == 1) Log("mirror motion: the upscaler gets the motion of what water and mirrors show"); return mirrorMotion.map;
+}
 // False: no water in view, or it could not run; nothing is drawn then.
 static bool WaterRun12(const rtp::Frame& frame, bool reset)
 {
@@ -81,7 +95,8 @@ static bool WaterRun12(const rtp::Frame& frame, bool reset)
         float half = 10240; for (int i = 0; i < 2; ++i) s.waterEdge[i] = (floorf((frame.c.cameraPos[i] + rn.posAdjustNow[i]) / 4096) + 0.5f) * 4096 - rn.posAdjustNow[i];
         for (size_t i = 0; i < rfw.tris.size(); i += 3) half = (std::max)(half, (std::max)(fabsf(rfw.tris[i] - s.waterEdge[0]), fabsf(rfw.tris[i + 1] - s.waterEdge[1])));
         s.waterEdge[2] = half; }
-    rtp::ReflectFrame f; f.scene = frame; f.scene.lit = nullptr; f.water = rfw.tris.data(); f.waterTriangles = (UINT)(rfw.tris.size() / 9);
+    rtp::ReflectFrame f; f.scene = frame; f.scene.lit = nullptr; s.motion = MirrorMotionOn(); s.waterMoves = !RrActive() && !(g_rtTune & 4096);   // ("rttune 4096": held, as before) if (s.motion && rfl.ranAt == g_presentIndex + 1 && rfl.pass.settings.motion) f.scene.motion = rfl.pass.Motion();
+    f.water = rfw.tris.data(); f.waterTriangles = (UINT)(rfw.tris.size() / 9);
     const bool color = rfl.reuse && rfl.color12 && rfl.colorAt == g_presentIndex && !reset; f.prevColor = color ? rfl.color12.Get() : nullptr;   // the copy made in the frame just before this one (ReflectKeepScene)
     f.scale[0] = g_renderRatio[0]; f.scale[1] = g_renderRatio[1];
     { const float toNdc[2] = { 2.0f / RenderW(), -2.0f / RenderH() }; for (int i = 0; i < 2; ++i) { f.jitter[i] = frame.c.jitter[i] * toNdc[i]; f.prevJitter[i] = frame.c.prevJitter[i] * toNdc[i]; } }   // (as ReflectRun12)

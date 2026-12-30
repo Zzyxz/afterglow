@@ -35,7 +35,7 @@ struct ReflCb {                    // rt_reflect.hlsl: ReflCb
 };
 static_assert(sizeof(ReflCb) == 304 && sizeof(ReflCb) <= 768, "ReflCb must match rt_reflect.hlsl");
 enum { P_TRACE, P_TEMPORAL, P_ATROUS, P_RESOLVE, P_WATER, P_COUNT };
-enum : UINT { REFL_REUSE = 1, REFL_SKYCUBE = 2, REFL_ENVONLY = 4, REFL_NOVIRTUAL = 8, REFL_W_VANILLA = 16, REFL_W_GGX = 32, REFL_ENVMAP = 64, REFL_MISSKEEP = 128, REFL_PICK = 256, REFL_W_ENVSCALE = 512, REFL_SOFTGATE = 4096, REFL_STEADY = 8192, REFL_METAL = 16384, REFL_RAWOUT = 32768, REFL_WATER = 1024, REFL_NOGROUND = 2048 };
+enum : UINT { REFL_REUSE = 1, REFL_SKYCUBE = 2, REFL_ENVONLY = 4, REFL_NOVIRTUAL = 8, REFL_W_VANILLA = 16, REFL_W_GGX = 32, REFL_ENVMAP = 64, REFL_MISSKEEP = 128, REFL_PICK = 256, REFL_W_ENVSCALE = 512, REFL_SOFTGATE = 4096, REFL_STEADY = 8192, REFL_METAL = 16384, REFL_RAWOUT = 32768, REFL_WATER = 1024, REFL_NOGROUND = 2048, REFL_MOTION = 65536 };
 enum { kCbSlots = 64, kCbHalf = 768, kCbSize = 2 * kCbHalf };   // a slot: RtCb, then ReflCb (768 as rt_passes.cpp's slot: rtp::Constants is 576 bytes since the merge with w3-rtscale and w3-lights)
 static_assert(sizeof(Constants) <= kCbHalf, "the constants no longer fit their half of a slot");
 const D3D12_RESOURCE_STATES kRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, kWrite = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
@@ -143,7 +143,7 @@ bool Reflections::Init(ID3D12Device5* device, UINT width, UINT height, UINT maxM
     // the moments: two numbers as they always were, or four (settings.wideMoments: the cheap profile keeps the share of rays that met something in the fourth)
     const DXGI_FORMAT F = DXGI_FORMAT_R16G16B16A16_FLOAT, M = settings.wideMoments || settings.missKeep ? F : DXGI_FORMAT_R16G16_FLOAT;
     const UINT sw = settings.waterOnly ? 8 : tw, sh = settings.waterOnly ? 8 : th;   // water alone: no surface is traced, its textures are only there to be bound
-    bool ok = MakeTex(blue_, 64, 64, DXGI_FORMAT_R8_UNORM) && MakeTex(raw_, sw, sh, F) && MakeTex(result_, w_, h_, F);
+    bool ok = MakeTex(blue_, 64, 64, DXGI_FORMAT_R8_UNORM) && MakeTex(raw_, sw, sh, F) && MakeTex(result_, w_, h_, F) && MakeTex(move_, w_, h_, DXGI_FORMAT_R16G16_FLOAT);
     if (rawMade_) ok = ok && MakeTex(geo_[0], tw, th, F) && MakeTex(hit_, w_, h_, DXGI_FORMAT_R16_FLOAT);   // (one geometry texture: nothing looks back)
     else for (int i = 0; i < 2 && ok; ++i) ok = MakeTex(geo_[i], sw, sh, F) && MakeTex(hist_[i], sw, sh, F) && MakeTex(mom_[i], sw, sh, M) && MakeTex(filt_[i], sw, sh, F);
     if (!ok) { error_ = "textures"; return false; }
@@ -259,6 +259,7 @@ void Reflections::Prepare(ID3D12GraphicsCommandList4* list, const ReflectFrame& 
     if (!s.ground) { r.flags |= REFL_NOGROUND; r.groundZ = s.groundZ; }
     if (s.softGate) r.flags |= REFL_SOFTGATE;
     if (s.steady) r.flags |= REFL_STEADY;
+    if (s.motion) r.flags |= REFL_MOTION;
     if (rawMade_) r.flags |= REFL_RAWOUT;
     r.sparse = rawMade_ && ratio == 1 && !s.debug && s.weight && (s.sparse == 2 || s.sparse == 4) ? s.sparse : 1u; sparse_ = r.sparse; r.limit = rawMade_ && s.limit > 0 ? s.limit : 0;
     if (s.metal && frame_.albedo) r.flags |= REFL_METAL;
@@ -270,7 +271,7 @@ void Reflections::Prepare(ID3D12GraphicsCommandList4* list, const ReflectFrame& 
         for (int k = 0; k < 3; ++k) { r.waterMin[k] = 1e30f; r.waterMax[k] = -1e30f; }
         for (UINT i = 0; i < waterNow_ * 3; ++i) for (int k = 0; k < 3; ++k) { const float x = frame.water[i * 3 + k]; r.waterMin[k] = (std::min)(r.waterMin[k], x - 1.0f); r.waterMax[k] = (std::max)(r.waterMax[k], x + 1.0f); }
         r.flags |= REFL_WATER; r.waterCount = waterNow_; r.waterReach = s.waterReach; r.waterGain = s.waterGain; r.waterCap = s.waterCap; r.waterMaxDist = (std::max)(1.0f, s.waterMaxDist);
-        r.waterFlags = (s.waterOnly ? 1u : 0u) | (s.waterFar ? 2u : 0u); r.ripple = s.waterRipple; r.rippleTime = s.waterTime; r.rippleAt[0] = s.waterAt[0]; r.rippleAt[1] = s.waterAt[1];
+        r.waterFlags = (s.waterOnly ? 1u : 0u) | (s.waterFar ? 2u : 0u) | (s.waterMoves ? 4u : 0u); r.ripple = s.waterRipple; r.rippleTime = s.waterTime; r.rippleAt[0] = s.waterAt[0]; r.rippleAt[1] = s.waterAt[1];
         r.waveTall = s.waveTall; r.waveLen = s.waveLength; r.waveHeading = s.waveHeading; r.foam = s.waterFoam; r.waterDepth = s.waterDepth; for (int k = 0; k < 3; ++k) r.edge[k] = s.waterEdge[k];
     }
     frame_.water = nullptr;
@@ -326,10 +327,10 @@ void Reflections::Run(ID3D12GraphicsCommandList4* list, const ReflectFrame& fram
         out = &filt_[n & 1];
     }
     if (waterNow_) { Use(list, wraw_, kRead); Use(list, wgeo_, kRead); waterBound_ = true; }
-    { Tex* srv[6] = { &geo_[cu], nullptr, out, &raw_, own ? &hist_[cu] : nullptr, own ? &mom_[cu] : nullptr }; Tex* uav[3] = { &result_, rawMade_ ? &hit_ : nullptr, nullptr };
+    { Tex* srv[6] = { &geo_[cu], nullptr, out, &raw_, own ? &hist_[cu] : nullptr, own ? &mom_[cu] : nullptr }; Tex* uav[3] = { &result_, rawMade_ ? &hit_ : nullptr, settings.motion ? &move_ : nullptr };
       Dispatch(list, P_RESOLVE, "reflect resolve", rw, rh, srv, uav, own ? 1u : 0u); }   // (1: t_d holds this frame's moments)
     waterBound_ = false;
-    Use(list, result_, kRead); Use(list, raw_, kRead); Use(list, geo_[cu], kRead); if (rawMade_) Use(list, hit_, kRead); else Use(list, hist_[cu], kRead);
+    Use(list, result_, kRead); Use(list, raw_, kRead); if (settings.motion) Use(list, move_, kRead); Use(list, geo_[cu], kRead); if (rawMade_) Use(list, hit_, kRead); else Use(list, hist_[cu], kRead);
     ++cur_; reset_ = !own;   // (without this file's accumulation there is no history to continue from)
 }
 

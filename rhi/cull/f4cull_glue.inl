@@ -93,6 +93,7 @@ static void PathTick()
     }
 }
 
+static struct { bool on = false; double from[2] = {}, by[2] = {}, secs = 1, t0 = 0; } slide;
 // From F4RHI_Frame (after it has counted the present): the frame that ends is g_presentIndex - 1.
 static void CullFrame(void* rendererData, void* renderTargetManager)
 {
@@ -102,6 +103,10 @@ static void CullFrame(void* rendererData, void* renderTargetManager)
         double t = turn.secs > 0 ? (NowMs() - turn.t0) / (turn.secs * 1000.0) : 1; if (t >= 1) { t = 1; turn.on = false; }
         sprintf_s(cmd, 48, "player.setangle z %.3f", turn.from + (turn.to - turn.from) * (float)t);
         reinterpret_cast<void (*)(const char*)>(reinterpret_cast<char*>(GetModuleHandleA(nullptr)) + RVA(0x125b4a0))(cmd);
+    }
+    if (slide.on && OnMainThread()) {   // "slide DX DY SECONDS": the player's place, set every frame (pictures in even motion; "tcl" first)
+        static char cmds[64][48]; static unsigned next = 0; double t = (NowMs() - slide.t0) / (slide.secs * 1000.0); if (t >= 1) { t = 1; slide.on = false; }
+        for (int i = 0; i < 2; ++i) { char* cmd = cmds[next++ & 63]; sprintf_s(cmd, 48, "player.setpos %c %.2f", 'x' + i, slide.from[i] + slide.by[i] * t); reinterpret_cast<void (*)(const char*)>(reinterpret_cast<char*>(GetModuleHandleA(nullptr)) + RVA(0x125b4a0))(cmd); }
     }
     PathTick();
     if (!inited || !OnMainThread()) return;
@@ -128,6 +133,11 @@ static double TurnStart(const char* args)
     turn.from = from; turn.to = to; turn.secs = secs; turn.t0 = NowMs(); turn.on = true;
     Log("console: turn: player.setangle z from %.1f to %.1f over %.1f s", from, to, secs);
     return secs;
+}
+static double SlideStart(const char* args)
+{
+    float dx = 0, dy = 0, secs = 1; const char* p = *reinterpret_cast<const char* const*>(reinterpret_cast<char*>(GetModuleHandleA(nullptr)) + RVA(0x5aa4388)); if (!p || sscanf_s(args, "%f %f %f", &dx, &dy, &secs) != 3 || !(secs > 0.05f)) return 0;
+    const float* at = reinterpret_cast<const float*>(p + 0xd0); slide.from[0] = at[0]; slide.from[1] = at[1]; slide.by[0] = dx; slide.by[1] = dy; slide.secs = secs; slide.t0 = NowMs(); slide.on = true; return secs;
 }
 static double PathStart(const char* args)
 {

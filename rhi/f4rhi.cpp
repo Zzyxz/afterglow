@@ -4481,6 +4481,7 @@ __declspec(dllexport) void __stdcall F4RHI_Frame(void* rendererData, void* rende
                 else if (!strncmp(c, "classic ", 8)) { if (GameNew()) Log("console: %s: only in 1.10.163", c); else if (!meter::Console(c + 8) && !armlight::Console(c + 8) && !floattext::Console(c + 8) && !aimed::Console(c + 8) && !outline::Console(c + 8) && !visibility::Console(c + 8) && !byobjects::LogConsole(c + 8) && !persons::Console(c + 8) && !parts::Console(c + 8)) classic::Console(c + 8); }
                 else if (!strncmp(c, "turn ", 5)) holdUntil = now + cullglue::TurnStart(c + 5) * 1000;   // turn FROM TO SECONDS: player.setangle z every frame (culling tests)
                 else if (!strcmp(c, "feedtrace")) scenejobs::g_feedMarkCount = 0;   // hitch\scene_jobs.inl
+                else if (!strncmp(c, "slide ", 6)) holdUntil = now + cullglue::SlideStart(c + 6) * 1000;   // slide DX DY SECONDS: player.setpos every frame
                 else if (!strncmp(c, "spin ", 5)) cullglue::TurnStart(c + 5);   // the same turn, and the list goes on at once ("spin 0 360 6|measure NAME 6")
                 else if (!strncmp(c, "loadprof ", 9)) loadprof::Mark(c + 9);
                 else if (!strncmp(c, "ramplog ", 8)) { g_rampLogStart = true; g_rampLogUntil = real + atof(c + 8) * 1000.0; }   // the present-time block compares with NowMs, not with this list's clock
@@ -6192,8 +6193,9 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
         if (own) rn.passes.End(rt.list.Get());
         if (rn.passes.nrd && !rn.nrd.Ready() && !rn.nrdLost) { rn.nrdLost = true; Log("rt passes: NRD stopped (%s); the passes' own denoiser runs from here", rn.nrd.Error()); }
         rn.kept = f; rn.preparedAt = g_presentIndex + 1; rn.cameraEntry = pick.picked; memcpy(rn.eyeNow, eye, sizeof eye); memcpy(rn.posAdjustNow, cam.posAdjust, sizeof rn.posAdjustNow);
-        if ((want & 32) && !WaterRun12(f, !continued || jumped)) want &= ~32;
         if ((want & 16) && !ReflectRun12(f, !continued || jumped)) want &= ~16;   // reflections: on this list, after the other passes; the jitter is f.c.jitter (one convention: integration_w3.md section 3)
+        if ((want & 32) && !WaterRun12(f, !continued || jumped)) want &= ~32;
+        if (MirrorMotionOn() && (want & (16 | 32))) { rtp::Reflections& p = want & 32 ? rfw.pass : rfl.pass; if (p.settings.motion) { p.ParkMotion(rt.list.Get()); mirrorMotion.map = p.Motion(); mirrorMotion.at = g_presentIndex + 1; } }
         auto out = [&](ID3D12Resource* from, ID3D12Resource* to) {   // the results stay the passes' own (history); the Direct3D 11 side reads a copy
             Transition(from, kRead, D3D12_RESOURCE_STATE_COPY_SOURCE); Transition(to, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
             D3D12_TEXTURE_COPY_LOCATION dst = {}, src = {}; dst.pResource = to; src.pResource = from; const D3D12_BOX box = { 0, 0, 0, RenderW(), RenderH(), 1 };   // only what was rendered (the rest of both textures is never looked at)
@@ -7024,6 +7026,7 @@ static int FsrNative(const F4RHI_DlssArgs* a)
     N11_Park(a->color); N11_Park(a->depth); N11_Park(a->motion);
     f4dlss::Inputs in; in.color = N11_Resource12(a->color); in.depth = N11_Resource12(a->depth); in.motion = N11_Resource12(a->motion); in.output = N11_Resource12(direct ? a->output : s.writable.Get());
     if (!in.color || !in.depth || !in.motion || !in.output) return 0;
+    in.motion = MirrorMotion(in.motion);
     in.renderW = a->renderWidth ? a->renderWidth : colour.Width; in.renderH = a->renderHeight ? a->renderHeight : colour.Height; in.outW = out.Width; in.outH = out.Height;
     in.jitterX = a->jitterX; in.jitterY = a->jitterY; in.mvScaleX = a->mvScaleX; in.mvScaleY = a->mvScaleY; in.reset = a->reset != 0;
     in.hdr = (a->flags & 1) != 0; in.mvJittered = (a->flags & 2) != 0; in.depthInverted = (a->flags & 4) != 0; in.autoExposure = (a->flags & 8) != 0;   // (bit 16, vectors at the render size, is always so in the game)
@@ -7202,6 +7205,7 @@ static int DlssNative(const F4RHI_DlssArgs* a, const D3D11_TEXTURE2D_DESC& in, c
             return rr;
         }
     }
+    motion = MirrorMotion(motion);
     if (g_rrFrame.live) { g_rrFrame.live = false; WaitForD3D12(g_dlssRun.last12); g_rr.Release(); }
     // <<< F4RHI_DLSS_RR
     if (!g_dlssRun.handle || g_dlssRun.inW != inW || g_dlssRun.inH != inH || g_dlssRun.outW != out.Width || g_dlssRun.outH != out.Height || g_dlssRun.flags != a->flags) {
@@ -7442,7 +7446,7 @@ static void FgTake(ID3D11Texture2D* depth, ID3D11Texture2D* motion, UINT renderW
     }
     g.context11->CopyResource(fg.depthCopy.Get(), depth); g.context11->CopyResource(fg.motionCopy.Get(), motion);
     N11_Park(fg.depthCopy.Get()); N11_Park(fg.motionCopy.Get());   // in the common state when the frame's last list is closed
-    fg.depth = N11_Resource12(fg.depthCopy.Get()); fg.motion = N11_Resource12(fg.motionCopy.Get());
+    fg.depth = N11_Resource12(fg.depthCopy.Get()); fg.motion = MirrorMotion(N11_Resource12(fg.motionCopy.Get()));
     if (g_presentIndex > fg.lastTake + 2) { fg.reset = true; fg.havePrev = false; }   // not called for a while (a menu, a loading screen): nothing to do with the last picture
     fg.lastTake = g_presentIndex; fg.takenW = renderW; fg.takenH = renderH; fg.takeThread = GetCurrentThreadId();
     FgCamera(offsetX, offsetY, renderW, renderH);

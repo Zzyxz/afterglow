@@ -186,6 +186,7 @@ static UINT ReflectRays()
     char e[16]; at = g_presentIndex; const int now = f4opt::Env("F4RHI_RTREFLECT_RAYS", e, sizeof e) ? atoi(e) : 1; const UINT n = now == 2 || now == 4 ? (UINT)now : 1u;
     if (n != v) Log("rt reflections: metal gets a ray for %s (F4RHI_RTREFLECT_RAYS)", n == 1 ? "every pixel" : n == 2 ? "one pixel in 2" : "one pixel in 4"); return v = n;
 }
+static bool MirrorMotionOn();   // rt_water_game.inl
 static bool ReflectRun12(const rtp::Frame& frame, bool reset)
 {
     if (rfl.failed || rfl.inputsAt != g_presentIndex + 1) return false;
@@ -210,6 +211,7 @@ static bool ReflectRun12(const rtp::Frame& frame, bool reset)
             dv.width, dv.height, ratio, ratio, s.glossMin, s.weight == 2 ? "GGX" : "the game's", s.envGain, s.envOnly ? ", cube-mapped surfaces only" : "", (int)rfl.reuse, (int)s.denoise, s.history, s.rayLength, s.debug, rfl.pass.TextureBytes() / 1048576.0);
     }
     if (reset || rfl.ranAt != g_presentIndex) rfl.pass.ResetHistory();
+    rfl.pass.settings.motion = MirrorMotionOn();
     rtp::ReflectFrame f; f.scene = frame; f.scene.lit = nullptr;
     f.material = rfl.mat12.Get(); f.envmap = rfl.env12.Get(); if (rfl.metal) f.albedo = rfl.alb12.Get();
     const bool color = rfl.reuse && rfl.color12 && rfl.colorAt == g_presentIndex && rfl.ranAt == g_presentIndex && !reset;   // the copy made in the frame just before this one

@@ -75,6 +75,8 @@ Texture2D<float4>   t_envmap    : register(t23);   // the game's target 29 (REFL
 #define REFL_SOFTGATE 4096u // the resolve gates by the gloss filtered over the surface around a pixel, not by the pixel's own (F4RHI_RTREFLECT_SOFTGATE)
 #define REFL_WATER    1024u // water (F4RHI_RTREFLECT_WATER): t_waterTris holds the water surfaces in view and the `water` pass ran; the resolve marks water pixels (a < 0)
 #define REFL_RAWOUT   32768u  // the raw trace goes to DLSS Ray Reconstruction: the resolve also writes u_1, how far each pixel's ray went (ReflectSettings::rawOut)
+#define REFL_MOTION   65536u  // the resolve writes u_2, the motion of what a pixel SHOWS (docs\port\mirror_motion.md): the game's motion vectors, but the mirrored
+                              // scene's where a mirror is most of what is seen. For the upscaler and frame generation, which follow the surface otherwise.
 #define REFL_METAL    16384u // the metal profile (F4RHI_RTREFLECT=metal, with F4RHI_METAL): what is traced is decided for a whole surface, by the mark its material left in
                             // the albedo target's alpha (metal.hlsli), not by a pixel's own gloss or cube map: a chipped surface is one reflector. How much each of
                             // its pixels shows is their gloss's and the composite's business (MetalGain: bare metal reflects more, and in its colour). No water in it
@@ -476,7 +478,7 @@ void atrous(uint3 id : SV_DispatchThreadID)
 //             still, so it needs no accumulation and gives Ray Reconstruction nothing to mistake for detail). What it
 //             meets is taken as the trace pass takes it, but lit without random choices (ambient and the sun only);
 //             a ray that meets nothing brings nothing, and the game's own water reflection stays.
-//             u_0: rgb, a = 1 if the ray met something. u_1: rg normal, b distance from the camera (0: no water), a the bed's depth
+//             u_0: rgb, a = how far the ray went (0: it met nothing). u_1: rg normal, b distance from the camera (0: no water), a the bed's depth
 //             straight below plus 1, below 0 where the sun does not reach the water.
 //   resolve   a pixel is water where the plane of a neighbouring traced pixel's water lies in front of its depth:
 //             the result is rgb = the reflection, a = MINUS the share of the game's water colour it replaces
@@ -485,7 +487,14 @@ void atrous(uint3 id : SV_DispatchThreadID)
 //             specular light.
 // The centre of traced pixel h as the frame was drawn, for the UNJITTERED centre of its block: the ray's direction
 // then does not move with the projection jitter.
-float2 WaterCentre(GbufView v, int2 h) { return (float2(h) + 0.5) * r_ratio + r_jitter * v.rect; }
+// Where the point p of the scene was in last frame's picture, less where pixel centre pc is now (GbufMotion's convention). What a flat mirror shows
+// moves like a real thing standing as far behind the mirror as the mirrored one stands before it: p = eye + ray x (way to the mirror + way from it).
+float2 MotionOf(GbufView v, float2 pc, float3 p, float2 none) { float4 c = mul(g_worldToPrevClip, float4(p, 1)); return c.w > 0 ? GbufUv(c) + r_jitter - pc * v.invRect : none; }
+static float2 s_shown;        // u_2 of the pixel resolve is at
+// With r_waterFlags & 4 it is the pixel's own place instead, which moves with the jitter: an upscaler (or the game's own temporal anti-aliasing) then
+// gathers a finer mirror picture from frame to frame, as it does of everything else. Held still it saw one ray a pixel for ever, and drew the blocks.
+float2 WaterHeld(GbufView v) { return (r_waterFlags & 4) ? 0 : r_jitter * v.rect; }
+float2 WaterCentre(GbufView v, int2 h) { return (float2(h) + 0.5) * r_ratio + WaterHeld(v); }
 float3 ShadeHitStill(float3 at, RtHit ht)
 {
     if (ht.back && (g_flags & RT_FLAG_BACK_BLACK)) return 0;
@@ -522,9 +531,9 @@ void water(uint3 id : SV_DispatchThreadID)
             if (!GbufIsFirstPerson(rawD) && front < dist && n.z > 0.5 && dot(n, dir) < -0.01) {
                 g_rtBody = RT_BODY_ALL;
                 float3 pos = o + dir * best, rd = reflect(dir, n), from = pos + n * Bias(best);
-                RtHit ht; float3 c = 0; float met = 0;
+                RtHit ht; float3 c = 0; float met = 0;   // met: how far the ray went (0: it brought nothing)
                 if (Closest(from, rd, 0, r_waterReach, ht)) {
-                    float3 at = from + rd * ht.t; met = 1;
+                    float3 at = from + rd * ht.t; met = max(ht.t, 1);
                     if (!((r_flags & REFL_REUSE) && ScreenColor(v, at, rd, ht.normal, g_instances[ht.inst].attrBase != ~0u, false, c, 0.5 * r_ratio))) c = ShadeHitStill(at, ht);
                     c = Finite(c); float l = Luma(c); if (l > r_clampLuma) c *= r_clampLuma / l;
                 } else if ((r_waterFlags & 2) && (r_flags & REFL_REUSE)) {
@@ -540,7 +549,7 @@ void water(uint3 id : SV_DispatchThreadID)
                             if (ScreenColor(v, 0, k > 0 || any(out_ > 0) ? GbufViewDir(v, at * v.rect) : rd, 0, false, true, c, r_ratio)) seen = saturate(1 - 1.5 * max(out_.x, out_.y));
                         }
                     }
-                    c = lerp(Sky(rd), c, seen * seen * (3 - 2 * seen)); met = 1;
+                    c = lerp(Sky(rd), c, seen * seen * (3 - 2 * seen)); met = 60000;
                     c = Finite(c); float l = Luma(c); if (l > r_clampLuma) c *= r_clampLuma / l;
                 }
                 float under = 0, lit = 1;
@@ -568,7 +577,7 @@ bool WaterAt(GbufView v, uint2 px, out float4 o)
     o = 0; float rawD = t_depth.Load(int3(px, 0)); if (GbufIsFirstPerson(rawD)) return false;
     float2 pc = px + 0.5; float3 dir = GbufViewDir(v, pc);
     float dist = GbufIsSky(rawD) ? 1e30 : length(GbufPosition(v, pc, rawD) - g_cameraPos);
-    int2 size = TracedSize(v); float2 u = (pc - r_jitter * v.rect) / r_ratio - 0.5;
+    int2 size = TracedSize(v); float2 u = (pc - WaterHeld(v)) / r_ratio - 0.5;
     // the surface here, from the four traced pixels around
     float3 n = 0; float t = 0, wAll = 0, under = 0, sun = 0;
     for (int m = 0; m < 4; ++m) {
@@ -596,12 +605,12 @@ bool WaterAt(GbufView v, uint2 px, out float4 o)
     {   // the waves tilt the mirror: this pixel shows what the flat one shows at the pixel whose ray leaves in the same direction
         float3 seen = reflect(reflect(dir, nw), n);
         if (dot(n, seen) < -0.012) { float4 cs = mul(r_worldToClip, float4(g_cameraPos + seen * 1e5, 1));
-            if (cs.w > 0) { float2 un = GbufUv(cs) * v.rect / r_ratio - 0.5; int2 qn = int2(un + 0.5); if (all(qn >= 0) && all(qn < size) && t_waterGeo.Load(int3(qn, 0)).z > 0) u = un; } }
+            if (cs.w > 0) { float2 un = (GbufUv(cs) + ((r_waterFlags & 4) ? r_jitter : 0)) * v.rect / r_ratio - 0.5; int2 qn = int2(un + 0.5); if (all(qn >= 0) && all(qn < size) && t_waterGeo.Load(int3(qn, 0)).z > 0) u = un; } }
     }
-    int2 ip = int2(floor(u)); float2 f = u - ip; float3 sum = 0; float met = 0, wm = 0;
+    int2 ip = int2(floor(u)); float2 f = u - ip; float3 sum = 0; float met = 0, wm = 0, inv = 0;
     for (int j = 0; j < 4; ++j) {
         int2 k = int2(j & 1, j >> 1), q = ip + k; if (any(q < 0) || any(q >= size) || t_waterGeo.Load(int3(q, 0)).z <= 0) continue;
-        float w = (k.x ? f.x : 1 - f.x) * (k.y ? f.y : 1 - f.y) + 0.01; float4 c = t_waterRaw.Load(int3(q, 0)); sum += c.rgb * w; met += c.a * w; wm += w;
+        float w = (k.x ? f.x : 1 - f.x) * (k.y ? f.y : 1 - f.y) + 0.01; float4 c = t_waterRaw.Load(int3(q, 0)); sum += c.rgb * w; if (c.a > 0) { met += w; inv += w / c.a; } wm += w;
     }
     float2 off = abs(p.world - r_rippleAt - r_edgeAt); float edge = saturate((r_edgeHalf - max(off.x, off.y)) / 3500);   // gives way to the stand-in instead of ending in a line
     float far = saturate((r_waterMaxDist - t) / (0.2 * r_waterMaxDist)) * edge * edge * (3 - 2 * edge), cosV = max(-dot(nw, dir), 0.01) + 0.5 * lost;
@@ -616,6 +625,10 @@ bool WaterAt(GbufView v, uint2 px, out float4 o)
     if (r_foam > 0) { foam = WaterFoam(p, foot, r_waveTall > 0 ? crest : 0, slope) * far; add = lerp(add, 0.5 * (sky + sunIn * saturate(dot(nw, g_toSun))), foam); }
     float cover = 1 - (1 - share) * (1 - foam);
     if (cover < 0.002 && way < 0.5) return false;
+    if (r_flags & REFL_MOTION) {   // the layer that is most of the picture here: the mirror, the surface with its foam and colour, or (as the game says) the bed
+        if (share * (1 - foam) > 0.3) s_shown = MotionOf(v, pc, g_cameraPos + dir * (t + met / max(inv, 1e-6)), s_shown);
+        else if (foam > 0.4 || way > 180) s_shown = MotionOf(v, pc, g_cameraPos + dir * t, s_shown);
+    }
     o = float4(Finite(add), WaterPack(cover, way, frac(52.9829189 * frac(dot(float2(px), float2(0.06711056, 0.00583715)))))); return true;
 }
 
@@ -629,10 +642,30 @@ float3 Limited(int2 px, float3 c, int2 last, int R)
     float most = 0; for (int y = -R; y <= R; ++y) for (int x = -R; x <= R; ++x) { if (!x && !y) continue; const float4 q = t_a.Load(int3(clamp(px + int2(x, y), 0, last), 0)); if (q.a >= 0) most = max(most, Luma(q.rgb)); }
     const float l = Luma(c), lim = r_limit * most + 0.01; return l > lim ? c * (lim / l) : c;
 }
+// The same for a pixel of a smooth solid surface whose mirror ray went `hit` units: a bulging one shows what it mirrors nearer behind it
+// (1 / image = 1 / hit + 2 x curvature), down to the surface itself on fine relief. The curvature is that between the pixels two to either side.
+float2 MotionMirrored(GbufView v, uint2 px, float3 pos, float dist, float3 n, float hit)
+{
+    float bend = 0; const int2 last = int2(v.rect) - 1;
+    for (int k = 0; k < 2; ++k) {
+        const int2 a = k ? int2(0, 2) : int2(2, 0), q0 = clamp(int2(px) - a, 0, last), q1 = clamp(int2(px) + a, 0, last); float3 p0, p1; float d0, d1;
+        if (!GbufSurface(v, q0, p0, d0) || !GbufSurface(v, q1, p1, d1) || abs(d0 - d1) > 0.05 * dist) continue;
+        const float3 dp = p1 - p0; bend = max(bend, dot(GbufNormal(q1) - GbufNormal(q0), dp) / max(dot(dp, dp), 1e-4));
+    }
+    const float3 dir = GbufViewDir(v, px + 0.5); const float image = 1 / (1 / max(hit, 1) + 2 * bend / max(-dot(n, dir), 0.1));
+    return MotionOf(v, px + 0.5, g_cameraPos + dir * (dist + image), GbufMotion(px));
+}
+void resolvePixel(uint2 px);
 [numthreads(8, 8, 1)]
 void resolve(uint3 id : SV_DispatchThreadID)
 {
-    GbufView v = View(); uint2 px = id.xy; if (any(px >= uint2(v.rect))) return;
+    GbufView v = View(); if (any(id.xy >= uint2(v.rect))) return;
+    s_shown = GbufMotion(id.xy); resolvePixel(id.xy);
+    if (r_flags & REFL_MOTION) u_2[id.xy] = float4(s_shown, 0, 0);
+}
+void resolvePixel(uint2 px)
+{
+    GbufView v = View();
     if (r_flags & REFL_RAWOUT) u_1[px] = 0;   // no ray: what this pixel shows moves with the surface
     if (r_flags & REFL_WATER) { float4 wr; if (WaterAt(v, px, wr)) { u_0[px] = wr; return; } if (r_waterFlags & 1) { u_0[px] = 0; return; } }
     float3 pos; float dist;
@@ -718,6 +751,11 @@ void resolve(uint3 id : SV_DispatchThreadID)
         // share of rays that met something, so only the surface's own coverage goes in (not cover, which now has that share too)
         float own = (r_flags & REFL_MISSKEEP) ? Cover(mg, dist) * ground : cover;
         c *= r_debug >= 1 ? own : w * own;   // (the debug views go out unweighted)
+    }
+    if ((r_flags & REFL_MOTION) && alpha < 0.12 && cover > 0.5) {
+        const float3 env = (r_flags & REFL_ENVMAP) ? t_envmap.Load(int3(px, 0)).xyz : 0;
+        const float w = ReflWeight((r_flags & REFL_W_GGX) ? 1u : 0u, m.x, m.y, dot(n, normalize(g_cameraPos - pos)), ReflGameEnvWeight(m.x, m.y, env), r_envGain), tr = t_b.Load(int3(best, 0)).a;
+        if (w * cover > 0.4 && tr >= 0) s_shown = MotionMirrored(v, px, pos, dist, n, tr > 0 ? tr : 60000.0);
     }
     u_0[px] = float4(c, cover);
 }

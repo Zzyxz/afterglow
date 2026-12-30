@@ -54,6 +54,7 @@ static const Place kPlaces[] = {
     { "F4RHI_FIRE_LIGHT",         3, "Fire", "", "About as much as as many lamps." },
     { "F4RHI_FOG_FAR",            3, "Distance", "F4RHI_FOG_STYLE=0", "Free." },
     { "F4RHI_FOG_BRIGHT",         3, "Distance", "", "Free." },
+    { "F4RHI_MIRROR_MOTION",      3, "Water and grass", "F4RHI_RTREFLECT_WATER", "Under 0.1 ms a frame." },
     { "F4RHI_WAVES",              3, "Water and grass", "F4RHI_RTREFLECT_WATER", "Free." },
     { "F4RHI_FOAM",               3, "Water and grass", "F4RHI_RTREFLECT_WATER", "Free." },
     { "F4RHI_WATER_COLOUR",       3, "Water and grass", "F4RHI_RTREFLECT_WATER", "Free." },
