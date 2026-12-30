@@ -109,6 +109,10 @@ What Afterglow adds so far:
 
 ![A street after the rain: puddles mirror the sky and the houses](docs/images/0.6.0/puddles.jpg)
 
+![Faneuil Hall in the rain: vanilla on the left, Afterglow on the right](docs/images/0.6.0/faneuil.jpg)
+
+![Goodneighbor at night: vanilla on the left, Afterglow on the right](docs/images/0.6.0/goodneighbor.jpg)
+
 ![Sanctuary in the evening, with Afterglow's clouds](docs/images/0.6.0/evening.jpg)
 
 ![The same river: the game's own water (left) and Afterglow's (right)](docs/images/water.jpg)
