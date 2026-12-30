@@ -48,7 +48,7 @@ static long g_airMoved = 0, g_airLeft = 0;
 static float LampAirPlace(rtp::Light& l, const float* posAdjust, UINT64 frame)
 {
     float w[3]; for (int i = 0; i < 3; ++i) w[i] = l.pos[i] + posAdjust[i];
-    if (pip.light && frame - pip.takenAt < 4) for (const float* p : { pip.placed, pip.world }) { const float dx = p[0] - w[0], dy = p[1] - w[1], dz = p[2] - w[2]; if (dx * dx + dy * dy + dz * dz < 64 * 64) { l.flags |= LAMPAIR_PLAIN; return pip.third || !pip.torch ? 0.0f : 0.5f; } }
+    if (l.flags & LAMPAIR_PLAYER) { l.flags |= LAMPAIR_PLAIN; return g_airThird || !(l.flags & rtp::LIGHT_SPOT) ? 0.0f : 0.35f; }
     const UINT cls = (l.flags & rtp::LIGHT_CLASS_MASK) >> rtp::LIGHT_CLASS_SHIFT; if (cls == rtp::LC_FILL) { ++g_airLeft; return 0; }
     struct Bulb { float off[3], radius; bool found; UINT64 seen; }; static std::unordered_map<UINT64, Bulb> bulbs; const UINT64 key = ((UINT64)(UINT)(int)floorf(w[0] / 4) * 73856093ull) ^ ((UINT64)(UINT)(int)floorf(w[1] / 4) * 19349663ull << 7) ^ ((UINT64)(UINT)(int)floorf(w[2] / 4) * 83492791ull << 13);
     if (bulbs.size() > 2048) for (auto it = bulbs.begin(); it != bulbs.end();) it = frame - it->second.seen > 600 ? bulbs.erase(it) : std::next(it);

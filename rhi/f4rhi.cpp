@@ -5534,8 +5534,8 @@ static bool ReadCameraMore(int entry, CameraMore* o)   // the same cache entry R
 // translation) and whether the cell is an interior (byte 0x146721bc4). From the source; to be checked in the game.
 struct LightRead2 { float sun[3]; float amb[4][3]; bool interior; };
 static UINT FireLightsAppend(rtp::Light* lights, UINT n, UINT room, const float* posAdjust, const float* eyeWorld, std::vector<const void*>* keys);   // fire/firelight.inl
-enum : UINT { LAMPAIR_OWN = 1u << 29 };   // a flag of ReadLights for sky/air.inl alone: the light is part of an object with shapes of its own
-static std::vector<rtp::Light> g_airLamps; static UINT64 g_airLampsAt = 0;   // this frame's lamps, from where the indirect light reads them (sky/air.inl)
+enum : UINT { LAMPAIR_OWN = 1u << 29, LAMPAIR_PLAYER = 1u << 28 };   // flags of ReadLights for sky/air.inl alone: the light is part of an object with shapes of its own; it is the player's own (Pip-Boy, headlamp, a mod's flashlight in their place)
+static bool g_airThird = false; static std::vector<rtp::Light> g_airLamps; static UINT64 g_airLampsAt = 0;   // this frame's lamps, from where the indirect light reads them (sky/air.inl)
 struct SmokeLight { float sun[3], amb[4][3]; UINT64 at; }; static SmokeLight g_smokeLight = {};   // for the smoke (smoke/volume.inl), noted where the indirect light reads it
 static bool ReadSunAndAmbient(LightRead2* o)
 {
@@ -5821,6 +5821,7 @@ enum { kRtMaxLights = 1024, kRtGridUints = 1 << 20 };
 static int ReadLights(rtp::Light* out, const float* posAdjust, int mode, long* boxes)
 {
     int n = 0;
+    bool third = false; const void* const mine = PipboyRead(&third); g_airThird = third;
     __try {
         const char* exe = reinterpret_cast<const char*>(GetModuleHandleA(nullptr));
         const char* node = *(const char* const*)(exe + RVA(0x6721b70)); if (!node) return 0;
@@ -5854,6 +5855,7 @@ static int ReadLights(rtp::Light* out, const float* posAdjust, int mode, long* b
                                   if (e >= 0 && e < 128 && c > -1 && c < 1) { l.flags |= rtp::LIGHT_SPOT; l.exponent = e < 1 ? 1.0f : e; l.cosOuter = c; } }
                 if (*(const unsigned char*)(bl + 0x179)) l.flags |= rtp::LIGHT_FLAT;
                 if (!list && mode == 3) l.flags |= rtp::LIGHT_NOSHADOW;
+                if (bl == mine) l.flags |= LAMPAIR_PLAYER;
                 if (bl == pip.light && PipboyTaken()) {   // F4RHI_PIPBOYSHADOW: the player's own light where the lamp pass has it, and its flashlight cone (the game's cone formula stands in for the pass's)
                     for (int k = 0; k < 3; ++k) l.pos[k] = pip.placed[k] - posAdjust[k];
                     if (pip.torch && !(l.flags & (rtp::LIGHT_SPOT | rtp::LIGHT_HEMI))) { l.flags |= rtp::LIGHT_SPOT; memcpy(l.axis, pip.axis, 12); l.cosOuter = pip.cosOuter; l.exponent = 1.5f; l.radius *= pip.reach; for (int k = 0; k < 3; ++k) l.color[k] *= pip.gain; }
@@ -6219,7 +6221,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
             if (read >= 0) read = (int)armlight::Append(lights, (UINT)read, kRtMaxLights, cam.posAdjust, nullptr);   // classic/armlight.inl: the light the character carries indoors
             if (read >= 0) {
                 LightSetsTake(rn.lightSets, (UINT64)kRtMaxLights * sizeof(rtp::Light), (UINT64)kRtGridUints * 4, rn.lightBuf, rn.lightAt, rn.gridBuf, rn.gridAt);   // hitch-s1d: a set no list in flight reads
-                rn.lightCount = (UINT)read; rn.lightsBox = boxes; g_airLamps.assign(lights, lights + read); g_airLampsAt = g_presentIndex + 1; for (int i = 0; i < read; ++i) lights[i].flags &= ~LAMPAIR_OWN; if (read) memcpy(rn.lightAt, lights, (size_t)read * sizeof(rtp::Light));
+                rn.lightCount = (UINT)read; rn.lightsBox = boxes; g_airLamps.assign(lights, lights + read); g_airLampsAt = g_presentIndex + 1; for (int i = 0; i < read; ++i) lights[i].flags &= ~(LAMPAIR_OWN | LAMPAIR_PLAYER); if (read) memcpy(rn.lightAt, lights, (size_t)read * sizeof(rtp::Light));
                 rtp::BuildLightGrid(lights, rn.lightCount, eye, 6000.0f, rn.gridC, rn.grid);
                 if (rn.grid.size() > kRtGridUints) { rn.grid.clear(); rn.gridC.gridDim[0] = rn.gridC.gridDim[1] = rn.gridC.gridDim[2] = 0; }   // (cannot happen with the builder's cap; then every light is a candidate everywhere)
                 if (!rn.grid.empty()) memcpy(rn.gridAt, rn.grid.data(), rn.grid.size() * 4);
@@ -6586,8 +6588,8 @@ static void PipboyApply(rtp::Light& l, const rtp::Constants& c, const float* eye
     const bool ok = unit(ahead) && unit(right) && unit(up);
     for (int k = 0; k < 3; ++k) { pip.world[k] = l.pos[k] + posAdjust[k]; const float d = l.pos[k] - cam[k]; game += d * d; }
     if (game < 50.f * 50.f) pip.third = false;   // (whatever the flag says: a light this near the eye is the first-person one, riding on the arms)
-    if (ok && !pip.third) rtp::PipboyPlace(l, cam, right, up, ahead, pip.p);
-    pip.torch = false;
+    if (ok && !pip.third && !(l.flags & rtp::LIGHT_SPOT)) rtp::PipboyPlace(l, cam, right, up, ahead, pip.p);
+    pip.torch = false;   // (a spot stays where it is: a headlamp's or a flashlight mod's place is its maker's choice)
     if (ok && pip.p.mode == 2 && !(l.flags & (rtp::LIGHT_SPOT | rtp::LIGHT_HEMI | rtp::LIGHT_BOX))) {
         const double dt = (t0 - pip.axisAt) / 1000.0; if (!(dt >= 0 && dt < 0.5)) pip.axis[0] = pip.axis[1] = pip.axis[2] = 0;   // (the light was off: the axis starts at the view direction)
         rtp::PipboyAxis(pip.axis, ahead, (float)dt, pip.p); pip.axisAt = t0;
