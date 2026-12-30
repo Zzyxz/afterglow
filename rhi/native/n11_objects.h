@@ -516,6 +516,7 @@ using DomainShader = ShaderT<ID3D11DomainShader>; using GeometryShader = ShaderT
 // across a submit counts in one more slot per list (`parts`) and answers with their sum.
 struct Query final : Child<ID3D11Predicate> {
     D3D11_QUERY_DESC desc = {}; UINT64 endFence = 0; bool ended = false; int slot = -1; bool open = false; UINT64 stamp = 0;   // slot: occlusion queries
+    UINT64 asked = 0;                       // when GetData was first told not to submit while the End was still waiting to be (GetTickCount64)
     std::vector<int> parts; int cur = -1;   // cur: the slot the open part counts in
     bool predicate = false; Res pred;       // made by CreatePredicate: the result also goes to a buffer of its own in GPU memory, the one SetPredication names
     Res predParts;                          // a predicate open across a submit: the answer of each list's part (8 bytes each, the first list's first), which End combines into `pred` on the GPU

@@ -3077,6 +3077,24 @@ static void S23c_DevicesWithWorkerThreadsCreatedAndDestroyed20Times(D dev, C)
 typedef void (*ScenarioFn)(D, C);
 // swap: the harness makes each device with a window and a swap chain. alone: n11 only, on devices the scenario makes and
 // destroys itself; the harness releases its own n11 device first and passes null (the Direct3D 11 runs return at once).
+// The game's loader asks for an event with DONOTFLUSH in a loop while no frame is drawn, so nobody submits the End for it (a loading screen
+// that never ended, Nexus, 0.5.0). The answer has to come all the same; within a frame's time it may not, as nothing may be submitted for it then.
+static void S12d_EventQueryPolledWithoutAnySubmit(D dev, C)
+{
+    if (dev) return;
+    OwnN11 o; if (!o.Make()) { Fail("N11_Create failed"); return; }
+    {
+        D d = o.dev; C c = o.ctx; Target t = MakeTarget(d, 32, 32); D3D11_QUERY_DESC qd = { D3D11_QUERY_EVENT, 0 }; ComPtr<ID3D11Query> q; HR(d->CreateQuery(&qd, &q)); c->Flush();
+        for (int round = 0; round < 2; ++round) {   // (the second round: the same query again)
+            Clear(c, t.rtv.Get(), 1, 0, 0, 1); c->End(q.Get()); BOOL done = FALSE; const UINT64 begun = GetTickCount64();
+            HRESULT hr = c->GetData(q.Get(), &done, sizeof done, D3D11_ASYNC_GETDATA_DONOTFLUSH); if (hr != S_FALSE) Fail("round %d: the first question was answered 0x%08lx though nothing had been submitted", round, hr);
+            while (hr == S_FALSE && GetTickCount64() - begun < 3000) { Sleep(1); hr = c->GetData(q.Get(), &done, sizeof done, D3D11_ASYNC_GETDATA_DONOTFLUSH); }
+            const UINT64 took = GetTickCount64() - begun; if (hr != S_OK || !done) Fail("round %d: no answer after %llu ms: a caller that waits for it waits for ever", round, took); else Note("n11: round %d: answered after %llu ms", round, took);
+            if (hr == S_OK && took < 150) Fail("round %d: submitted after only %llu ms", round, took);
+        }
+    }
+    o.Destroy();
+}
 struct Scenario { const char* name; ScenarioFn fn; bool swap; bool alone; };
 #define SC(f) { #f, f, false, false }
 #define SW(f) { #f, f, true, false }
@@ -3111,7 +3129,7 @@ static const Scenario kScenarios[] = {
     // S23: draw packets on worker threads together with the above
     SC(S23a_GeoPacketsConstantBuffersSmallerThanTheShaderDeclares), SC(S23d_GeoWorkersQueriesAndPredicatesAcrossSubmits),
     SW(S22j_SwapChainResizeTargetAndFullscreen),
-    SA(S22g_PipelinesMadeAheadFromTheCacheFile), SA(S22i_DeviceCreatedAndDestroyed40Times), SA(S23c_DevicesWithWorkerThreadsCreatedAndDestroyed20Times), SA(S22h_DeviceRemoved), SA(S23b_DeviceRemovedWhileWorkerThreadsRecord),
+    SA(S12d_EventQueryPolledWithoutAnySubmit), SA(S22g_PipelinesMadeAheadFromTheCacheFile), SA(S22i_DeviceCreatedAndDestroyed40Times), SA(S23c_DevicesWithWorkerThreadsCreatedAndDestroyed20Times), SA(S22h_DeviceRemoved), SA(S23b_DeviceRemovedWhileWorkerThreadsRecord),
 };
 static const int kCount = (int)(sizeof kScenarios / sizeof kScenarios[0]);
 

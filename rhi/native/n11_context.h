@@ -568,7 +568,7 @@ struct Context final : ID3D11DeviceContext1 {
             q->open = false; q->cur = -1; openQueries.erase(std::remove(openQueries.begin(), openQueries.end(), q), openQueries.end());
         }
         if (q->desc.Query == D3D11_QUERY_TIMESTAMP) { LARGE_INTEGER t; QueryPerformanceCounter(&t); q->stamp = (UINT64)t.QuadPart; }
-        q->ended = true; q->endFence = ~0ull; q->Pin(); rec->queries.push_back(q);
+        q->ended = true; q->asked = 0; q->endFence = ~0ull; q->Pin(); rec->queries.push_back(q);
         if (wasOpen) { if (predicate == q || combined) ApplyPredication(); q->Unpin(); }
     }
     HRESULT STDMETHODCALLTYPE GetData(ID3D11Asynchronous* a, void* data, UINT size, UINT flags) override;
@@ -850,7 +850,16 @@ inline HRESULT STDMETHODCALLTYPE Context::GetData(ID3D11Asynchronous* a, void* d
     if (!a) return E_INVALIDARG;
     Query* q = static_cast<Query*>(static_cast<ID3D11Query*>(a));
     if (!q->ended) return S_FALSE;
-    if (q->endFence == ~0ull) { if (flags & D3D11_ASYNC_GETDATA_DONOTFLUSH) return S_FALSE; Submit(); }
+    if (q->endFence == ~0ull) {
+        // Asked not to submit: the next frame does it. But the game's loader asks this way in a loop without end ("is the card through with the
+        // buffers of the combined meshes?") while no frame is drawn, and a driver of Direct3D 11 sends its commands by itself sooner or later.
+        // Never doing so left players on the loading screen for good (Nexus, 0.5.0): after 200 ms the End is submitted after all.
+        if (flags & D3D11_ASYNC_GETDATA_DONOTFLUSH) {
+            const UINT64 now = GetTickCount64(); if (!q->asked) q->asked = now; if (now - q->asked < 200) return S_FALSE;
+            static std::atomic<int> said{ 0 }; if (said++ < 4) Log("native: a query was asked for %llu ms without anything being submitted: submitted now", now - q->asked);
+        }
+        Submit();
+    }
     if (dev->fence->GetCompletedValue() < q->endFence) return S_FALSE;
     if (data) {
         if (q->desc.Query == D3D11_QUERY_EVENT && size >= sizeof(BOOL)) { BOOL t = TRUE; memcpy(data, &t, sizeof t); }
