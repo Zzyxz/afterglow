@@ -79,7 +79,7 @@ void main(uint3 group : SV_GroupID, uint3 inGroup : SV_GroupThreadID)
 
     float2 e = tNormal.Load(int3(pixel, 0)).xy * 4.0 - 2.0;
     float f = dot(e, e);
-    float3 N = float3(e * sqrt(1.0 - f * 0.25), f * 0.5 - 1.0);
+    float3 N = float3(e * sqrt(max(1.0 - f * 0.25, 0.0)), f * 0.5 - 1.0);
     float3 V = normalize(-P);
     float NV = dot(N, V);
 

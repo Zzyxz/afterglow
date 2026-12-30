@@ -141,6 +141,7 @@ extern "C" int N11_GeoBegin(const F4GeoRun* run); extern "C" void N11_GeoDraw(co
 extern "C" int N11_GpuProf(); extern "C" void N11_GpuProfStage(const char* name); extern "C" void N11_GpuProfLabel(ID3D11Resource* r, const char* name);
 extern "C" ID3D12Device* N11_Device12(); extern "C" ID3D12CommandQueue* N11_Queue12(); extern "C" ID3D12Resource* N11_Resource12(ID3D11Resource* r); extern "C" void N11_Park(ID3D11Resource* r);
 
+static void BadCount(void* rendererData, void* renderTargetManager, const char* where = "end", bool last = true); static int g_badCount = 0;   // "badcount N" in the F4RHI_CONSOLE list: pixels that are no numbers (NaN, infinity) in the scene's light before the image-space effects, in each of the next N frames (dlss_hdr.inl)
 static char g_dlssDump[48];   // "dlssdump [NAME]" in the F4RHI_CONSOLE list: the next DLSS evaluate saves its colour, depth and motion inputs as pictures
 static float g_rtToSun[4] = {}, g_rtSunZ[2] = { 9, -9 };   // the sun the rhi\rt passes of this frame were given (and whether it was read), lowest and highest z so far
 static int g_sunMaskPath = 0; static unsigned long long g_sunMaskSoft = 0, g_sunMaskHard = 0;   // the sun mask of the frame being drawn: 1 the soft one (rhi\rt), 2 the one-ray mask in its place
@@ -4564,6 +4565,7 @@ __declspec(dllexport) void __stdcall F4RHI_Frame(void* rendererData, void* rende
                 else if (!strcmp(c, "particles")) ParticlesList();   // what particle systems the last frame drew (F4RHI_SMOKE)
                 else if (!strncmp(c, "things ", 7)) { thingsFrom = real; thingsSince = thingsWorst = 0; thingsFrames = thingsLong = 0; thingsCap = real + (std::max)(1.0, atof(c + 7)) * 1000; }
                 else if (!strcmp(c, "loaded")) { waitLoad = true; waitLoadEnd = real + 15000; }   // (a load shorter than a second is not seen: after 15 s the list goes on)
+                else if (!strncmp(c, "badcount ", 9)) g_badCount = atoi(c + 9);
                 else if (!strncmp(c, "dlssdump", 8)) { strncpy_s(g_dlssDump, c[8] == ' ' ? c + 9 : "dlss", _TRUNCATE); }   // DLSS's inputs of the next frame as pictures (F4RHI_DlssGame)
                 else if (!strncmp(c, "profile ", 8)) { char* sp = strrchr(c, ' '); double secs = sp > c + 8 ? atof(sp + 1) : 10; if (sp > c + 8) *sp = 0; strncpy_s(prof::label, c + 8, _TRUNCATE); prof::ask = 1; profUntil = now + secs * 1000; holdUntil = profUntil; }
                 else if (!strncmp(c, "geo ", 4)) { g_geoHold = atoi(c + 4) == 0; Log("console: draw packets %s", g_geoHold ? "refused from here on" : "taken again"); }

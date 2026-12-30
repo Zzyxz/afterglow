@@ -197,11 +197,56 @@ static void DlssHdrStretchDeep(ID3D11DeviceContext* c, const game::RenderTarget&
 #include "../classic/meter.inl"   // the classic view's own light meter
 
 // Stage 0.
+// "badcount N" (test aid): how many pixels of the scene's light are no numbers. One of them is a black or white patch after the bloom's blur.
+static void BadCount(void* rendererData, void* renderTargetManager, const char* where, bool last)
+{
+    if (g_badCount <= 0 || !rendererData || !renderTargetManager) return; if (last) --g_badCount;
+    const game::RendererData* rd = static_cast<const game::RendererData*>(rendererData); const UINT id = reinterpret_cast<const UINT*>(static_cast<const char*>(renderTargetManager) + game::kRenderTargetIds)[game::RT_MAIN];
+    ID3D11Texture2D* t = id < 101 ? rd->renderTargets[id].texture : nullptr; if (!t || !g.device11) return; D3D11_TEXTURE2D_DESC d; t->GetDesc(&d); d.MipLevels = d.ArraySize = 1; d.Usage = D3D11_USAGE_STAGING; d.BindFlags = d.MiscFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> copy; if (FAILED(g.device11->CreateTexture2D(&d, nullptr, &copy))) return; g.context11->CopySubresourceRegion(copy.Get(), 0, 0, 0, 0, t, 0, nullptr);
+    D3D11_MAPPED_SUBRESOURCE m; if (FAILED(g.context11->Map(copy.Get(), 0, D3D11_MAP_READ, 0, &m))) return; const bool half = d.Format == DXGI_FORMAT_R16G16B16A16_FLOAT, packed = d.Format == DXGI_FORMAT_R11G11B10_FLOAT;
+    unsigned bad = 0, inf = 0, x0 = 0, y0 = 0; double most = 0;
+    for (UINT y = 0; y < d.Height; ++y) for (UINT x = 0; x < d.Width; ++x) { const unsigned char* q = (const unsigned char*)m.pData + (size_t)m.RowPitch * y + (size_t)x * (half ? 8 : 4); bool is = false, i = false;
+        if (packed) { unsigned v; memcpy(&v, q, 4); const unsigned c[3] = { v & 0x7ff, v >> 11 & 0x7ff, (v >> 22) << 1 }; for (unsigned k : c) { if ((k >> 6) == 31) { is = true; i |= !(k & 63); } else most = std::max(most, ldexp((k >> 6 ? 64 : 0) + (k & 63), (int)(k >> 6 ? k >> 6 : 1) - 21)); } }
+        else if (half) { unsigned short v[4]; memcpy(v, q, 8); for (int k = 0; k < 3; ++k) if ((v[k] >> 10 & 31) == 31) { is = true; i |= !(v[k] & 1023); } }
+        if (is) { if (!bad++) { x0 = x; y0 = y; } inf += i; } }
+    g.context11->Unmap(copy.Get(), 0); Log("badcount: %u at %s: pixels are no numbers (%u infinite), first at %u %u; brightest %.1f; %ux%u format %d", bad, where, inf, x0, y0, most, d.Width, d.Height, (int)d.Format);
+}
+// F4RHI_CLEAN (1; 0: off). Some of the game's materials write "not a number" into the scene's light, one pixel on the edge of a triangle, at some steps of the
+// upscaler's jitter only (Diamond City: every third frame). The upscaler's history and the bloom's blur make a patch of it that blinks, black mostly. Weather and
+// texture mods have materials of their own that can do the same, so it is taken out here, whoever wrote it: such a pixel gets the mean of its sound neighbours.
+static const char kCleanShader[] = R"f4rhi(
+Texture2D<float4> t : register(t0);
+bool Bad(float3 c) { return any((asuint(c) & 0x7f800000) == 0x7f800000); }
+float4 clean(float4 at : SV_Position) : SV_Target
+{
+    int2 p = int2(at.xy); if (!Bad(t.Load(int3(p, 0)).rgb)) discard;
+    uint2 size; t.GetDimensions(size.x, size.y); float4 sum = 0;
+    [unroll] for (int y = -1; y <= 1; ++y) [unroll] for (int x = -1; x <= 1; ++x) { float3 c = t.Load(int3(clamp(p + int2(x, y), 0, int2(size) - 1), 0)).rgb; if (!Bad(c)) sum += float4(c, 1); }
+    return float4(sum.rgb / max(sum.a, 1), 1);
+}
+)f4rhi";
+static struct { bool tried = false, on = true; ComPtr<ID3D11PixelShader> ps; ComPtr<ID3D11Texture2D> copy; ComPtr<ID3D11ShaderResourceView> srv; ComPtr<ID3D11BlendState> blend; } g_clean;
+static void SceneClean(void* rendererData, void* renderTargetManager)
+{
+    auto& k = g_clean; if (!k.on || !rendererData || !renderTargetManager || !g.device11 || !g.context11 || !DlssHdrReady(g.device11.Get())) return; HRESULT hr;
+    if (!k.tried) { k.tried = true; char e[8]; k.on = !(GetEnvironmentVariableA("F4RHI_CLEAN", e, sizeof e) && e[0] == '0'); if (!k.on) return; ComPtr<ID3DBlob> b, err;
+        D3D11_BLEND_DESC d = {}; d.RenderTarget[0].RenderTargetWriteMask = 7;   // (the alpha stays)
+        if (FAILED(hr = D3DCompile(kCleanShader, sizeof kCleanShader - 1, "clean", nullptr, nullptr, "clean", "ps_5_0", D3DCOMPILE_IEEE_STRICTNESS, 0, &b, &err)) || FAILED(hr = g.device11->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &k.ps)) || FAILED(hr = g.device11->CreateBlendState(&d, &k.blend))) k.on = false;
+        Log("scene light: pixels that are no numbers are replaced before the image-space effects (F4RHI_CLEAN) -> 0x%08lx %s", hr, err ? (const char*)err->GetBufferPointer() : ""); if (!k.on) return; }
+    const game::RendererData* rd = static_cast<const game::RendererData*>(rendererData); const UINT id = reinterpret_cast<const UINT*>(static_cast<const char*>(renderTargetManager) + game::kRenderTargetIds)[game::RT_MAIN];
+    if (id >= 101 || !rd->renderTargets[id].texture || !rd->renderTargets[id].rtView) return; ID3D11Texture2D* t = rd->renderTargets[id].texture; D3D11_TEXTURE2D_DESC d, have = {}; t->GetDesc(&d); if (k.copy) k.copy->GetDesc(&have);
+    if (d.SampleDesc.Count > 1 || (d.Format != DXGI_FORMAT_R11G11B10_FLOAT && d.Format != DXGI_FORMAT_R16G16B16A16_FLOAT)) return;   // (another format holds none)
+    if (!k.copy || have.Width != d.Width || have.Height != d.Height || have.Format != d.Format) { d.MipLevels = d.ArraySize = 1; d.Usage = D3D11_USAGE_DEFAULT; d.BindFlags = D3D11_BIND_SHADER_RESOURCE; d.CPUAccessFlags = d.MiscFlags = 0; k.srv.Reset(); k.copy.Reset();
+        if (FAILED(hr = g.device11->CreateTexture2D(&d, nullptr, &k.copy)) || FAILED(hr = g.device11->CreateShaderResourceView(k.copy.Get(), nullptr, &k.srv))) { k.on = false; Log("scene light: no copy (0x%08lx): F4RHI_CLEAN off", hr); return; } }
+    ID3D11DeviceContext* c = g.context11.Get(); ContextState11 saved(c); c->CopySubresourceRegion(k.copy.Get(), 0, 0, 0, 0, t, 0, nullptr);
+    ComPtr<ID3D11BlendState> plain = g_hdr.noBlend; g_hdr.noBlend = k.blend; DlssHdrPass(c, k.ps.Get(), k.srv.Get(), rd->renderTargets[id].rtView, nullptr, d.Width, d.Height, 1, 1, d.Width, d.Height, d.Width, d.Height); g_hdr.noBlend = plain;
+}
 static int DlssHdrUpscale(void* rendererData, void* renderTargetManager, const float* offsets)
 {
     g_hdr.full = false;   // a world frame was drawn: target 1 holds a render-size rectangle again
     if (g_hdr.open) DlssHdrClose();   // (a stage 0 whose stage 2 never came: not expected)
-    meter::Stage(rendererData, renderTargetManager);   // before any upscaler, whether that comes before the image-space effects or after them
+    BadCount(rendererData, renderTargetManager, "drawn", false); SceneClean(rendererData, renderTargetManager); BadCount(rendererData, renderTargetManager); meter::Stage(rendererData, renderTargetManager);   // before any upscaler, whether that comes before the image-space effects or after them
     DlssOnInit();
     if (!DlssHdrAsked() || !g_dlssOn || !g_dlss || !rendererData || !renderTargetManager || !offsets) return 0;
     const game::RendererData* rd = static_cast<const game::RendererData*>(rendererData);

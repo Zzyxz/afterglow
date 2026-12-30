@@ -100,6 +100,7 @@ void main(uint3 id : SV_DispatchThreadID)
                 float lim = max(g_pad0.z * m, 0.02); if (l > lim) c *= lim / l;
             }
         } else {
+            c = min(c, 65504);   // (an infinity from the model would be inf / inf below, a black pixel)
             if (g_flags & GUIDE_HUE) { const float h = max(g_headroom, 1), k = pow(h, 2.2), a = g_pad0.y > 0.5 ? g_pad0.x : 1, s = (g_flags >> 24) / 255.0;
                 const float3 q = 1 / (k + a * s * c); const float S = dot(c * q, kLuma), y = S / (1 + a * (1 - s) * S); c = h * pow(c * q * (1 - a * (1 - s) * y), 1 / 2.2); }
             else if (g_pad0.y > 0.5) { const float h = max(g_headroom, 1), k = pow(h, 2.2), a = g_pad0.x; c = c / (k + a * c); c = h * pow(c, 1 / 2.2); }

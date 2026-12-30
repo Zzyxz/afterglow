@@ -302,7 +302,7 @@ float4 main(float4 svPosition : SV_Position
     {
         float2 e0 = tNormal.SampleLevel(s1, uv, 0).xy * 4.0 - 2.0;
         float f0 = dot(e0, e0);
-        NV = dot(float3(e0 * sqrt(1.0 - f0 * 0.25), f0 * 0.5 - 1.0), normalize(-P));
+        NV = dot(float3(e0 * sqrt(max(1.0 - f0 * 0.25, 0.0)), f0 * 0.5 - 1.0), normalize(-P));
     }
 #endif
 #if DF_MODEL != 0 && defined(DC_ALBEDO)
@@ -318,7 +318,7 @@ float4 main(float4 svPosition : SV_Position
     {
         float2 e = tNormal.SampleLevel(s1, uv, 0).xy * 4.0 - 2.0;
         float f = dot(e, e);
-        float3 N = float3(e * sqrt(1.0 - f * 0.25), f * 0.5 - 1.0);
+        float3 N = float3(e * sqrt(max(1.0 - f * 0.25, 0.0)), f * 0.5 - 1.0);
         float3 V = normalize(-P);
         float3 R = V - 2.0 * dot(V, N) * N;
         float3 Rw = float3(dot(c12[12].xyz, R), dot(c12[13].xyz, R), dot(c12[14].xyz, R));

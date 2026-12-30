@@ -191,7 +191,7 @@ PsOut main(float4 svPosition : SV_Position)
     // normal: Lambert azimuthal equal-area, view space
     float2 e = enc * 4.0 - 2.0;
     float f = dot(e, e);
-    float3 N = float3(e * sqrt(1.0 - f * 0.25), f * 0.5 - 1.0);
+    float3 N = float3(e * sqrt(max(1.0 - f * 0.25, 0.0)), f * 0.5 - 1.0);
     float3 V = normalize(-P);
     float NV = dot(N, V);
 
