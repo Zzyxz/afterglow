@@ -51,15 +51,19 @@ T_={'f4rhi.dll':(dll,['d3d11','d3d12','dxgi','user32','advapi32','d3dcompiler'],
 FX=T+'/fsrsdk/Kits/FidelityFX'
 # NVIDIA's DLSS SDK (its include folder, nvsdk_ngx_s.lib in lib): built in when it is there, else F4DLSS_OFF. Its licence: LICENSE.txt beside them
 NV=T+'/dlsssdk'; HAVE_NV=os.path.exists(NV+'/lib/nvsdk_ngx_s.lib') and os.environ.get('F4DLSS')!='0'
+# NVIDIA's NvAPI (nvapi.h, amd64/nvapi64.lib; MIT, License.txt beside them): Reflex is built in when it is there. F4NVAPI=0 leaves it out; F4NVAPI=fake (tests on other cards, never to be given out) puts rhi/fg/test/nvapi_fake.cpp in the library's place
+NA=T+'/nvapi'; HAVE_NA=os.path.exists(NA+'/amd64/nvapi64.lib') and os.environ.get('F4NVAPI')!='0'; RX=lambda s:['/DF4REFLEX_NVAPI',f'/I{NA}'] if HAVE_NA and s in ('fg/f4reflex.cpp','fg/test/nvapi_fake.cpp') else []
+FAKE=os.environ.get('F4NVAPI')=='fake'
+if FAKE: T_['f4rhi.dll'][0].append('fg/test/nvapi_fake.cpp')
 # F4HDR_OFF: no HDR output, and with it none of the two shaders written after the game's tone map; F4HDR=1 in the environment builds them in
 D=lambda t:[*([] if os.environ.get('F4HDR')=='1' else ['/DF4HDR_OFF']),*([f'/I{NV}/include'] if HAVE_NV else ['/DF4DLSS_OFF','/DF4RR_OFF']),f'/I{FX}/api/include',f'/I{FX}/upscalers/include',f'/I{FX}/denoisers/include',f'/I{FX}/framegeneration/include',f'/I{FX}/framegeneration/fsr3/dx12'] if t=='f4rhi.dll' else []
 # clang drops a __try around plain memory reads unless /EHa is given: a bad read of game memory then ends the game instead of being caught
 EH=lambda s:['/EHa'] if '__try' in open(f'{rhi}/{s}',errors='replace').read() else []
 obj=lambda t,s:f"{out}/obj/{t.replace('/','_')}__{s.replace('/','_')}.obj"
-batch(((obj(t,s),['clang-cl',*CF,*EH(s),*D(t),f'/Fo{obj(t,s)}','--',f'{rhi}/{s}']) for t,(ss,_,_) in T_.items() for s in ss),'C++ files',12)
+batch(((obj(t,s),['clang-cl',*CF,*EH(s),*D(t),*RX(s),f'/Fo{obj(t,s)}','--',f'{rhi}/{s}']) for t,(ss,_,_) in T_.items() for s in ss),'C++ files',12)
 # the plugin: the module's objects, its hooks into the game and F4SE's entry points
 batch([(f'{out}/obj/plugin_{f}.obj',['clang-cl',*CF,f'/Fo{out}/obj/plugin_{f}.obj','--',f'{R}/plugin/{f}.cpp']) for f in ('main','hooks','patches')],'plugin files',3)
-batch(((t,['lld-link','/nologo',*x,*L,f'/out:{out}/{t}',*[obj('f4rhi.dll' if t=='Afterglow.dll' else t,s) for s in ss],*([f'{out}/obj/plugin_{f}.obj' for f in ('main','hooks','patches')] if t=='Afterglow.dll' else []),*([NV+'/lib/nvsdk_ngx_s.lib','shell32.lib','ole32.lib','version.lib','setupapi.lib','cfgmgr32.lib','crypt32.lib','wintrust.lib'] if HAVE_NV and t in ('f4rhi.dll','Afterglow.dll') else []),*[l+'.lib' for l in ls]]) for t,(ss,ls,x) in list(T_.items())+[('Afterglow.dll',(T_['f4rhi.dll'][0],T_['f4rhi.dll'][1]+['gdi32'],['/dll','/errorlimit:60','/map:'+out+'/Afterglow.map']))]),'links',6)
+batch(((t,['lld-link','/nologo',*x,*L,f'/out:{out}/{t}',*[obj('f4rhi.dll' if t=='Afterglow.dll' else t,s) for s in ss],*([f'{out}/obj/plugin_{f}.obj' for f in ('main','hooks','patches')] if t=='Afterglow.dll' else []),*([NV+'/lib/nvsdk_ngx_s.lib','shell32.lib','ole32.lib','version.lib','setupapi.lib','cfgmgr32.lib','crypt32.lib','wintrust.lib'] if HAVE_NV and t in ('f4rhi.dll','Afterglow.dll') else []),*([NA+'/amd64/nvapi64.lib'] if HAVE_NA and not FAKE and t in ('f4rhi.dll','Afterglow.dll') else []),*[l+'.lib' for l in ls]]) for t,(ss,ls,x) in list(T_.items())+[('Afterglow.dll',(T_['f4rhi.dll'][0],T_['f4rhi.dll'][1]+['gdi32'],['/dll','/errorlimit:60','/map:'+out+'/Afterglow.map']))]),'links',6)
 # a pointer to the start of the module among its constants is an import that was never filled in: the call through it would crash
 import struct
 p=out+'/Afterglow.dll'

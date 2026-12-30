@@ -7722,7 +7722,7 @@ static void FgInit(IDXGISwapChain* layerChain, HWND window, int late = 0)
 // Not checked in the game (check F8): everything here; the offline figures are in section 11.4.
 // ---------------------------------------------------------------------------------------------------------------------
 static struct ReflexState {
-    bool on = false; int mode = 0; std::atomic<int> wantMode{ 0 }; std::atomic<double> shown{ 0 };   // shown: pictures a second on the display (0: no limit)
+    bool on = false; int mode = 0; std::atomic<int> wantMode{ 0 }; std::atomic<double> shown{ 0 }; bool given = false;   // given: shown is the player's own number (F4RHI_REFLEXFPS). // shown: pictures a second on the display (0: no limit)
     std::atomic<unsigned long long> gameCalls{ 0 }; unsigned long long callsAtPresent = 0, frames = 0, presents = 0; bool drawingMarked = false; double hostLimit = 0;
 } rx;
 // "rtset NAME VALUE" in the F4RHI_CONSOLE list (test aid): a setting of the ray traced passes changed while the game runs,
@@ -7743,10 +7743,13 @@ static void RtSetConsole(const char* what)
 }
 // A latency marker to whichever of the two that take them runs.
 static void LatencyMark(f4reflex::Marker m) { if (rx.on) f4reflex::Mark(m); f4xell::Mark((int)m); }
+// The limit the driver's sleep point is to keep, in pictures shown a second (0: none). The player's own number always; the one from the display's rate
+// only while Reflex holds frame generation to that rate, as FgHold does on other cards. Low latency switched off, or no frame generation: no limit.
+static double ReflexLimit() { return !rx.on ? 0 : rx.given ? rx.shown.load() : rx.mode >= 1 && fg.most && fg.on && fg.asked > 1 ? rx.shown.load() : 0; }
 // Frame generation with a fixed multiplier: the game's frames start no closer together than its share of the display's rate.
 static void FgHold()
 {
-    if (!fg.making || !(fg.hold > 0) || (rx.on && rx.shown.load() > 0)) { fg.nextStart = 0; return; }   // (Reflex keeps the limit itself)
+    if (!fg.making || !(fg.hold > 0) || ReflexLimit() > 0) { fg.nextStart = 0; return; }   // (Reflex keeps the limit itself)
     static HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /* high resolution */, TIMER_ALL_ACCESS);
     const double step = 1000.0 * fg.asked / fg.hold, now = NowMs(), due = fg.nextStart;
     if (due <= now || due - now > 2 * step) { fg.nextStart = (due > 0 && now - due < 0.25 * step ? due : now) + step; return; }
@@ -7764,7 +7767,7 @@ static void ReflexFrameStart()
         const int want = rx.wantMode.load(); if (want != rx.mode) { rx.mode = want; f4reflex::SetMode(want); }
         // The limit is on pictures shown. With frame generation: divided by the pictures per rendered frame; when f4fg
         // chooses that number itself under a ceiling, by one less, so the rendered rate can rise to where f4fg steps down.
-        double host = rx.shown.load();
+        double host = ReflexLimit();
         if (host > 0 && fg.most && fg.on && !fg.reset) { f4fg::Stats s = {}; f4fg::GetStats(&s); const int m = s.multiplierNow < 1 ? 1 : s.multiplierNow; host /= fg.ceiling > 0 ? (m > 1 ? m - 1 : 1) : m; }
         rx.hostLimit = host; f4reflex::SetLimit(host); f4reflex::Poll();
     }
@@ -7790,7 +7793,7 @@ static void ReflexPresentEnd(bool marked)
         if (fg.most) { f4fg::Stats s = {}; f4fg::GetStats(&s); Log("reflex: with frame generation: the rendered picture is presented %.1f ms after its hand-over (the frame's first picture %.1f, the card done %.1f; %.1f ms waited for the card at the frame start): %.1f ms from the start of the simulation to the rendered picture's Present",
                                                                     s.shownAfterMs, s.firstAfterMs, s.readyAfterMs, s.startWaitMs, l.toPresentMs + s.shownAfterMs); }
         Log("reflex: mode %d, the driver says: low latency %d, G-Sync %d, vsync forced on %d, its sleep interval %u us; limit %.1f rendered frames a second (%.1f pictures; 0: none); the frame start is %s; NvAPI failures %llu",
-            rx.mode, st.lowLatency, st.fsVrr, st.vsyncOn, st.sleepIntervalUs, rx.hostLimit, rx.shown.load(), untold ? "taken after Present (the game does not call F4RHI_ReflexMark)" : "told by the game (Main::OnIdle)", f4reflex::Failures());
+            rx.mode, st.lowLatency, st.fsVrr, st.vsyncOn, st.sleepIntervalUs, rx.hostLimit, ReflexLimit(), untold ? "taken after Present (the game does not call F4RHI_ReflexMark)" : "told by the game (Main::OnIdle)", f4reflex::Failures());
     }
     if (untold) ReflexFrameStart();
 }
@@ -7798,7 +7801,7 @@ static void ReflexGone() { if (f4xell::On()) { f4xell::Shutdown(); lowLat.kind =
 static void ReflexConsole(const char* c)
 {
     if (!rx.on) { Log("console: %s: F4RHI_REFLEX was not on at the start", c); return; }
-    if (!strncmp(c, "reflexfps ", 10)) { rx.shown = atof(c + 10) > 0 ? atof(c + 10) : 0; Log("console: reflex limit %.1f pictures a second (0: none)", rx.shown.load()); }
+    if (!strncmp(c, "reflexfps ", 10)) { rx.given = true; rx.shown = atof(c + 10) > 0 ? atof(c + 10) : 0; Log("console: reflex limit %.1f pictures a second (0: none)", rx.shown.load()); }
     else if (!strncmp(c, "reflex ", 7)) { const int m = atoi(c + 7); rx.wantMode = m < 0 ? 0 : m > 2 ? 2 : m; Log("console: reflex mode %d (0: markers only, 1: low latency, 2: with boost)", rx.wantMode.load()); }
 }
 // Once, from F4RHI_CreateDeviceAndSwapChain in native mode, after FgInit.
@@ -7808,13 +7811,13 @@ static void ReflexInit(HWND window)
     if (!f4opt::Env("F4RHI_REFLEX", e, sizeof e) || !e[0] || e[0] == '0') { if (lowLat.kind != LowLatency::REFLEX) return; strcpy_s(e, lowLat.on ? "1" : "m"); }   // F4RHI_LOWLATENCY=auto on an NVIDIA card
     const int mode = (e[0] == 'm' || e[0] == 'M') ? 0 : atoi(e) >= 2 ? 2 : 1;
     double shown = 0; const char* from = "F4RHI_REFLEXFPS";
-    if (f4opt::Env("F4RHI_REFLEXFPS", e, sizeof e)) shown = atof(e) > 0 ? atof(e) : 0;
+    if (f4opt::Env("F4RHI_REFLEXFPS", e, sizeof e) && e[0]) { shown = atof(e) > 0 ? atof(e) : 0; rx.given = true; }
     else { MONITORINFOEXA mi; mi.cbSize = sizeof mi; DEVMODEA dm = {}; dm.dmSize = sizeof dm; from = "the display's refresh rate";
            if (GetMonitorInfoA(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), reinterpret_cast<MONITORINFO*>(&mi)) && EnumDisplaySettingsA(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency >= 24) shown = dm.dmDisplayFrequency - dm.dmDisplayFrequency * (double)dm.dmDisplayFrequency / 3600.0; }
     f4reflex::InitDesc d; d.device = g.device12.Get(); d.queue = g.queue.Get(); d.mode = mode; d.limitFps = 0; d.markersOptimize = EnvIs("F4RHI_REFLEXMARKERS", "1"); d.log = FgLogLine;
     if (!f4reflex::Init(d)) { if (lowLat.kind == LowLatency::REFLEX) lowLat.kind = LowLatency::OWN; Log("reflex: not available (the lines above say why); the game runs as without F4RHI_REFLEX"); return; }
     rx.mode = mode; rx.wantMode = mode; rx.shown = shown; rx.on = true;
-    Log("reflex: on, mode %d (0: sleep point and markers only, 1: low latency, 2: with boost), limit %.1f pictures a second from %s (0: none)%s", mode, shown, from,
+    Log("reflex: on, mode %d (0: sleep point and markers only, 1: low latency, 2: with boost), limit %.1f pictures a second from %s (0: none)%s%s", mode, shown, from, rx.given ? "" : ", kept only with frame generation on",
         f4opt::Env("F4RHI_FPSCAP", e, sizeof e) && atoi(e) > 0 ? "; F4RHI_FPSCAP is set as well: it waits before Present with the frame already drawn, which the figures will show as latency" : "");
 }
 // The menu's two rows, live (OptionApply). False: only after a restart.

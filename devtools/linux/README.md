@@ -13,6 +13,7 @@ Nothing third-party is included. Make a toolchain folder next to this repository
 | `fxc` | `fxc.exe` and `d3dcompiler_47.dll` from the Windows SDK, for the GGX table |
 | `fsrsdk` | AMD's FidelityFX SDK 2.4 |
 | `dlsssdk` (may be left out) | from NVIDIA's DLSS SDK 310.9: `include/`, `lib/nvsdk_ngx_s.lib` (its `lib/Windows_x86_64/x64`), `rel/nvngx_dlss*.dll`, `LICENSE.txt`. Using it means accepting that licence |
+| `nvapi` (may be left out) | from https://github.com/NVIDIA/nvapi (MIT): the `nvapi*.h` files, `License.txt`, `amd64/nvapi64.lib` |
 
 With `<parent>` the folder that holds both this repository (`afterglow`) and `toolchain`:
 
@@ -20,4 +21,4 @@ With `<parent>` the folder that holds both this repository (`afterglow`) and `to
     podman run --rm -v <parent>:/w:z f4rt-build python3 -I /w/afterglow/devtools/linux/ggx_table.py /w/afterglow /w/toolchain
     podman run --rm -v <parent>:/w:z f4rt-build python3 -I /w/afterglow/devtools/linux/build_linux.py /w/afterglow /w/toolchain
 
-The result is `rhi/out/Afterglow.dll`, without Reflex and NRD, and with DLSS when `dlsssdk` is there (`F4DLSS=0` leaves it out). `plugin/package.sh` packs it for a mod manager.
+The result is `rhi/out/Afterglow.dll`, without NRD, with DLSS when `dlsssdk` is there (`F4DLSS=0` leaves it out) and with Reflex when `nvapi` is there (`F4NVAPI=0` leaves it out). `plugin/package.sh` packs it for a mod manager.

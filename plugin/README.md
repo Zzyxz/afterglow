@@ -18,7 +18,7 @@ edited: the changes are made in memory each time the game starts, and are gone w
 
 `plugin/package.sh` makes an archive for a mod manager, one for each game version. An RTX card uses DLSS, every other card FSR;
 `F4RHI_UPSCALER=fsr` in `Afterglow.ini` picks FSR on an RTX card too. DLSS frame generation needs an RTX 40 or newer; other cards use FSR's.
-NVIDIA Reflex is not in the builds. AMD's and NVIDIA's files are in the download, so there is nothing else to fetch. Start the game with `f4se_loader.exe`. To remove Afterglow, delete the DLL and the folder.
+NVIDIA Reflex needs no file of its own: it is part of the display driver (from Afterglow 0.6.0 on; *Low latency* in the settings). AMD's and NVIDIA's files are in the download, so there is nothing else to fetch. Start the game with `f4se_loader.exe`. To remove Afterglow, delete the DLL and the folder.
 
 Everything the plugin writes is in `Data\F4SE\Plugins\Afterglow\`: `Afterglow.ini` (the settings, changed in the game under
 Settings > Display), `Afterglow.log`, and the caches. The optional `f4rhi_grass.bin` and `f4rhi_shaders.bin` go there too.
@@ -77,5 +77,5 @@ same DLL. Build: [`devtools/linux/README.md`](../devtools/linux/README.md).
 
 Nothing under `src/` (the decompiled game) is compiled into the DLL.
 
-DLSS is by NVIDIA (NVIDIA RTX™, NVIDIA DLSS SDK; `LICENSE-NVIDIA-DLSS.txt`), FSR by AMD (`LICENSE-AMD-FidelityFX.md`). Afterglow is not sponsored or
+DLSS is by NVIDIA (NVIDIA RTX™, NVIDIA DLSS SDK; `LICENSE-NVIDIA-DLSS.txt`; NvAPI for Reflex, MIT licence, `LICENSE-NVIDIA-NvAPI.txt`), FSR by AMD (`LICENSE-AMD-FidelityFX.md`). Afterglow is not sponsored or
 endorsed by either.

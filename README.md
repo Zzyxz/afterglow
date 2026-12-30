@@ -92,7 +92,7 @@ What Afterglow adds so far:
 | **Upscale before effects** | FSR or DLSS can work on the scene's own light, before bloom and tone map. Off at first. From Fallout4-RT 1.3. |
 | **Upscaling** | NVIDIA DLSS with Ray Reconstruction on RTX cards, AMD FSR on every other card. The files of both are in the download. |
 | **Frame generation** | AMD FSR, or NVIDIA DLSS on RTX 40 and newer. Output is held just under the display's refresh rate. |
-| **Low latency** | AMD Anti-Lag 2, NVIDIA Reflex (not in the downloads yet) or Intel XeLL, by graphics card. |
+| **Low latency** | AMD Anti-Lag 2, NVIDIA Reflex (from 0.6.0 on) or Intel XeLL, by graphics card. |
 | **Skin and hair** | Light spreads under the skin, ears and fingers glow with the light behind them, and hair shines strand by strand. [How it works](docs/port/skin_hair.md). |
 | **Settings** | A window of its own with six pages: Settings > Display > Afterglow options, or F10 while playing (the key can be changed there). It says what each setting does and costs. |
 | **High frame rates** | Game speed and jump height no longer change with the frame rate. With High FPS Physics Fix installed, Afterglow leaves this to that mod (from 0.6.0 on). |
@@ -218,7 +218,7 @@ unchanged game by hooking the game's own functions in memory. On top of that:
 
 - ray-traced sun shadows, lamp shadows, one bounce of indirect light and sun shafts (DXR 1.1 ray queries); metal
   reflections, which are off by default;
-- DLSS Super Resolution and Ray Reconstruction, or AMD FSR upscaling; NVIDIA Reflex and HDR10 output (not in the plugin's builds, see [`LICENSE-f4rhi.md`](LICENSE-f4rhi.md));
+- DLSS Super Resolution and Ray Reconstruction, or AMD FSR upscaling; NVIDIA Reflex; HDR10 output (not in the plugin's builds, see [`LICENSE-f4rhi.md`](LICENSE-f4rhi.md));
 - GGX highlights in the deferred lights;
 - work against hitches: pooled video memory and acceleration structures, scene work off the main thread, a pipeline
   cache, shorter loads;

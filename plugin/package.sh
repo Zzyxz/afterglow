@@ -10,6 +10,8 @@ v=${1:?usage: package.sh VERSION [FSRSDK] [DLSSSDK]}; [ -f rhi/out/Afterglow.dll
 for pair in 1.10.163/0.6.23 1.11.240/0.7.9; do game=${pair%/*} f4se=${pair#*/}
   O=rhi/out/pack; rm -rf $O; P=$O/F4SE/Plugins; mkdir -p $P/Afterglow; zip="rhi/out/Afterglow v$v - $game.zip"; rm -f "$zip"
   cp rhi/out/Afterglow.dll $P/; cp LICENSE-f4rhi.md $P/Afterglow/
+  grep -qa "stand-in, not a driver" rhi/out/Afterglow.dll && { echo "this Afterglow.dll is a test build (F4NVAPI=fake)"; exit 1; }
+  grep -qa "NvAPI initialised" rhi/out/Afterglow.dll && cp third_party/nvapi/License.txt $P/Afterglow/LICENSE-NVIDIA-NvAPI.txt
   { printf '# Afterglow v%s for Fallout 4 %s\n\nNeeds Fallout 4 **%s** and **F4SE %s**. Another game version has a download of its own.\n\n' "$v" "$game" "$game" "$f4se"; sed 1d plugin/README.md; } > $P/Afterglow/README.md
   if [ -n "$2" ]; then K=$2/Kits/FidelityFX
     cp "$K"/signedbin/amd_fidelityfx_{loader,upscaler,framegeneration,denoiser}_dx12.dll $P/Afterglow/ && cp "$K/docs/license.md" $P/Afterglow/LICENSE-AMD-FidelityFX.md || { echo "not AMD's FSR SDK: $2"; exit 1; }; fi
