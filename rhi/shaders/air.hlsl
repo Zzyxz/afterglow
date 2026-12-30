@@ -1,6 +1,6 @@
 // Lamps in the air (F4RHI_LAMPAIR; rhi\sky\air.inl): what dust and fog between the eye and the surface send of the lamps' light, one pixel in sixteen. Every lamp whose
 // reach the view ray crosses is weighed at two points of it (closer together near the lamp); one of all those points is picked by its weight and gets one
-// shadow ray. rgb: that light; alpha: how far the ray went. Compiled by rhi\build.ps1 with dxc into out\air_ps.h.
+// shadow ray. The mean of four such picks, a quarter of a step apart: one alone flickered. rgb: that light; alpha: how far the ray went. Compiled by rhi\build.ps1 with dxc into out\air_ps.h.
 Texture2D<float> depthTex : register(t0);
 RaytracingAccelerationStructure scene : register(t1);
 #include "cutout.hlsli"
@@ -13,15 +13,12 @@ float Thick(float3 p)   // of the air at a place, 1: plain dust. Outdoors the gr
 {
     float3 w = p + origin; float n = 0.6 + 0.8 * AirNoise(float3(w.xy + drift, w.z * 1.7 - drift.x * 0.4) / 170.0); return n * (ground > 0 ? 0.6 + ground * AirDensity(w, drift, base, height) : 1);
 }
-float4 main(float4 pos : SV_Position) : SV_Target
+float3 LampSample(uint2 cell, float3 eye, float3 dir, float len, float phase)
 {
-    uint2 cell = uint2(pos.xy), px = cell << 2; float2 size = float2(sizePacked & 0xffff, sizePacked >> 16); uint2 first = px, low = px, high = px, end = uint2(size) - 1; float a = 2, b = -1; uint i;
-    for (i = 0; i < 16; ++i) { uint2 q = min(first + uint2(i & 3, i >> 2), end); float d = depthTex.Load(int3(q, 0)); if (d < a) { a = d; low = q; } if (d > b) { b = d; high = q; } }
-    px = GodRayPicksFar(cell) ? high : low; float2 at = float2(px) + 0.5, ndc = float2(at.x / size.x * 2 - 1, 1 - at.y / size.y * 2); float3 eye = Unproject(ndc, 0), dir = normalize(Unproject(ndc, 1) - eye);
-    float raw = depthTex.Load(int3(px, 0)), len = reach; if (raw < 0.99999) len = min(len, length(Unproject(ndc, saturate((raw - depthMin) / (1 - depthMin))) - eye));
     float r1 = frac(52.9829189 * frac(dot(float2(cell) + 5.588238 * frame, float2(0.06711056, 0.00583715)))), r2 = frac(r1 * 7.13 + frame * 0.61803399 + float(cell.x & 3) * 0.25 + float(cell.y & 3) * 0.0625);
+    r1 = frac(r1 + phase * 0.25); r2 = frac(r2 + phase * 0.61803399);
     float sum = 0; float3 hue = 0, from = 0, to = 0; float dist = 0, skip = 0;
-    [loop] for (i = 0; i < count; ++i) {
+    [loop] for (uint i = 0; i < count; ++i) {
         float4 l = lamps[i * 4]; float3 o = l.xyz - eye; float m = dot(o, dir), h = l.w * l.w - (dot(o, o) - m * m); if (h <= 0) continue; h = sqrt(h); float t0 = max(m - h, 0), t1 = min(m + h, len); if (t1 <= t0) continue;
         float4 k = lamps[i * 4 + 1], f = lamps[i * 4 + 3]; uint flags = asuint(k.w); float D = sqrt(max(dot(o, o) - m * m, 36)), a0 = atan((t0 - m) / D), a1 = atan((t1 - m) / D);
         for (uint s = 0; s < 2; ++s) {
@@ -32,7 +29,17 @@ float4 main(float4 pos : SV_Position) : SV_Target
             sum += lum; float pick = lum / sum; if (r2 < pick) { hue = w / lum; from = p; to = v / max(d, 1e-3); dist = d; skip = (flags & 8) ? 1e9 : float((flags >> 10) & 0xff); r2 = r2 / pick; } else r2 = (r2 - pick) / max(1 - pick, 1e-6);
         }
     }
-    if (sum <= 0) return float4(0, 0, 0, len); float seen = 1, far_ = dist - skip - min(16, 0.25 * dist);
+    if (sum <= 0) return 0; float seen = 1, far_ = dist - skip - min(16, 0.25 * dist);
     [branch] if (far_ > 1) { RayDesc r; r.Origin = from; r.Direction = to; r.TMin = 0; r.TMax = far_; RayQuery<RAY_FLAG_NONE> q; q.TraceRayInline(scene, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xeb, r); TRACE(q) if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) seen = 0; }
-    return float4(hue * (sum * seen), len);
+    return hue * (sum * seen);
+}
+float4 main(float4 pos : SV_Position) : SV_Target
+{
+    uint2 cell = uint2(pos.xy), px = cell << 2; float2 size = float2(sizePacked & 0xffff, sizePacked >> 16); uint2 first = px, low = px, high = px, end = uint2(size) - 1; float a = 2, b = -1; uint i;
+    for (i = 0; i < 16; ++i) { uint2 q = min(first + uint2(i & 3, i >> 2), end); float d = depthTex.Load(int3(q, 0)); if (d < a) { a = d; low = q; } if (d > b) { b = d; high = q; } }
+    px = GodRayPicksFar(cell) ? high : low; float2 at = float2(px) + 0.5, ndc = float2(at.x / size.x * 2 - 1, 1 - at.y / size.y * 2); float3 eye = Unproject(ndc, 0), dir = normalize(Unproject(ndc, 1) - eye);
+    float raw = depthTex.Load(int3(px, 0)), len = reach; if (raw < 0.99999) len = min(len, length(Unproject(ndc, saturate((raw - depthMin) / (1 - depthMin))) - eye));
+    float3 light = 0;
+    [loop] for (uint j = 0; j < 4; ++j) light += LampSample(cell, eye, dir, len, float(j));
+    return float4(light * 0.25, len);
 }
