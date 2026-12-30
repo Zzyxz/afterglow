@@ -1,6 +1,6 @@
 # When something goes wrong
 
-**The log** is `Data/F4SE/Plugins/Afterglow.log`. With Mod Organizer 2 it is in the "overwrite" folder.
+**The log** is `Data/F4SE/Plugins/Afterglow/Afterglow.log`. With Mod Organizer 2 it is in the "overwrite" folder.
 `Documents/My Games/Fallout4/F4SE/Afterglow.log` says where it is, or is the log itself if the game's folder cannot be written.
 No log in either place: the script extender did not load Afterglow; `f4se.log` beside it says why.
 

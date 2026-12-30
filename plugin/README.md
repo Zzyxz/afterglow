@@ -33,7 +33,7 @@ Mods made of game files (textures, meshes, `.esp`, `.esl`, `.esm`) are not touch
   function or on a call is chained (both run); any other place is left alone together with the rest of its group, and that one feature is off.
 - `Afterglow.log` names every such place (`plugin:`, `compatibility:`). Please report those.
 - To find out whether Afterglow is at fault, single groups can be left out: the environment variable `AFTERGLOW_HOOKS_OFF=lights,packets`.
-- **[Fallout 4 Community Shaders](https://www.nexusmods.com/fallout4/mods/109442) (0.6.0) works beside Afterglow, from the version after 0.4.0 on.** Where both do the same
+- **[Fallout 4 Community Shaders](https://www.nexusmods.com/fallout4/mods/109442) (0.6.0) works beside Afterglow, from 0.5.0 on.** Where both do the same
   thing, Community Shaders wins: see [below](#fallout-4-community-shaders).
 - ENB and ReShade replace the game's Direct3D 11, which Afterglow draws through Direct3D 12. They are untested and are not expected to work.
   Other mods that change the renderer (upscalers, frame generation, ray tracing) do the same job: use one of them.

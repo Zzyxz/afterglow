@@ -17,18 +17,18 @@ An ongoing modernisation of Fallout 4 (PC): ray-traced lighting, frame generatio
 <a href="https://www.nexusmods.com/fallout4/mods/113483"><img alt="Download on Nexus Mods" height="48" src="https://img.shields.io/badge/Download%20on-Nexus%20Mods-E6832B?style=for-the-badge&labelColor=1D1D21"></a>
 </p>
 
-<p align="center"><b>Beta 0.4.0</b>: choose the download for your game version</p>
+<p align="center"><b>Beta 0.5.0</b>: choose the download for your game version</p>
 
 <div align="center">
 
 | Fallout 4 | F4SE | Download |
 |---|---|---|
-| **1.10.163** | 0.6.23 | [Afterglow v0.4.0 - 1.10.163.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.4.0/Afterglow.v0.4.0.-.1.10.163.zip) |
-| **1.11.240** | 0.7.9 | [Afterglow v0.4.0 - 1.11.240.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.4.0/Afterglow.v0.4.0.-.1.11.240.zip) |
+| **1.10.163** | 0.6.23 | [Afterglow v0.5.0 - 1.10.163.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.5.0/Afterglow.v0.5.0.-.1.10.163.zip) |
+| **1.11.240** | 0.7.9 | [Afterglow v0.5.0 - 1.11.240.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.5.0/Afterglow.v0.5.0.-.1.11.240.zip) |
 
 </div>
 
-<p align="center"><a href="https://github.com/local-ai-demon/afterglow/releases/tag/v0.4.0">What is new in 0.4.0</a> &nbsp;·&nbsp; <a href="https://www.nexusmods.com/fallout4/mods/113483">Nexus Mods</a><br><sub>Tested on a Linux PC with an AMD card and a Windows laptop with an NVIDIA card. DLSS works (RTX 3070 Ti).</sub></p>
+<p align="center"><a href="https://github.com/local-ai-demon/afterglow/releases/tag/v0.5.0">What is new in 0.5.0</a> &nbsp;·&nbsp; <a href="https://www.nexusmods.com/fallout4/mods/113483">Nexus Mods</a><br><sub>Tested on a Linux PC with an AMD card and a Windows laptop with an NVIDIA card. DLSS works (RTX 3070 Ti).</sub></p>
 
 <p align="center">
 <a href="#side-by-side"><b>Comparison</b></a> &nbsp;·&nbsp;
@@ -93,7 +93,7 @@ What Afterglow adds so far:
 | **Upscaling** | NVIDIA DLSS with Ray Reconstruction on RTX cards, AMD FSR on every other card. The files of both are in the download. |
 | **Frame generation** | AMD FSR, or NVIDIA DLSS on RTX 40 and newer. Output is held just under the display's refresh rate. |
 | **Low latency** | AMD Anti-Lag 2, NVIDIA Reflex (not in the downloads yet) or Intel XeLL, by graphics card. |
-| **Skin and hair** | Light spreads under the skin, ears and fingers glow with the light behind them, and hair shines strand by strand. [How it works](docs/port/skin_hair.md). In the source, not in 0.4.0. |
+| **Skin and hair** | Light spreads under the skin, ears and fingers glow with the light behind them, and hair shines strand by strand. [How it works](docs/port/skin_hair.md). |
 | **Settings** | A window of its own with six pages: Settings > Display > Afterglow options, or F10 while playing (the key can be changed there). It says what each setting does and costs. |
 | **High frame rates** | Game speed and jump height no longer change with the frame rate. |
 | **Script extender** | An F4SE plugin: the game's program file stays as it is, and other F4SE plugins load beside it. [With other mods](plugin/README.md#with-other-mods) |
@@ -118,7 +118,7 @@ What Afterglow adds so far:
 - [x] Better water: waves, foam and depth
 - [x] Works beside Fallout 4 Community Shaders (in the source; in the next download)
 - [ ] Fewer loading screens
-- [x] Skin and hair (in the source, not in 0.4.0)
+- [x] Skin and hair
 - [ ] 4K textures
 
 Something wrong? [Where the log is and what it says](docs/port/troubleshooting.md).
@@ -290,7 +290,7 @@ AMD's FSR SDK, NVIDIA's DLSS SDK if you want DLSS, each from its owner, and no g
 | `Afterglow.dll` | `Data\F4SE\Plugins\` |
 | `amd_fidelityfx_*.dll` or the other files of your card's maker | `Data\F4SE\Plugins\Afterglow\` |
 
-Or install the archive for your game version from the [0.4.0 release](https://github.com/local-ai-demon/afterglow/releases/tag/v0.4.0) with your mod manager; `plugin/package.sh` makes the same archives from your own build. To go back, remove the mod: nothing else was changed. Coming from an
+Or install the archive for your game version from the [0.5.0 release](https://github.com/local-ai-demon/afterglow/releases/tag/v0.5.0) with your mod manager; `plugin/package.sh` makes the same archives from your own build. To go back, remove the mod: nothing else was changed. Coming from an
 earlier Afterglow: put your original `Fallout4.exe` back and delete `f4rhi.dll`.
 
 <details>
