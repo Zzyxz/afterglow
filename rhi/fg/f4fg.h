@@ -74,6 +74,8 @@ struct Stats {
     double gpuFrameMs;                            // the card's own time for a frame (its work from start to end, queueing left out), smoothed; the pace is the larger of this and hostIntervalMs
     double startWaitMs;                           // time waited in FrameStart, average over the last 60 frames
     double readyAfterMs;                          // the same to the card having finished the frame's pictures (the evaluates), as seen by the presenting thread
+    double blockMs, blockMost, fenceMs; int blocks;   // since the last GetStats: a present's own time in the system's Present, the longest, the wait for the card before a frame's pictures, and how many presents
+    int throttled;                                // 1: something outside lets fewer pictures through than the display could show, and generation is paused for it
     double firstAfterMs;                          // the same to the first picture of the frame (a generated one when there are any)
 };
 
@@ -95,6 +97,9 @@ void SetPresentCeiling(double presentsPerSecond);
 // room for the host's frame time to vary without a picture coming late; it is also time every picture waits. Smaller:
 // less delay, less even spacing when the host's frame time is uneven.
 void SetSlack(double fractionOfSlot);
+// The display's own rate (0: not known). When presents are let through far below it (a driver's or another program's limit), generated pictures would only
+// take the places of rendered ones: generation then pauses, and is tried again after a while. blockTest: ms every present is made to take, for a test.
+void SetDisplayRate(double presentsPerSecond, double blockTest);
 
 // In place of IDXGISwapChain::Present. Called from the thread that renders; records and executes one command list of
 // its own on the queue, hands the result to the presenting thread and returns. Blocks only while the frame before last

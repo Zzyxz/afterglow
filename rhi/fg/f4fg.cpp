@@ -21,6 +21,7 @@ void Shutdown() {}
 void SetMultiplier(int) {}
 void SetPresentCeiling(double) {}
 void SetSlack(double) {}
+void SetDisplayRate(double, double) {}
 void CaptureTo(const char*, char* text, size_t size) { if (size) *text = 0; }
 HRESULT Present(const Frame&, UINT) { return E_NOTIMPL; }
 double FrameStart(bool) { return 0; }
@@ -98,6 +99,8 @@ struct State {
     std::thread thread; std::mutex lock; std::condition_variable wake, done; std::deque<Job> jobs; int unfinished = 0; bool quit = false;
     double lastPresentTime = 0; bool trim = false; int lastGenerated = 0; std::atomic<HRESULT> presentResult{ S_OK };
     std::atomic<unsigned long long> presents{ 0 }, generated{ 0 }, evaluateFailed{ 0 }, presentFailed{ 0 };
+    std::atomic<double> display{ 0 }; double blockTest = 0, blockSum = 0, blockMost = 0, fenceSum = 0; int blockCount = 0, fenceCount = 0; std::mutex blockLock;   // SetDisplayRate; what the log tells
+    double watchBlock = 0, watchFrom = 0, retryAt = 0, retryGap = 10; int watchCount = 0; std::atomic<bool> throttled{ false };   // the presenting thread's: is somebody outside holding the pictures up?
     std::mutex timesLock; std::vector<double> times; std::vector<unsigned char> timesGenerated; int lastSet = 0;
     HANDLE timer = nullptr, hostTimer = nullptr;
     std::atomic<double> gpuBusy{ 0 }, softHeld{ 0 }; std::atomic<UINT64> lastJobFence{ 0 }, prevJobFence{ 0 }; std::atomic<double> lastDone{ 0 }; double startWaitSum = 0, startWaitMs = 0;
@@ -335,6 +338,16 @@ int CaptureCopy(ID3D12GraphicsCommandList* l, ID3D12Resource* picture)
 }
 void CaptureSent(int i) { if (i < 0) return; cap.fenceOf[i] = ++cap.value; s.queue->Signal(cap.fence.Get(), cap.value); { std::lock_guard<std::mutex> hold(cap.m); cap.full.push_back(i); } cap.cv.notify_one(); }
 
+// Forty-eight presents at a time: when most of their time went by inside Present and fewer than 0.7 of the display's rate came through, the pace is somebody else's.
+void Watch(double block, double now)
+{
+    { std::lock_guard<std::mutex> hold(s.blockLock); s.blockSum += block; if (block > s.blockMost) s.blockMost = block; ++s.blockCount; }
+    const double display = s.display.load(); if (display <= 0) return; if (!s.watchCount) s.watchFrom = now - block; s.watchBlock += block; if (++s.watchCount < 48) return;
+    const double all = now - s.watchFrom, rate = s.watchCount / (all > 0 ? all : 1), share = s.watchBlock / (all > 0 ? all : 1); s.watchCount = 0; s.watchBlock = 0; if (all > 12) return;   // (a loading screen)
+    static int said = 0;
+    if (!s.throttled && share > 0.6 && rate < 0.7 * display && s.multiplier.load() > 1) { s.throttled = true; s.retryAt = now + s.retryGap; if (said++ < 20) Log("fg: only %.0f pictures a second get through (%.1f ms inside each present, a display of %.0f): a frame limit or vertical sync outside this program. Generated pictures pause, so that rendered ones get the places", rate, block * 1000, display); s.retryGap = s.retryGap < 160 ? s.retryGap * 2 : 160; }
+    else if (s.throttled && (share < 0.3 || now > s.retryAt)) { if (share < 0.3) s.retryGap = 10; s.throttled = false; if (said++ < 20) Log("fg: generated pictures again (%.0f a second, %.0f%% of the time inside present)", rate, share * 100); }
+}
 void PresentOne(ID3D12Resource* picture, UINT sync, bool generatedFrame, unsigned long long tag)
 {
     ID3D12Resource* target = s.buffers[s.swap->GetCurrentBackBufferIndex()].Get();
@@ -346,9 +359,10 @@ void PresentOne(ID3D12Resource* picture, UINT sync, bool generatedFrame, unsigne
     Run(s.presentRing, l); CaptureSent(captured);
     const unsigned long long id = ++s.presentId;
     if (s.d.presentMarker) s.d.presentMarker(0, tag, id, generatedFrame);
-    HRESULT hr = s.swap->Present(sync, (!sync && s.d.tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0);
+    const double before = Now(); HRESULT hr = s.swap->Present(sync, (!sync && s.d.tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0);
+    if (s.blockTest > 0) SleepUntil(before + s.blockTest * 0.001, s.timer);
     if (s.d.presentMarker) s.d.presentMarker(1, tag, id, generatedFrame);
-    double t = Now(); s.lastPresentTime = t;
+    double t = Now(); s.lastPresentTime = t; Watch(t - before, t);
     if (FAILED(hr)) { ++s.presentFailed; s.presentResult = hr; }
     ++s.presents; if (generatedFrame) ++s.generated;
     std::lock_guard<std::mutex> hold(s.timesLock);
@@ -364,9 +378,10 @@ void PresentThread()
         // The card's own time for this frame: from its start (the list reaching the queue, or the frame before it ending) to
         // its end. Known when the end was waited for here; when it had already ended, the time since its start is only an
         // upper bound, and is taken when it is below the figure so far (or there is none yet).
-        { const bool waited = s.fence->GetCompletedValue() < j.fence; WaitFence(j.fence); const double done = Now(), was = s.gpuBusy.load();
+        { const bool waited = s.fence->GetCompletedValue() < j.fence; const double asked = Now(); WaitFence(j.fence); const double done = Now(), was = s.gpuBusy.load();
           const double before = s.lastDone.load(), busy = done - (j.submitted > before ? j.submitted : before);
           if (waited) s.gpuBusy = was <= 0 ? busy : was + (busy - was) * 0.2; else if (was <= 0 || busy < was) s.gpuBusy = busy;
+          { std::lock_guard<std::mutex> hold(s.blockLock); s.fenceSum += done - asked; ++s.fenceCount; }
           s.lastDone = done; std::lock_guard<std::mutex> hold(s.delayLock); s.readySum += done - j.handed; }
         // One rule for every picture: not before one slot after the picture shown last (a slot is the host's own frame
         // interval divided by the pictures per frame). A picture that is ready late is shown at once and the ones
@@ -497,6 +512,7 @@ void SetMultiplier(int multiplier)
 
 void SetPresentCeiling(double presentsPerSecond) { s.ceiling = presentsPerSecond > 0 ? presentsPerSecond : 0; }
 
+void SetDisplayRate(double presentsPerSecond, double blockTest) { s.display = presentsPerSecond > 0 ? presentsPerSecond : 0; s.blockTest = blockTest; }
 void SetSlack(double fractionOfSlot) { s.slack = fractionOfSlot < 0.05 ? 0.05 : fractionOfSlot > 0.5 ? 0.5 : fractionOfSlot; }
 
 void BeforeResize() { if (!s.up) return; Flush(); s.buffers.clear(); }
@@ -556,6 +572,10 @@ HRESULT Present(const Frame& f, UINT syncInterval)
         if (now != s.chosen) { static int said = 0; if (said++ < 40) Log("fg: %d picture(s) a rendered frame (frame interval %.2f ms, ceiling %.0f a second)", now, pace * 1000.0, ceiling); s.chosen = now; }
         multiplier = now;
     } else s.chosen = multiplier;
+    if (s.throttled.load() && multiplier > 1) s.chosen = multiplier = 1;
+    // While pictures are made they are paced here, below the display's rate. A vertical sync asked for by the game or another plugin (High FPS Physics Fix does by
+    // default) would make the rendered and the generated picture wait for a refresh each, and the game with them.
+    if (multiplier > 1 && syncInterval && s.display.load() > 0) { static bool said = false; if (!said) { said = true; Log("fg: vertical sync (interval %u) is left out while pictures are generated: they are paced below the display's rate", syncInterval); } syncInterval = 0; }
     bool evaluate = multiplier > 1 && HaveFeature() && f.gameFrame && f.depth.texture && f.motion.texture;
     bool reset = f.reset || s.needReset;
     int generatedCount = evaluate && !reset ? multiplier - 1 : 0;
@@ -626,6 +646,7 @@ void GetStats(Stats* out)
 {
     if (!out) return;
     out->hostFrames = s.hostFrames; out->presents = s.presents; out->generated = s.generated; out->evaluateFailed = s.evaluateFailed; out->presentFailed = s.presentFailed;
+    { std::lock_guard<std::mutex> hold(s.blockLock); out->blocks = s.blockCount; out->blockMs = s.blockCount ? s.blockSum * 1000 / s.blockCount : 0; out->blockMost = s.blockMost * 1000; out->fenceMs = s.fenceCount ? s.fenceSum * 1000 / s.fenceCount : 0; s.blockSum = s.blockMost = s.fenceSum = 0; s.blockCount = s.fenceCount = 0; out->throttled = s.throttled.load(); }
     out->hostIntervalMs = s.interval * 1000.0; out->evalCpuMs = s.evalMs; out->heldMs = s.heldMs; out->multiplierNow = s.chosen; out->gpuFrameMs = s.gpuBusy.load() * 1000.0; out->startWaitMs = s.startWaitMs;
     { std::lock_guard<std::mutex> hold(s.delayLock); out->shownAfterMs = s.shownMs; out->firstAfterMs = s.firstMs; out->readyAfterMs = s.readyMs; }
 }

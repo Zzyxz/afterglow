@@ -88,10 +88,13 @@ What Afterglow adds so far:
 | **Shade sliders** | "Bounced light strength" and "Shade brightness" set how dark shaded streets are, while playing. |
 | **Smoother frames** | Scene building off the main thread, steadier shadows and a video memory limit, from Fallout4-RT 1.2. |
 | **Water** | Lakes, rivers and the sea mirror the shore, bridges, trees and the sky, ray-traced. Rolling waves, foam along shores and around posts and rocks, and a depth you can see. 0.5 to 0.7 ms where water is in view, free elsewhere. [How it works](docs/port/water.md#0-the-plugins-water) |
+| **Wet streets and puddles** | In the rain asphalt, tiles and flat ground get wet and mirror the sky, buildings and lights. Puddles fill over about four minutes, ripple under the drops, and dry within about five when the rain is over (from 0.6.0 on). |
+| **Clouds** | Clouds with volume in three layers that follow the weather, and their shadows on the land. [How it works](docs/port/clouds.md) (from 0.6.0 on). |
+| **Fog, light and rainbows** | Ground fog by weather, shafts from sun and moon, light in the air around lamps, a rainbow when the sun meets the rain (from 0.6.0 on). |
 | **Metal** | Bare metal can reflect like metal, told apart from paint, rust and wood by the game's own material files. Off at first. From Fallout4-RT 1.3. [How it works](docs/port/materials.md) |
 | **Upscale before effects** | FSR or DLSS can work on the scene's own light, before bloom and tone map. Off at first. From Fallout4-RT 1.3. |
 | **Upscaling** | NVIDIA DLSS with Ray Reconstruction on RTX cards, AMD FSR on every other card. The files of both are in the download. |
-| **Frame generation** | AMD FSR, or NVIDIA DLSS on RTX 40 and newer. Output is held just under the display's refresh rate. |
+| **Frame generation** | AMD FSR, or NVIDIA DLSS on RTX 40 and newer. Output is held just under the display's refresh rate. On displays below 134 Hz pictures are only made when the game cannot fill the display itself (from 0.6.0 on). |
 | **Shadows** | You cast a shadow in first person that walks, runs and aims with you, and sun and moon stand low enough for long shadows (from 0.6.0 on). |
 | **Low latency** | AMD Anti-Lag 2, NVIDIA Reflex (from 0.6.0 on) or Intel XeLL, by graphics card. |
 | **HDR** | HDR10 output (from 0.6.0 on): lamps, fire and the sun go beyond white, up to what the display can show; the rest of the picture and the menus look as before. Switched on in the settings; HDR must be on for the display. [How it works](docs/port/hdr_output.md) |
@@ -327,6 +330,8 @@ are in effect, and every fallback says why in a sentence:
 | Machine | What happens |
 |---|---|
 | No Afterglow.log at all | the plugin was not loaded: started without `f4se_loader.exe`, or another game version (see `f4se.log` in `Documents\My Games\Fallout4\F4SE`) |
+| Mod Organizer 2 with Root Builder, and nothing of Afterglow shows | F4SE itself did not start: [how to check](plugin/README.md#mod-organizer-2-and-root-builder) |
+| Few frames, and the log says `generated pictures are paused` or `waits for ... presents` | something outside limits the presents: vertical sync or a frame limit in the driver, or in another mod |
 | Fallout 4 Community Shaders is installed | it wins where both do the same thing: [which parts](plugin/README.md#fallout-4-community-shaders) |
 | Another mod changes the same function | the log names the address: [with other mods](plugin/README.md#with-other-mods) |
 | No Direct3D 12 | one message box (shown once), then the original Direct3D 11 renderer; `native mode failed` in the log |

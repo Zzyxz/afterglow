@@ -2,6 +2,7 @@
 #pragma once
 #include "n11_draw.h"
 
+#include "n11_frametime.h"
 namespace n11 {
 
 // =====================================================================================================================
@@ -654,7 +655,7 @@ inline bool HdrProbe(IDXGIFactory* factory, HWND window, N11HdrInfo* info)
 }
 struct SwapChain final : IDXGISwapChain {
     std::atomic<ULONG> refs{ 1 }; DeviceCom* device; ComPtr<IDXGISwapChain3> real; ComPtr<IDXGIFactory2> factory; DXGI_SWAP_CHAIN_DESC desc = {}; PrivateData priv;
-    Texture2D* back = nullptr; Texture2D* encoded = nullptr; int hdr = 0; N11HdrInfo hdrInfo = {}; std::vector<std::unique_ptr<Res>> buffers; bool tearing = false; UINT presents = 0; double presentMs = 0;
+    CardFrame cardFrame; Texture2D* back = nullptr; Texture2D* encoded = nullptr; int hdr = 0; N11HdrInfo hdrInfo = {}; std::vector<std::unique_ptr<Res>> buffers; bool tearing = false; UINT presents = 0; double presentMs = 0;
     ComPtr<ID3D12InfoQueue> infoQueue; bool infoAsked = false; int infoPrinted = 0; UINT64 sent[2] = {};   // sent: with F4RHI_NOPRESENT, the fence values of the last two frames
 
     // After the real swap chain exists: its colour space, or the way back to the caller's format when the system
@@ -728,7 +729,7 @@ struct SwapChain final : IDXGISwapChain {
         LARGE_INTEGER pq0 = {}, pq1, pqf; HRESULT hr = S_OK, taken = S_FALSE;
         if (g_presentHook && !noPresent && !nothing) {
             shown->core.r.parked = true; c->RequireAll(&shown->core.r, D3D12_RESOURCE_STATE_COMMON);   // as N11_Park
-            c->Submit();                                                                             // the frame's last list reaches the queue before the hook's
+            if (cardFrame.End(c->rec->list.Get())) { c->Submit(); cardFrame.Sent(device->core.fenceValue); } else c->Submit();   // the frame's last list reaches the queue before the hook's
             CheckAlive(&device->core, "before present"); QueryPerformanceCounter(&pq0);
             { hitch::Scope hs(hitch::kFg); subq::Flush(); taken = g_presentHook(shown->core.r.res.Get(), sync); }
             if (taken == S_FALSE && FAILED(c->Open())) return E_FAIL;                                // not taken after all: a list for the copy below
@@ -738,7 +739,7 @@ struct SwapChain final : IDXGISwapChain {
         if (!nothing) { c->RequireAll(&shown->core.r, D3D12_RESOURCE_STATE_COPY_SOURCE); c->RequireAll(target, D3D12_RESOURCE_STATE_COPY_DEST);
         c->rec->list->CopyResource(target->res.Get(), shown->core.r.res.Get());
         c->RequireAll(target, D3D12_RESOURCE_STATE_PRESENT); }
-        c->Submit();
+        if (cardFrame.End(c->rec->list.Get())) { c->Submit(); cardFrame.Sent(device->core.fenceValue); } else c->Submit();
         CheckAlive(&device->core, "before present"); QueryPerformanceCounter(&pq0);
         if (noPresent) { device->core.WaitFor(sent[presents & 1]); sent[presents & 1] = device->core.fenceValue; }
         else { hitch::Scope hs(hitch::kPresent); subq::Flush(); hr = real->Present(sync, (!sync && tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0); }
@@ -752,6 +753,7 @@ struct SwapChain final : IDXGISwapChain {
         }
         ++device->core.frame; device->core.Collect(); device->core.PsoPairsKick(); device->core.PsoPlanKick();
         if ((presents % 600) == 599 && device->core.psoPlan.on) { std::lock_guard<std::mutex> hold(device->core.psoLock); device->core.psoPlan.Summary("so far"); }
+        if (cardFrame.Ready(device->core.d12.Get(), device->core.queue.Get())) { cardFrame.Collect(device->core.fence->GetCompletedValue()); if (SUCCEEDED(c->Open())) cardFrame.Begin(c->rec->list.Get()); double span, idle, worst; if ((presents % 600) == 599 && cardFrame.Report(&span, &idle, &worst)) Log("native: the card's whole frame over the last 600: %.2f ms from its first to its last work (the longest %.2f), then %.2f ms without any: %s", span, worst, idle, idle < 0.1 * (span + idle) ? "the card sets the pace, or never rests between frames" : "the card waits for the processor or for presents"); }
         if ((++presents % 600) == 0) { Log("native: Present itself took %.2f ms a frame over the last 600%s", presentMs / 600, taken == S_FALSE ? "" : " (inside the present hook: frame generation presents on its own thread)"); presentMs = 0; } if ((presents % 600) == 0) Log("native: frame %u: %llu draws and %llu submits so far, %ld pipelines (%.0f ms creating them), upload memory %.0f MB, %u sampler tables, %llu state changes", presents, c->statDraws, c->statSubmits, device->core.psoCreated, device->core.psoMs, device->core.upload.bytes / 1048576.0, device->core.samplerTables, c->statBarriers); if ((presents % 600) == 0) { static unsigned long long was = 0, wasB = 0, wasH = 0; const unsigned long long n = g_paddedCopies.load(), b = g_paddedBytes.load(), h = g_paddedHits.load(); if (n) Log("native: constant buffers bound as a zero-padded copy over the last 600 frames: %.1f copies a frame, %.1f KB a frame; %.1f more a frame used a copy made earlier in the list", (n - was) / 600.0, (b - wasB) / 600.0 / 1024.0, (h - wasH) / 600.0); was = n; wasB = b; wasH = h; }
         if ((presents % 600) == 0) { double* s = subq::Steps(); LARGE_INTEGER f; QueryPerformanceFrequency(&f); const double k = 1000.0 / f.QuadPart / 600; Log("native: frame %u: submits, ms a frame: close %.3f, upload list %.3f, states %.3f, allocator for the transitions %.3f, recording them %.3f, hand over %.3f, rest %.3f; opening the next list: allocator %.3f, list %.3f; allocators given to deferred contexts again %llu", presents, s[0] * k, s[1] * k, s[2] * k, s[3] * k, s[4] * k, s[5] * k, s[6] * k, s[7] * k, s[8] * k, device->core.recycled); for (int i = 0; i < subq::kStCount; ++i) s[i] = 0; }
         if ((presents % 600) == 0 && subq::On()) { auto& q = subq::S(); Log("native: frame %u: submit thread, a frame over the last 600: %.1f tasks, %.2f ms of its time; callers waited %.3f ms for it to catch up (%.1f times); lists wanted back too early %.2f", presents, q.tasks.exchange(0) / 600.0, q.busyUs.exchange(0) / 6e5, q.flushUs.exchange(0) / 6e5, q.flushes.exchange(0) / 600.0, q.resets.exchange(0) / 600.0); }

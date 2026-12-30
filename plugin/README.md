@@ -38,8 +38,29 @@ Mods made of game files (textures, meshes, `.esp`, `.esl`, `.esm`) are not touch
 - **High FPS Physics Fix** does the same as Afterglow's game speed fix. When its `HighFPSPhysicsFix.dll` is installed, Afterglow leaves the game's
   timing to it by itself (from 0.6.0 on). *Settings > Display > Game speed fix* (Auto, On, Off; after a restart) changes that. Choose Off only
   with that mod installed: without either, speed and physics go wrong at high frame rates.
+- **[Addictol](https://www.nexusmods.com/fallout4/mods/84214) works beside Afterglow** (tested: 1.9.0 with its own settings, both game versions). The
+  [adjusted settings](https://www.nexusmods.com/fallout4/mods/79804) for it and High FPS Physics Fix (1.6.0, "117 FPS") work too. Their
+  `FixCPUThreads=false` for High FPS Physics Fix made loading about three times as long on the test machine, with Afterglow's features off as well; if loading is slow, set it to `true`
+  in `HighFPSPhysicsFix_custom.ini`.
+- Vertical sync, which High FPS Physics Fix switches on by default, is left out while Afterglow generates pictures: they are paced below the
+  display's rate already, and a wait for each of them would cost half the frame rate (from 0.6.0 on).
 - ENB and ReShade replace the game's Direct3D 11, which Afterglow draws through Direct3D 12. They are untested and are not expected to work.
   Other mods that change the renderer (upscalers, frame generation, ray tracing) do the same job: use one of them.
+
+### Mod Organizer 2 and Root Builder
+
+Install Afterglow like any other mod: its archive holds an `F4SE` folder, which belongs in `Data`. Nothing of it goes into a `Root` folder, and
+[Root Builder](https://kezyma.github.io/#/rootbuilder) leaves it alone. (This follows from Root Builder's rules; the two were not run together here.)
+
+F4SE is another matter: its `f4se_loader.exe` and `f4se_*.dll` must reach the game's folder, or no F4SE plugin loads.
+
+1. In F4SE's mod these files are in a folder named `Root`, with `Scripts` beside it. A folder `Data` inside `Root` makes Root Builder ignore the mod.
+2. The game is started through Mod Organizer with `f4se_loader.exe`. On Linux, Root Builder's *Build* has to be pressed by hand before.
+3. To check: `Documents\My Games\Fallout4\F4SE\f4se.log` must be new and name `Afterglow.dll`. If it is old or missing, F4SE did not start.
+   Putting F4SE's files into the game's folder by hand always works.
+4. After a game update, delete and make Root Builder's backup and cache again; otherwise it can bring back the old game files.
+
+`Afterglow.log` is then in Mod Organizer's `overwrite` folder; `Documents\My Games\Fallout4\F4SE\Afterglow.log` says where.
 
 ### Fallout 4 Community Shaders
 

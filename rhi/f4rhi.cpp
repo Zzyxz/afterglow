@@ -7611,6 +7611,7 @@ static HRESULT FgPresentHook(ID3D12Resource* picture, UINT sync)
             s.hostFrames, fg.worldFrames, fg.hudFrames, fg.otherFrames, s.presents, s.generated, s.evaluateFailed, s.presentFailed, s.multiplierNow, s.hostIntervalMs, s.evalCpuMs, s.heldMs);
         if (fg.buildCount) Log("frame generation: delay, average ms: %.2f from the frame's start to its hand-over, then %.2f to the first picture and %.2f to the rendered one being presented (the card done after %.2f): %.2f from start to rendered picture; %.2f waited before the start; the card's own time %.2f",
             fg.buildSum / fg.buildCount, s.firstAfterMs, s.shownAfterMs, s.readyAfterMs, fg.buildSum / fg.buildCount + s.shownAfterMs, s.startWaitMs, s.gpuFrameMs);
+        Log("frame generation: where the presenting thread's time went, a present: %.2f ms inside the system's Present (the longest %.2f; %d presents), %.2f ms a frame waiting for the card before it; sync interval %u%s", s.blockMs, s.blockMost, s.blocks, s.fenceMs, sync, s.throttled ? "; generated pictures are paused: something outside limits the presents" : "");
         fg.buildSum = 0; fg.buildCount = 0;
         // pacing of the last presents (F5): intervals between presents, generated pictures included
         static double times[1024]; static unsigned char gen[1024]; const unsigned n = f4fg::PresentTimes(times, gen, 1024);
@@ -7717,7 +7718,10 @@ static void FgInit(IDXGISwapChain* layerChain, HWND window, int late = 0)
     fg.asked = asked > most ? most : asked; f4fg::SetMultiplier(fg.asked);
     // "auto": as many generated pictures as fit under the display's rate. A fixed number: always that many, and the game itself
     // held to its share of the rate (at the start of its frame, before input is read), so no picture is made that is never seen.
-    const double rate = FgCeiling(window); fg.ceiling = asked == 99 ? rate : 0; fg.hold = asked == 99 ? 0 : rate; fg.on = true; f4fg::SetPresentCeiling(fg.ceiling);
+    const double rate = FgCeiling(window);
+    // A slow display's share would hold the game to few real frames (60 Hz and 2x: 29 a second): there, as with "auto", a picture is only made when the game leaves room for it.
+    const bool roomOnly = asked == 99 || (rate > 0 && rate / fg.asked < 65); if (roomOnly && asked != 99) Log("frame generation: %dx of a display of %.0f pictures a second would leave the game %.0f real frames; pictures are generated only while the game is too slow to fill the display itself", fg.asked, rate, rate / fg.asked);
+    fg.ceiling = roomOnly ? rate : 0; fg.hold = roomOnly ? 0 : rate; fg.on = true; f4fg::SetPresentCeiling(fg.ceiling); { char e[16]; f4fg::SetDisplayRate(EnvIs("F4RHI_FG_THROTTLE", "0") ? 0 : rate, GetEnvironmentVariableA("F4RHI_FG_BLOCKTEST", e, sizeof e) ? atof(e) : 0); }
     { char s[16]; const bool set = GetEnvironmentVariableA("F4RHI_FGSLACK", s, sizeof s) && atof(s) > 0; const double slack = set ? atof(s) : 0.2; f4fg::SetSlack(slack); Log("frame generation: slack %.2f of a slot%s, pictures held to %.0f a second (0: no limit)", slack, set ? " (F4RHI_FGSLACK)" : "", rate); }   // 0.2: 1.4 to 2 ms less delay than 0.5 at the same pacing (measured in the game)
     fg.most = most; N11_SetPresentHook(FgPresentHook, FgResizeHook);
     Log("frame generation: on, up to %dx here, %dx in use (%s), ceiling %.0f presents a second (0: none), swap chain %ux%u format %d, tearing %d, picture without the HUD %s",

@@ -819,6 +819,16 @@ See [3.12](#312-performance-hitches-and-loading): these are hitch fixes to the s
   that path bypassed the traced indirect light and lamp shadows.
 - **Fix:** the game's setting is held at 0. Every earlier picture with many lights in view is void.
 
+### Low frame rates with frame generation, and what the log tells about them (0.6.0)
+
+Two reports (RX 9070 XT, RTX 3060) and one of "120 in menus, 60 in the game". The first one's log showed presents 17.0 ms apart on a 240 Hz display while the card needed 1.4 to 3.3 ms of our own work: every present waited, the generated ones too. The cause on the players' machines is not confirmed yet; these are the three ways it can happen:
+
+- **Vertical sync** asked for by the game or another plugin (High FPS Physics Fix: `EnableVSync=true` as it is installed) is left out while pictures are generated (`f4fg::Present`).
+- **A slow display's share.** 2x held the game to half the display's rate: 29 real frames at 60 Hz, 58 at 120 Hz. When that share is below 65, pictures are only made while the game leaves room for them, as with "auto".
+- **A limit from outside** (driver, another program). When 48 presents in a row spend over 60% of their time inside the system's Present and fewer than 0.7 of the display's rate come through, generation pauses and is tried again after 10 s, later up to 160 s. `F4RHI_FG_THROTTLE=0` switches this off, `F4RHI_FG_BLOCKTEST=ms` makes every present that slow, for a test.
+
+New in the log, every 600 frames: the card's whole frame (`rhi/native/n11_frametime.h`) and its idle time, and the time inside the system's Present.
+
 ### Wet streets, puddles, the sky in water, rainbows (0.6.0)
 
 `F4RHI_WETGROUND` (1 in play; `rhi/rt/rt_wet.hlsli`, `rhi/rt/rt_wet_game.inl`): a second run of the reflections' passes for ground under the
