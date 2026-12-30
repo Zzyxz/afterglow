@@ -922,6 +922,7 @@ static void TestSettings(bool first)
 
 static bool RayViewReady();                       // pipeline and buffers exist
 static void RayViewBuild(const RayViewArgs& a);   // records this frame's acceleration structure builds on g.list
+static bool RayViewEmpty(const char* who);        // after RayViewBuild: no object in the scene, so no ray may be traced this frame; the list has been run and the pass is over
 static void RayViewBind(const RayViewArgs& a);    // pipeline state and root arguments for the draw
 static void AtlasService();                       // Direct3D 11: draws newly seen cut-out textures into the atlas (before the depth copy's signal)
 static void AtlasUse(bool use);                   // Direct3D 12: the atlas into and out of its shader-resource state
@@ -1002,7 +1003,7 @@ static int DepthViewDraw(ID3D11Texture2D* depth, ID3D11Texture2D* backBuffer, in
     subq::Wait(g.queue.Get(), g.fence12.Get(), copied);
     if (mode == 4 && !RayViewReady()) return 0;
     g.allocator->Reset(); subq::BeforeReset(g.list.Get()); g.list->Reset(g.allocator.Get(), dv.pso.Get());
-    if (mode == 4) RayViewBuild(*ray);
+    if (mode == 4) { RayViewBuild(*ray); if (RayViewEmpty("shadow mask")) return apply ? 1 : 0; }   // (nothing in the scene: everything is lit, the light targets stay as they are)
     Transition(dv.depth12.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     Transition(dv.out12.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_RENDER_TARGET);
     if (mode == 4) AtlasUse(true);
@@ -3604,6 +3605,19 @@ static void RayViewBuild(const RayViewArgs& a)
     }
 }
 
+// The scene is empty in the first frames after a loading screen: nothing has been drawn yet and `scene.tlasAddress` is 0. A Radeon
+// RX 9070 XT stops (0x887a0006) on a ray traced against address 0, so no pass traces then. What the scene build put into the list
+// is still run. (from theSchizz92/Fallout4-RT 1.4.0)
+static bool RayViewEmpty(const char* who)
+{
+    if (scene.tlasAddress) return false;
+    static int said = 0; if (said < 8) { ++said; Log("%s: nothing is in the ray tracing scene yet, no ray is traced in this frame (present %llu)", who, (unsigned long long)g_presentIndex); }
+    g_gpuTime.Resolve(g.list.Get()); HRESULT hr = g.list->Close(); if (FAILED(hr)) { Log("%s: list Close -> 0x%08lx", who, hr); return true; }
+    ID3D12CommandList* lists[] = { g.list.Get() }; subq::Execute(g.queue.Get(), 1, lists);
+    const UINT64 drawn = ++g.fenceValue; subq::Signal(g.queue.Get(), g.fence12.Get(), drawn); dv.lastSubmitted = drawn; g_gpuTime.Submitted(drawn);
+    return true;
+}
+
 static void RayViewBind(const RayViewArgs& a)
 {
     float c[24]; memcpy(c, a.clipToWorld, 64); c[16] = (float)RenderW(); c[17] = (float)RenderH(); UINT mode = (UINT)a.shadows; memcpy(&c[18], &mode, 4); c[19] = a.bias;
@@ -5275,7 +5289,7 @@ __declspec(dllexport) int __cdecl F4RHI_LocalLights(int stage, void* lights, int
         subq::Wait(g.queue.Get(), g.fence12.Get(), copied);
         memcpy(ll.lightsAt, rel, sizeof(float) * 4 * n);
         g.allocator->Reset(); subq::BeforeReset(g.list.Get()); g.list->Reset(g.allocator.Get(), ll.pso.Get());
-        RayViewBuild(ray);
+        RayViewBuild(ray); if (RayViewEmpty("local lights")) return 0;   // (the lights are drawn as the game draws them)
         Transition(dv.depth12.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         Transition(ll.mask12.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_RENDER_TARGET); AtlasUse(true);
         D3D12_VIEWPORT vp = { 0, 0, (float)dv.width, (float)dv.height, 0, 1 }; D3D12_RECT sc = { 0, 0, (LONG)RenderW(), (LONG)RenderH() };
@@ -5382,7 +5396,7 @@ static bool TracePass(ID3D11Texture2D* depth, const RayViewArgs& ray, ID3D12Pipe
     UINT64 copied = ++g.fenceValue; Signal11(copied); g.context11->Flush();
     subq::Wait(g.queue.Get(), g.fence12.Get(), copied);
     subq::BeforeReset(g.list.Get()); g.list->Reset(List12Allocator(), pso);   // (no wait for our previous list: RayViewBuild waits for last frame's when it builds)
-    RayViewBuild(ray);
+    RayViewBuild(ray); if (RayViewEmpty(gpuName)) return false;
     g_gpuTime.Begin(g.list.Get(), gpuName);
     Transition(dv.depth12.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     Transition(target12, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_RENDER_TARGET); AtlasUse(true);
