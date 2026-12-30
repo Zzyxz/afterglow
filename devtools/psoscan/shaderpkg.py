@@ -42,7 +42,10 @@ class Package:
         self.data = data
         blocks, problem = inv.walk(data)
         self.problem = problem
-        expected = inv.expected_blocks()
+        expected = list(inv.expected_blocks())
+        if len(blocks) == len(expected) + 1:   # 1.11.240: one more image space block, before the cinematic tone map
+            at = [e[1] for e in expected].index("HDRTonemapBlendCinematic")
+            expected.insert(at, ("ImageSpace", "Added1_11") + tuple(expected[at][2:]))
         self.named = len(blocks) == len(expected)
         self.shaders = []
         self.by_fnv = {}

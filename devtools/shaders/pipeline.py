@@ -112,11 +112,23 @@ def compile_one(job):
     return md5, which, "ok"
 
 
-def step_compile(unique, state, jobs, force):
+# The two shaders fxc refuses in the typed form (step_compile finds them by itself when fxc runs). The package holds only what dxc made:
+# compile --dxc-only leaves fxc out, writes these two with uint temporaries from the start and gives the same package.
+UINT_ONLY = ("1b4e9f4ab276737fa7cb707e3c1467e3", "9529a7a12460a9429fbf171e571e50f1")
+
+
+def step_compile(unique, state, jobs, force, dxc_only=False):
     for folder in ("fxc", DXIL_DIR):
         os.makedirs(os.path.join(WORK, folder), exist_ok=True)
     key = {"fxc": "fxc", "dxc": DXC_KEY}
-    builds = ("fxc", "dxc") if DXIL_DIR == "dxil" else ("dxc",)
+    builds = ("fxc", "dxc") if DXIL_DIR == "dxil" and not dxc_only else ("dxc",)
+    for u in unique if dxc_only else ():
+        if u["md5"] in UINT_ONLY and state.get(u["md5"], {}).get("typed", True):
+            with open(os.path.join(WORK, "blobs", u["md5"] + ".dxbc"), "rb") as handle:
+                text, _meta = dec.decompile(handle.read(), typed=False)
+            with open(os.path.join(WORK, "hlsl", u["md5"] + ".hlsl"), "w", encoding="ascii", newline="\n") as handle:
+                handle.write("// %s (%s)\n" % (u["name"], u["md5"]) + text)
+            state[u["md5"]]["typed"] = False
     work = []
     for u in unique:
         entry = state.get(u["md5"], {})
@@ -180,7 +192,7 @@ def main(argv):
     step = args.pop(0)
     only = None
     jobs = 16
-    force = False
+    force = dxc_only = False
     rest = []
     while args:
         a = args.pop(0)
@@ -190,6 +202,8 @@ def main(argv):
             jobs = int(args.pop(0))
         elif a == "--force":
             force = True
+        elif a == "--dxc-only":
+            dxc_only = True
         else:
             rest.append(a)
     unique = select(load_unique(), only)
@@ -197,7 +211,7 @@ def main(argv):
     if step == "decompile":
         step_decompile(unique, state)
     elif step == "compile":
-        step_compile(unique, state, jobs, force)
+        step_compile(unique, state, jobs, force, dxc_only)
     elif step == "failures":
         step_failures(unique, state, rest[0] if rest else None)
         return 0

@@ -28,12 +28,14 @@ extern "C" void N11_PsoStats(unsigned long long* out)
     out[0] = (unsigned long long)d.psoCreated; out[1] = (unsigned long long)c.loaded; out[7] = (unsigned long long)c.AheadLeft(); out[6] = (unsigned long long)(c.specLeft.load() > 0 ? c.specLeft.load() : 0);
     std::lock_guard<std::mutex> a(c.aheadLock); out[2] = (unsigned long long)c.aheadUsed; out[3] = (unsigned long long)c.specMade; out[4] = (unsigned long long)c.specUsed; out[5] = (unsigned long long)c.specMissed;
 }
-// F4RHI_PSOPLAN (n11_plan.h): the shader with this bytecode is created in place of the game's shader whose bytecode
-// hashes (64-bit FNV-1a) to `original`; the plan, which names the game's shaders, then means this one.
-extern "C" void N11_PsoAlias(unsigned long long original, const void* bytes, size_t size)
+// F4RHI_PSOPLAN (n11_plan.h): the shader `bytes` was created in place of the game's shader `original`; the plan, which names the game's
+// shaders, then means this one. Both are given as bytecode, not as a hash: the plan's hash is this layer's own (HashBytes), whose start value
+// is not the one the tables of the lighting and HDR hooks are written with. (With their hashes no replaced shader was ever found in the plan:
+// the first start compiled the game's lamps, and ours, 20 to 50 ms each, were made in the middle of play.)
+extern "C" void N11_PsoAlias(const void* original, size_t originalSize, const void* bytes, size_t size)
 {
-    if (!n11::g_device || !bytes || !size) return; n11::PsoPlan& plan = n11::g_device->core.psoPlan;
-    std::lock_guard<std::mutex> hold(plan.aliasLock); plan.alias[original] = n11::HashBytes(bytes, size);
+    if (!n11::g_device || !original || !originalSize || !bytes || !size) return; n11::PsoPlan& plan = n11::g_device->core.psoPlan;
+    const UINT64 from = n11::HashBytes(original, originalSize), to = n11::HashBytes(bytes, size); std::lock_guard<std::mutex> hold(plan.aliasLock); plan.alias[from] = to;
 }
 // [0] 1 while the plan's pipelines are being compiled, [1] entries looked at, [2] entries, [3] compiled this run, [4] draws served from the store, [5] draws' pipelines neither file had, [6] runs of the plan started, [7] entries the store or the cache file already had
 extern "C" void N11_PsoPlanStats(unsigned long long* out)

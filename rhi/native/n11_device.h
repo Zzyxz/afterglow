@@ -3,6 +3,7 @@
 #include "n11_draw.h"
 
 #include "n11_frametime.h"
+#include "n11_picture.h"
 namespace n11 {
 
 // =====================================================================================================================
@@ -752,7 +753,7 @@ struct SwapChain final : IDXGISwapChain {
             if (IsLoss(hr)) ReportLoss(&device->core, "present");
         }
         ++device->core.frame; device->core.Collect(); device->core.PsoPairsKick(); device->core.PsoPlanKick();
-        if ((presents % 600) == 599 && device->core.psoPlan.on) { std::lock_guard<std::mutex> hold(device->core.psoLock); device->core.psoPlan.Summary("so far"); }
+        if ((presents % 600) == 599 && device->core.psoPlan.on && GetTickCount64() - planSaid > 30000) { std::lock_guard<std::mutex> hold(device->core.psoLock); device->core.psoPlan.Summary("so far"); planSaid = GetTickCount64(); }
         if (cardFrame.Ready(device->core.d12.Get(), device->core.queue.Get())) { cardFrame.Collect(device->core.fence->GetCompletedValue()); if (SUCCEEDED(c->Open())) cardFrame.Begin(c->rec->list.Get()); double span, idle, worst; if ((presents % 600) == 599 && cardFrame.Report(&span, &idle, &worst)) Log("native: the card's whole frame over the last 600: %.2f ms from its first to its last work (the longest %.2f), then %.2f ms without any: %s", span, worst, idle, idle < 0.1 * (span + idle) ? "the card sets the pace, or never rests between frames" : "the card waits for the processor or for presents"); }
         if ((++presents % 600) == 0) { Log("native: Present itself took %.2f ms a frame over the last 600%s", presentMs / 600, taken == S_FALSE ? "" : " (inside the present hook: frame generation presents on its own thread)"); presentMs = 0; } if ((presents % 600) == 0) Log("native: frame %u: %llu draws and %llu submits so far, %ld pipelines (%.0f ms creating them), upload memory %.0f MB, %u sampler tables, %llu state changes", presents, c->statDraws, c->statSubmits, device->core.psoCreated, device->core.psoMs, device->core.upload.bytes / 1048576.0, device->core.samplerTables, c->statBarriers); if ((presents % 600) == 0) { static unsigned long long was = 0, wasB = 0, wasH = 0; const unsigned long long n = g_paddedCopies.load(), b = g_paddedBytes.load(), h = g_paddedHits.load(); if (n) Log("native: constant buffers bound as a zero-padded copy over the last 600 frames: %.1f copies a frame, %.1f KB a frame; %.1f more a frame used a copy made earlier in the list", (n - was) / 600.0, (b - wasB) / 600.0 / 1024.0, (h - wasH) / 600.0); was = n; wasB = b; wasH = h; }
         if ((presents % 600) == 0) { double* s = subq::Steps(); LARGE_INTEGER f; QueryPerformanceFrequency(&f); const double k = 1000.0 / f.QuadPart / 600; Log("native: frame %u: submits, ms a frame: close %.3f, upload list %.3f, states %.3f, allocator for the transitions %.3f, recording them %.3f, hand over %.3f, rest %.3f; opening the next list: allocator %.3f, list %.3f; allocators given to deferred contexts again %llu", presents, s[0] * k, s[1] * k, s[2] * k, s[3] * k, s[4] * k, s[5] * k, s[6] * k, s[7] * k, s[8] * k, device->core.recycled); for (int i = 0; i < subq::kStCount; ++i) s[i] = 0; }
@@ -766,45 +767,77 @@ struct SwapChain final : IDXGISwapChain {
     }
     // F4RHI_PSOPLAN (n11_plan.h): while the plan's pipelines are compiled for the first time, the caller's present does
     // not return. The picture the game last drew is presented again and again with a bar over it (how much of the plan
-    // has been looked at) and two numbers in seven-segment figures (entries looked at, entries in all), drawn with
+    // has been looked at) and a number in seven-segment figures (per cent), drawn with
     // rectangle clears: no shader, no font, nothing that could itself need a pipeline. On the thread that owns the
     // window the message queue is looked at (not emptied), so that Windows does not call the window unresponsive.
-    bool planHolding = false;
+    bool planHolding = false; ULONGLONG planSaid = 0;
     void PlanBar(Context* c, RenderTargetView* v, long done, long total)
     {
         if (FAILED(c->Open())) return; c->Require(&v->core->r, v->range, v->core, D3D12_RESOURCE_STATE_RENDER_TARGET); ID3D12GraphicsCommandList* list = c->rec->list.Get();
         const LONG W = (LONG)desc.BufferDesc.Width, H = (LONG)desc.BufferDesc.Height; if (W < 64 || H < 64) return;
-        const float dark[4] = { 0.02f, 0.02f, 0.02f, 1 }, rim[4] = { 0.35f, 0.35f, 0.35f, 1 }, lit[4] = { 0.85f, 0.85f, 0.85f, 1 };
+        const float dark[4] = { 0.02f, 0.02f, 0.02f, 1 }, rim[4] = { 0.36f, 0.25f, 0.15f, 1 }, lit[4] = { 1.0f, 0.66f, 0.30f, 1 };
         const LONG x0 = W / 4, x1 = W - W / 4, bh = H / 90 > 6 ? H / 90 : 6, y0 = H - H / 8, e = bh / 4 > 1 ? bh / 4 : 1;
         auto box = [&](LONG l, LONG t, LONG r, LONG b, const float* colour) { D3D12_RECT rc = { l < 0 ? 0 : l, t < 0 ? 0 : t, r > W ? W : r, b > H ? H : b }; if (rc.right > rc.left && rc.bottom > rc.top) list->ClearRenderTargetView(v->handle, colour, 1, &rc); };
         box(x0 - e, y0 - e, x1 + e, y0 + bh + e, rim); box(x0, y0, x1, y0 + bh, dark);
         if (total > 0) box(x0, y0, x0 + (LONG)((long long)(x1 - x0) * (done < total ? done : total) / total), y0 + bh, lit);
-        // the figures: "done-total" above the bar's left end
+        // the figures, above the bar's left end
         static const unsigned char segments[10] = { 0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f };   // bits: a top, b top right, c bottom right, d bottom, e bottom left, f top left, g middle
-        char text[32]; snprintf(text, sizeof text, "%ld-%ld", done, total); const LONG dh = bh * 3, dw = dh / 2, t = dh / 8 > 1 ? dh / 8 : 1; LONG x = x0; const LONG y = y0 - e - dh - bh;
+        char text[32]; snprintf(text, sizeof text, "%ld", total > 0 ? (done < total ? done : total) * 100 / total : 0);   // per cent
+        const LONG dh = bh * 3, dw = dh / 2, t = dh / 8 > 1 ? dh / 8 : 1; LONG x = x0; const LONG y = y0 - e - dh - bh;
         box(x - t, y - t, x + (LONG)strlen(text) * (dw + 2 * t) + t, y + dh + t, dark);
         for (const char* ch = text; *ch; ++ch, x += dw + 2 * t) {
             const unsigned bits = *ch == '-' ? 0x40u : segments[*ch - '0'];
             if (bits & 0x01) box(x, y, x + dw, y + t, lit); if (bits & 0x02) box(x + dw - t, y, x + dw, y + dh / 2, lit); if (bits & 0x04) box(x + dw - t, y + dh / 2, x + dw, y + dh, lit); if (bits & 0x08) box(x, y + dh - t, x + dw, y + dh, lit);
             if (bits & 0x10) box(x, y + dh / 2, x + t, y + dh, lit); if (bits & 0x20) box(x, y, x + t, y + dh / 2, lit); if (bits & 0x40) box(x, y + dh / 2 - t / 2, x + dw, y + dh / 2 - t / 2 + t, lit);
         }
+        // what this is, above the figures (letters of 5 x 7 points; only the ones the line needs)
+        static const char* const letters = "ADEFGHILNOPRSTY-CK"; static const unsigned char points[18][7] = {
+            { 0x0e, 0x11, 0x11, 0x1f, 0x11, 0x11, 0x11 }, { 0x1e, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1e }, { 0x1f, 0x10, 0x10, 0x1e, 0x10, 0x10, 0x1f }, { 0x1f, 0x10, 0x10, 0x1e, 0x10, 0x10, 0x10 },
+            { 0x0e, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0f }, { 0x11, 0x11, 0x11, 0x1f, 0x11, 0x11, 0x11 }, { 0x0e, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0e }, { 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1f },
+            { 0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11 }, { 0x0e, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0e }, { 0x1e, 0x11, 0x11, 0x1e, 0x10, 0x10, 0x10 }, { 0x1e, 0x11, 0x11, 0x1e, 0x14, 0x12, 0x11 },
+            { 0x0f, 0x10, 0x10, 0x0e, 0x01, 0x01, 0x1e }, { 0x1f, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04 }, { 0x11, 0x11, 0x0a, 0x04, 0x04, 0x04, 0x04 }, { 0x00, 0x00, 0x00, 0x1f, 0x00, 0x00, 0x00 },
+            { 0x0e, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0e }, { 0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11 } };
+        const char* const line = "PREPARING SHADERS - FIRST START ONLY - ESC TO SKIP"; const LONG s = bh / 4 > 1 ? bh / 4 : 1, lx = x0, ly = y0 - e - bh * 3 - bh * 3 - 7 * s;   // (one rectangle to a call: about 400 in one ClearRenderTargetView overrun a buffer inside NVIDIA's driver 621.47 and end the process)
+        box(lx - 2 * s, ly - 2 * s, lx + (LONG)strlen(line) * 6 * s + s, ly + 9 * s, dark);
+        for (int i = 0; line[i]; ++i) if (const char* at = line[i] == ' ' ? nullptr : strchr(letters, line[i])) for (int r = 0; r < 7; ++r) for (int q = 0; q < 5; ++q) {
+            int n = 0; while (q + n < 5 && (points[at - letters][r] >> (4 - q - n) & 1)) ++n; if (!n) continue;   // a run of points side by side
+            box(lx + (i * 6 + q) * s, ly + r * s, lx + (i * 6 + q + n) * s, ly + (r + 1) * s, lit); q += n; }
+    }
+    // The banner (banner.jpg beside the plan) on black, once for each back buffer: a copy, which needs no pipeline either.
+    ComPtr<ID3D12Resource> planPicture;
+    void PlanPaint(Context* c, RenderTargetView* v, const std::wstring& file)
+    {
+        const D3D12_RESOURCE_DESC bd = back->core.r.res->GetDesc(); const bool bgra = bd.Format == DXGI_FORMAT_B8G8R8A8_UNORM || bd.Format == DXGI_FORMAT_B8G8R8A8_TYPELESS || bd.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+        const bool ten = bd.Format == DXGI_FORMAT_R10G10B10A2_UNORM || bd.Format == DXGI_FORMAT_R10G10B10A2_TYPELESS, rgba8 = bd.Format == DXGI_FORMAT_R8G8B8A8_UNORM || bd.Format == DXGI_FORMAT_R8G8B8A8_TYPELESS || bd.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+        const UINT W = (UINT)bd.Width, H = bd.Height; UINT w = 0, h = 0; std::vector<unsigned char> px; if (!(bgra || ten || rgba8) || bd.SampleDesc.Count != 1 || !ReadPicture(file.c_str(), W, H * 7 / 10, px, w, h)) return;
+        const UINT pitch = (w * 4 + 255) & ~255u; D3D12_HEAP_PROPERTIES hp = {}; hp.Type = D3D12_HEAP_TYPE_UPLOAD; D3D12_RESOURCE_DESC rd = {}; rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; rd.Width = (UINT64)pitch * h; rd.Height = 1; rd.DepthOrArraySize = 1; rd.MipLevels = 1; rd.SampleDesc.Count = 1; rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        ComPtr<ID3D12Resource> up; void* to = nullptr; if (FAILED(device->core.d12->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&up))) || FAILED(up->Map(0, nullptr, &to))) return;
+        for (UINT y = 0; y < h; ++y) { const unsigned char* a = px.data() + (size_t)y * w * 4; UINT32* o = (UINT32*)((char*)to + (size_t)y * pitch);
+            for (UINT x = 0; x < w; ++x, a += 4) o[x] = ten ? ((UINT32)a[0] * 1023 / 255) | ((UINT32)a[1] * 1023 / 255) << 10 | ((UINT32)a[2] * 1023 / 255) << 20 | 3u << 30 : bgra ? a[2] | a[1] << 8 | a[0] << 16 | 0xffu << 24 : a[0] | a[1] << 8 | a[2] << 16 | 0xffu << 24; }
+        up->Unmap(0, nullptr); if (FAILED(c->Open())) return; if (planPicture) device->core.WaitFor(device->core.fenceValue);
+        const float black[4] = { 0, 0, 0, 1 }; c->Require(&v->core->r, v->range, v->core, D3D12_RESOURCE_STATE_RENDER_TARGET); c->rec->list->ClearRenderTargetView(v->handle, black, 0, nullptr);
+        c->RequireAll(&back->core.r, D3D12_RESOURCE_STATE_COPY_DEST); D3D12_TEXTURE_COPY_LOCATION dst = {}, src = {}; dst.pResource = back->core.r.res.Get(); dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        src.pResource = up.Get(); src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT; src.PlacedFootprint.Footprint = { ten ? DXGI_FORMAT_R10G10B10A2_UNORM : bgra ? DXGI_FORMAT_B8G8R8A8_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM, w, h, 1, pitch };
+        c->rec->list->CopyTextureRegion(&dst, (W - w) / 2, (H * 8 / 10 - h) / 2, 0, &src, nullptr); planPicture = up;
     }
     void PlanHold()
     {
         PsoPlan& plan = device->core.psoPlan; Context* c = device->immediate; planHolding = true; const ULONGLONG t0 = GetTickCount64(); ULONGLONG said = t0; long shown = 0;
-        const bool mine = GetWindowThreadProcessId(desc.OutputWindow, nullptr) == GetCurrentThreadId(); Texture2D* drawn = nullptr; ID3D11RenderTargetView* view = nullptr;
+        const bool mine = GetWindowThreadProcessId(desc.OutputWindow, nullptr) == GetCurrentThreadId(); Texture2D* drawn = nullptr; ID3D11RenderTargetView* view = nullptr; bool painted = false;
         Log("native: pso plan: the picture is held while the plan's pipelines are compiled (%s; F4RHI_PSOPLAN_HOLD)", plan.capS > 0 ? "up to the limit set" : "no time limit");
         while (plan.Holding()) {
             const ULONGLONG now = GetTickCount64();
             if (plan.capS > 0 && (now - t0) > plan.capS * 1000) { plan.background = true; break; }
-            if (drawn != back) { if (view) { view->Release(); view = nullptr; } drawn = back; if (back) device->CreateRenderTargetView(back, nullptr, &view); }
-            if (view) PlanBar(c, static_cast<RenderTargetView*>(view), plan.examined.load(), plan.total.load());
+            if (drawn != back) { if (view) { view->Release(); view = nullptr; } drawn = back; if (back) device->CreateRenderTargetView(back, nullptr, &view); painted = false; }
+            if (view && !painted && now - t0 > 400) { painted = true; PlanPaint(c, static_cast<RenderTargetView*>(view), PsoPlan::ExeDir() + L"banner.jpg"); }
+            if (now - t0 > 1000 && GetForegroundWindow() == desc.OutputWindow && (GetAsyncKeyState(VK_ESCAPE) & 0x8000)) { Log("native: pso plan: Esc: the rest goes on behind the game"); plan.background = true; break; }
+            if (view && now - t0 > 400) PlanBar(c, static_cast<RenderTargetView*>(view), plan.examined.load(), plan.total.load());
             if (FAILED(Present(1, 0))) break; ++shown;
             if (mine) { MSG m; PeekMessageW(&m, nullptr, 0, 0, PM_NOREMOVE); }
             Sleep(25);
             if (now - said >= 5000) { said = now; Log("native: pso plan: held for %.0f s: %ld of %ld entries looked at, %ld pipelines compiled, %ld already there", (now - t0) / 1000.0, plan.examined.load(), plan.total.load(), plan.made.load(), plan.had.load()); }
         }
-        if (view) view->Release(); planHolding = false;
+        if (view) view->Release(); planHolding = false; if (planPicture) { device->core.WaitFor(device->core.fenceValue); planPicture.Reset(); }
         Log("native: pso plan: the picture was held for %.1f s (%ld presents of the bar); %s", (GetTickCount64() - t0) / 1000.0, shown, plan.state.load() == PsoPlan::kDone ? "the plan is through" : "the rest is compiled behind the game on fewer threads at low priority");
     }
     HRESULT STDMETHODCALLTYPE GetBuffer(UINT, REFIID riid, void** out) override { return back ? back->QueryInterface(riid, out) : E_FAIL; }

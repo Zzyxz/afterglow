@@ -19,6 +19,7 @@ from collections import Counter
 from . import cachefile as cf
 from . import shaderpkg
 from . import states as st
+from . import seen
 from .pairs import pairs_of
 from .reducers import shaders_for
 
@@ -46,6 +47,7 @@ class Plan:
     def __init__(self, pkg):
         self.pkg = pkg
         self.entries = {}        # (five fnv, state bytes) -> layer
+        self.used = set()        # those recorded play has used: first in the order
         self.missing = Counter() # (family, stage) technique numbers the package has no shader for
         self.real = {}
         self.layouts = {}
@@ -433,12 +435,30 @@ def build(pkg, records):
         elif rec["prop"] == "E":
             effect(plan, rec)
     membranes(plan, records)
+    for entry in seen.read():        # what recorded play has used, foreseen or not (seen.tsv)
+        plan.entries[entry] = L1
+        plan.used.add(entry)
     return plan
+
+
+def in_order(entries, used=()):
+    """The entries in the order they are worth compiling in: what recorded play has used, then one for every set of shaders and input layout (that is
+    where the driver's time goes: 14 to 28 ms for shaders it has not seen, about 1 ms for another state of them), then the
+    rest; in both parts what the game's data asks for before the variants. A wait that is cut short has done the most.
+    Sorted, so that the same game always gives the same file."""
+    first, rest, seen = [], [], set()
+    for item in sorted(entries.items(), key=lambda e: (e[1], e[0])):
+        (fn, state), _layer = item
+        kind = (fn, b"" if state == b"compute" else bytes(state[cf.STORED:]))
+        (rest if kind in seen else first).append(item)
+        seen.add(kind)
+    order = first + rest
+    return [e for e in order if e[0] in used] + [e for e in order if e[0] not in used]
 
 
 def write(plan, path, fingerprint):
     body = bytearray()
-    for (fn, state), layer in plan.entries.items():
+    for (fn, state), layer in in_order(plan.entries, plan.used):
         if state == b"compute":
             d = bytearray(cf.STORED)
             struct.pack_into("<II", d, 0, 1, 0)
@@ -470,7 +490,8 @@ def main(argv):
     fam = Counter()
     by_fnv = {s.fnv: s for s in pkg.shaders}
     for (fn, state), layer in plan.entries.items():
-        fam[(by_fnv[fn[0]].family if by_fnv[fn[0]].group != "ImageSpace" else "image space", layer)] += 1
+        s = by_fnv.get(fn[0])
+        fam[("the game's program" if s is None else s.family if s.group != "ImageSpace" else "image space", layer)] += 1
     for (name, layer), n in sorted(fam.items(), key=lambda x: -x[1]):
         print("  %7d  %-26s %s" % (n, name, LAYER_NAMES[layer]))
     return 0

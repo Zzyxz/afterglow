@@ -33,6 +33,8 @@ def version(path):
 
 @functools.lru_cache(None)
 def sdk_tool(name):
+    if name == "dxc.exe" and os.environ.get("F4_DXC"):     # the installer brings its own (rhi\\setup): nobody needs the SDK then
+        return os.environ["F4_DXC"]
     found = [path for root in roots() for path in glob.glob(os.path.join(glob.escape(root), "bin", "*", "x64", name))]
     if not found:
         raise SystemExit("%s not found. Looked for bin\\<version>\\x64\\%s under: %s. Install the Windows 10/11 SDK, or name its "

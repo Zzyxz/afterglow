@@ -26,10 +26,10 @@ def fingerprint(data_dir):
     """Mirrors rhi/native/n11_plan.h DataFingerprint: FNV-1a over 'name|size|mtime\\n' of the files right under Data
     whose names end in .ba2, .esm, .esp or .esl, in lower case and in name order."""
     h = bytearray()
-    for name in sorted(n.lower() for n in os.listdir(data_dir)):
+    for name, real in sorted((n.lower(), n) for n in os.listdir(data_dir)):
         if name.endswith((".ba2", ".esm", ".esp", ".esl")):
-            st = os.stat(os.path.join(data_dir, name))
-            if not os.path.isfile(os.path.join(data_dir, name)):
+            st = os.stat(os.path.join(data_dir, real))
+            if not os.path.isfile(os.path.join(data_dir, real)):
                 continue
             filetime = st.st_mtime_ns // 100 + 116444736000000000
             h += ("%s|%d|%d\n" % (name, st.st_size, filetime // 10000000)).encode("utf-8", "replace")

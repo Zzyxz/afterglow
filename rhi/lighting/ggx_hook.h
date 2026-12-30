@@ -38,8 +38,8 @@ ID3D11DeviceChild* Ggx_Resolve(ID3D11DeviceChild* shader);
 // Comparison mode: 0 the game's shaders, 1.. = set 0.. ; Ggx_Select(-1) steps to the next. Returns the new state.
 int Ggx_Select(int state);
 int Ggx_Sets();
-// Every replacement of the set in use: the hash of the game's shader it stands for, and its own bytecode (for the
-// pipeline plan, rhi/native/n11_plan.h, which names shaders by the game's hashes).
-void Ggx_Each(void (*each)(unsigned long long originalHash, const void* replacement, size_t size, int kind));
+// Called from now on for every shader created in place of one of the game's (F4RHI_GGX=1), with the bytecode of both: for the pipeline
+// plan (rhi/native/n11_plan.h), which names the game's shaders by a hash of its own. May come from any thread.
+void Ggx_OnReplace(void (*replaced)(const void* original, size_t originalSize, const void* replacement, size_t size));
 // Counts so far: distinct expected shaders seen at creation, how many are expected, replacements created, refused.
 void Ggx_Stats(unsigned* seen, unsigned* expected, unsigned* created, unsigned* refused);

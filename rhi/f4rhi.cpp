@@ -53,25 +53,42 @@ using Microsoft::WRL::ComPtr;
 // ---------------------------------------------------------------------------------------------------------------------
 // log
 // ---------------------------------------------------------------------------------------------------------------------
-static CRITICAL_SECTION g_logLock;
-static FILE* g_log;
+// A line is put together on the thread that says it and written to the file by a thread of the log's own: the lines the game's main thread
+// says every 600 frames (up to 66 in one frame) took it 0.4 ms, at worst 1.8, most of that in the file system. The writer is woken by the first
+// line of an empty queue, so a line reaches the file within a fraction of a millisecond. LogDrain writes what is left at once, on the caller's thread.
+static CRITICAL_SECTION g_logLock, g_logWrite;   // the queue; the file (one writer at a time, in the queue's order)
+static FILE* g_log; static std::string g_logQueue, g_logOut; static HANDLE g_logWake; static bool g_logOwnThread;
 
+static void LogDrain()
+{
+    if (!g_log) return;
+    EnterCriticalSection(&g_logWrite);
+    EnterCriticalSection(&g_logLock); g_logOut.swap(g_logQueue); LeaveCriticalSection(&g_logLock);
+    if (!g_logOut.empty()) { fwrite(g_logOut.data(), 1, g_logOut.size(), g_log); fflush(g_log); g_logOut.clear(); }
+    LeaveCriticalSection(&g_logWrite);
+}
+static DWORD WINAPI LogWriter(void*)
+{
+    SetThreadDescription(GetCurrentThread(), L"Afterglow log"); for (;;) { WaitForSingleObject(g_logWake, INFINITE); LogDrain(); }
+}
 static void Log(const char* fmt, ...)
 {
     if (!g_log) return;
+    char line[1024]; SYSTEMTIME t; GetLocalTime(&t); std::string more;
+    const int head = snprintf(line, sizeof line, "%02d:%02d:%02d.%03d [%5lu] ", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, GetCurrentThreadId()), room = (int)sizeof line - head;
+    va_list a; va_start(a, fmt); const int n = vsnprintf(line + head, room, fmt, a); va_end(a); if (n < 0) return;
+    if (n >= room) { more.resize((size_t)n + 1); va_start(a, fmt); vsnprintf(&more[0], more.size(), fmt, a); va_end(a); more.resize(n); }   // a long line: once more, with room
     EnterCriticalSection(&g_logLock);
-    SYSTEMTIME t; GetLocalTime(&t);
-    fprintf(g_log, "%02d:%02d:%02d.%03d [%5lu] ", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, GetCurrentThreadId());
-    va_list a; va_start(a, fmt); vfprintf(g_log, fmt, a); va_end(a);
-    fputc('\n', g_log); fflush(g_log);
+    const bool first = g_logQueue.empty(); g_logQueue.append(line, more.empty() ? head + n : head); g_logQueue += more; g_logQueue += '\n';
     LeaveCriticalSection(&g_logLock);
+    if (!g_logOwnThread) LogDrain(); else if (first) SetEvent(g_logWake);
 }
 
 // native mode (rhi/native/n11.cpp)
 extern "C" void N11_MarkExposure(ID3D11PixelShader* toneMap);
 extern "C" HRESULT N11_Create(IDXGIAdapter* adapter, UINT flags, const DXGI_SWAP_CHAIN_DESC* desc, IDXGISwapChain** swapChain, ID3D11Device** device, D3D_FEATURE_LEVEL* level, ID3D11DeviceContext** context);
 extern "C" void N11_SetLog(void (*log)(const char*));
-extern "C" void N11_PsoAlias(unsigned long long original, const void* bytes, size_t size);   // F4RHI_PSOPLAN: a shader created in place of one of the game's
+extern "C" void N11_PsoAlias(const void* original, size_t originalSize, const void* bytes, size_t size);   // F4RHI_PSOPLAN: a shader created in place of one of the game's
 extern "C" void N11_SetPipelineCache(const wchar_t* path);   // before N11_Create: the file pipeline states are kept in between runs
 extern "C" void N11_SetShaderPackage(const wchar_t* path);   // before N11_Create: the file of replacement (DXIL) shaders
 extern "C" unsigned long long N11_Draws();
@@ -921,6 +938,7 @@ static void TestSettings(bool first)
 }
 
 static bool RayViewReady();                       // pipeline and buffers exist
+static bool RayViewEmpty(const char* who);        // after RayViewBuild: no object in the scene, so no ray may be traced this frame; the list has been run and the pass is over
 static void RayViewBuild(const RayViewArgs& a);   // records this frame's acceleration structure builds on g.list
 static void RayViewBind(const RayViewArgs& a);    // pipeline state and root arguments for the draw
 static void AtlasService();                       // Direct3D 11: draws newly seen cut-out textures into the atlas (before the depth copy's signal)
@@ -1002,7 +1020,7 @@ static int DepthViewDraw(ID3D11Texture2D* depth, ID3D11Texture2D* backBuffer, in
     subq::Wait(g.queue.Get(), g.fence12.Get(), copied);
     if (mode == 4 && !RayViewReady()) return 0;
     g.allocator->Reset(); subq::BeforeReset(g.list.Get()); g.list->Reset(g.allocator.Get(), dv.pso.Get());
-    if (mode == 4) RayViewBuild(*ray);
+    if (mode == 4) { RayViewBuild(*ray); if (RayViewEmpty("shadow mask")) return apply ? 1 : 0; }   // (nothing in the scene: everything is lit, the light targets stay as they are)
     Transition(dv.depth12.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     Transition(dv.out12.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_RENDER_TARGET);
     if (mode == 4) AtlasUse(true);
@@ -3483,7 +3501,8 @@ static void RayViewBuild(const RayViewArgs& a)
     if (SceneCheckOn()) { SceneCheck(n); if (!n) ++g_scCount[3]; }   // hitch-s1b: F4RHI_SCENECHECK   // w3-tlas: [3]
     if (n) {
         D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS in = {}; in.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
-        in.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD; in.NumDescs = n; in.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+        in.Flags = EnvIs("F4RHI_TLASTRACE", "0") ? D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD : D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;   // F4RHI_TLASTRACE=0: as before
+        in.NumDescs = n; in.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
         in.InstanceDescs = scene.instanceBuffer->GetGPUVirtualAddress();
         D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info = {};
         rt.device->GetRaytracingAccelerationStructurePrebuildInfo(&in, &info);
@@ -3602,6 +3621,20 @@ static void RayViewBuild(const RayViewArgs& a)
         for (int i = 0; i < scene.accumulatorCount; ++i) Log("ray view: accumulator %p mode %u: %llu registrations", scene.accumulators[i].p, scene.accumulators[i].mode, scene.accumulators[i].count);
         scene.accumulatorCount = 0;
     }
+}
+
+// The scene is empty in the first frames after a loading screen: nothing has been drawn yet, and `scene.tlasAddress` is 0. A ray
+// traced against address 0 hits nothing on an NVIDIA card; a Radeon RX 9070 XT stops (0x887a0006, issues 14 and 17: the sun shafts,
+// the only pass that also traces where the sky is, on their first frame). So no pass traces then. What the scene build put into the
+// list is still run.
+static bool RayViewEmpty(const char* who)
+{
+    if (scene.tlasAddress) return false;
+    static int said = 0; if (said < 8) { ++said; Log("%s: nothing is in the ray tracing scene yet, no ray is traced in this frame (present %llu)", who, (unsigned long long)g_presentIndex); }
+    g_gpuTime.Resolve(g.list.Get()); HRESULT hr = g.list->Close(); if (FAILED(hr)) { Log("%s: list Close -> 0x%08lx", who, hr); return true; }
+    ID3D12CommandList* lists[] = { g.list.Get() }; subq::Execute(g.queue.Get(), 1, lists);
+    const UINT64 drawn = ++g.fenceValue; subq::Signal(g.queue.Get(), g.fence12.Get(), drawn); dv.lastSubmitted = drawn; g_gpuTime.Submitted(drawn);
+    return true;
 }
 
 static void RayViewBind(const RayViewArgs& a)
@@ -5275,7 +5308,7 @@ __declspec(dllexport) int __cdecl F4RHI_LocalLights(int stage, void* lights, int
         subq::Wait(g.queue.Get(), g.fence12.Get(), copied);
         memcpy(ll.lightsAt, rel, sizeof(float) * 4 * n);
         g.allocator->Reset(); subq::BeforeReset(g.list.Get()); g.list->Reset(g.allocator.Get(), ll.pso.Get());
-        RayViewBuild(ray);
+        RayViewBuild(ray); if (RayViewEmpty("local lights")) return 0;   // (the lights are drawn as the game draws them)
         Transition(dv.depth12.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         Transition(ll.mask12.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_RENDER_TARGET); AtlasUse(true);
         D3D12_VIEWPORT vp = { 0, 0, (float)dv.width, (float)dv.height, 0, 1 }; D3D12_RECT sc = { 0, 0, (LONG)RenderW(), (LONG)RenderH() };
@@ -5382,7 +5415,7 @@ static bool TracePass(ID3D11Texture2D* depth, const RayViewArgs& ray, ID3D12Pipe
     UINT64 copied = ++g.fenceValue; Signal11(copied); g.context11->Flush();
     subq::Wait(g.queue.Get(), g.fence12.Get(), copied);
     subq::BeforeReset(g.list.Get()); g.list->Reset(List12Allocator(), pso);   // (no wait for our previous list: RayViewBuild waits for last frame's when it builds)
-    RayViewBuild(ray);
+    RayViewBuild(ray); if (RayViewEmpty(gpuName)) return false;
     g_gpuTime.Begin(g.list.Get(), gpuName);
     Transition(dv.depth12.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     Transition(target12, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_RENDER_TARGET); AtlasUse(true);
@@ -7767,7 +7800,7 @@ static void RtSetConsole(const char* what)
         { "rsteady", &f.steady, nullptr, nullptr }, { "rsoft", &f.softGate, nullptr, nullptr }, { "rhist", nullptr, &f.history, nullptr }, { "rclamp", nullptr, nullptr, &f.clampK }, { "rsteps", nullptr, &f.atrous, nullptr },
         { "rluma", nullptr, nullptr, &f.clampLuma }, { "rblur", nullptr, nullptr, &f.blurPixels }, { "rlobe", nullptr, nullptr, &f.lobeBlur }, { "rsigma", nullptr, nullptr, &f.sigma }, { "rvirt", nullptr, nullptr, &f.virtualAlpha },
         { "ghist", nullptr, &q.history, nullptr }, { "gsteps", nullptr, &q.atrous, nullptr }, { "gclamp", nullptr, nullptr, &q.clampK }, { "gsigma", nullptr, nullptr, &q.sigma }, { "gmax", nullptr, &q.maxHistory, nullptr }, { "gnear", nullptr, &q.spatialCount, nullptr },
-        { "lhist", nullptr, &ls.history, nullptr }, { "lsteps", nullptr, &ls.atrous, nullptr }, { "lclamp", nullptr, nullptr, &p.lightsClamp }, { "lsigma", nullptr, nullptr, &p.lightsSigma }, { "lhalf", &ls.half, nullptr, nullptr }, { "lcalm", &p.lightsCalm, nullptr, nullptr }, { "gcalm", &q.calm, nullptr, nullptr } };
+        { "lhist", nullptr, &ls.history, nullptr }, { "lsteps", nullptr, &ls.atrous, nullptr }, { "lclamp", nullptr, nullptr, &p.lightsClamp }, { "lsigma", nullptr, nullptr, &p.lightsSigma }, { "lhalf", &ls.half, nullptr, nullptr }, { "lcalm", &p.lightsCalm, nullptr, nullptr }, { "gcalm", &q.calm, nullptr, nullptr }, { "scatter", &p.scatter, nullptr, nullptr }, { "gscatter", &q.scatter, nullptr, nullptr }, { "gispots", nullptr, nullptr, &p.giSpots } };
     for (const Item& i : items) if (!strcmp(i.name, n)) { const float was = i.b ? *i.b : i.u ? (float)*i.u : *i.f; if (i.b) *i.b = v != 0; else if (i.u) *i.u = (UINT)v; else *i.f = v; Log("console: rtset %s %g (was %g)", n, v, was); return; }
     Log("console: rtset: no setting '%s'", n);
 }
@@ -8141,7 +8174,7 @@ static void GgxStart(ID3D11Device** device, ID3D11DeviceContext** context)
     { static bool once = false; if (!once) { once = true; metal::Start(); } }
     if (device && *device && Ggx_Init([](const char* line) { Log("%s", line); })) {
         Ggx_Attach(*device, context ? *context : nullptr);
-        Ggx_Each([](unsigned long long original, const void* bytes, size_t size, int) { N11_PsoAlias(original, bytes, size); });   // the pipeline plan names the game's shaders (rhi/native/n11_plan.h)
+        Ggx_OnReplace(N11_PsoAlias);   // the pipeline plan names the game's shaders (rhi/native/n11_plan.h)
     }
 }
 
@@ -8403,6 +8436,7 @@ static LONG CALLBACK LogFault(EXCEPTION_POINTERS* e)
             const DWORD64* sp = (const DWORD64*)c->Rsp; char what[24];
             for (int i = 0; i < 16 && !BadRead(sp + i, 8); ++i) { snprintf(what, sizeof what, "[rsp+0x%x] ->", i * 8); dump(what, sp[i]); }
         }
+        LogDrain();   // (this may be the process's end)
     }
     return EXCEPTION_CONTINUE_SEARCH;
 }
@@ -8517,6 +8551,7 @@ void F4Rhi_Start()
         char docs[MAX_PATH] = ""; if (F4IsPlugin() && SHGetFolderPathA(nullptr, CSIDL_PERSONAL, nullptr, 0, docs) == S_OK && strlen(docs) < MAX_PATH - 60) {
             strcat_s(docs, "\\My Games\\Fallout4\\F4SE\\Afterglow.log"); FILE* other = _fsopen(docs, "w", _SH_DENYNO);
             if (other && g_log) { fprintf(other, "Afterglow was loaded. Its log: %s\n(With Mod Organizer 2 that file is in the \"overwrite\" folder.)\n", path); fclose(other); } else if (other) g_log = other; } }
+    g_logWake = CreateEventA(nullptr, FALSE, FALSE, nullptr); if (g_logWake) if (HANDLE t = CreateThread(nullptr, 0, LogWriter, nullptr, 0, nullptr)) { SetThreadPriority(t, THREAD_PRIORITY_BELOW_NORMAL); CloseHandle(t); g_logOwnThread = true; }
     // Release defaults (options\options.h, docs/port/release_defaults.md): with nothing set, the play configuration.
     // Before anything else reads a switch. g_frameTimeFlags was initialised from the environment before DllMain ran:
     // read again now that F4RHI_FRAMETIME may have been given its play value.
@@ -8539,9 +8574,12 @@ void PluginLog(const char* fmt, ...) { char t[1024]; va_list a; va_start(a, fmt)
 
 BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID)
 {
+    if (reason == DLL_PROCESS_DETACH && g_log) {   // the process ends, its other threads are gone: what the log's thread left is written here (if that thread went in the middle of a write, nothing can be done)
+        g_logOwnThread = false; if (TryEnterCriticalSection(&g_logWrite)) { LogDrain(); LeaveCriticalSection(&g_logWrite); } g_log = nullptr;
+    }
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(module);
-        InitializeCriticalSection(&g_logLock);
+        InitializeCriticalSection(&g_logLock); InitializeCriticalSection(&g_logWrite);
         if (!F4IsPlugin()) F4Rhi_Start();
     }
     return TRUE;

@@ -31,6 +31,10 @@ inline const Rule kRules[] = {
 // These replace the graphics device or the swap chain with their own, on a real Direct3D 11 device: there is no renderer of ours then.
 inline const char* const kDevice[] = { "Upscaling", "FrameGeneration", "HDRDisplay", "RenderDoc", "PathTracing" };
 
+// The shader list (rhi\native\n11_plan.h) names the game's own shaders. With Community Shaders' in their place about one combination in five came
+// from it (1.10.163, 0.6.0), so half a minute at the first start and up to 1.2 GB would be for nothing. F4RHI_PSOPLAN=1 prepares them all the same.
+inline void NoPlan() { if (!GetEnvironmentVariableA("F4RHI_PSOPLAN", nullptr, 0)) SetEnvironmentVariableA("F4RHI_PSOPLAN", "0"); }
+
 struct State { bool installed = false, shaders = true, device = false; char dll[MAX_PATH] = ""; char on[512] = ""; char held[512] = ""; };
 inline State& S() { static State s; return s; }
 
@@ -55,7 +59,7 @@ inline void Start(const char* folder)
     sprintf_s(s.dll, "%sFO4CommunityShaders.dll", folder); if (GetFileAttributesA(s.dll) == INVALID_FILE_ATTRIBUTES) return;
     s.installed = true;
     char path[MAX_PATH + 64]; sprintf_s(path, "%sFO4CommunityShaders\\FO4CommunityShaders.toml", folder);
-    HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr); if (f == INVALID_HANDLE_VALUE) return;   // (never started yet: every feature is off)
+    HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr); if (f == INVALID_HANDLE_VALUE) { NoPlan(); return; }   // (never started yet: every feature is off)
     const DWORD size = GetFileSize(f, nullptr); char* text = size && size < 4u << 20 ? (char*)malloc(size + 1) : nullptr; DWORD got = 0;
     if (text && !ReadFile(f, text, size, &got, nullptr)) got = 0; CloseHandle(f); if (!text) return; text[got] = 0;
     char feature[64] = "", section[64] = "";
@@ -69,6 +73,7 @@ inline void Start(const char* folder)
     free(text);
     if (s.device) { SetEnvironmentVariableA("F4RHI_MODE", "dx11"); return; }   // (StartDefaults then switches nothing on)
     if (!s.shaders) return;   // its features draw nothing: ours stay
+    NoPlan();
     char list[sizeof s.on + 2]; sprintf_s(list, "%s, ", s.on);
     for (const Rule& r : kRules) { char word[64]; sprintf_s(word, "%s, ", r.feature); const char* at = strstr(list, word); if (at && (at == list || at[-1] == ' ')) Hold(r.option, r.value); }
 }

@@ -34,6 +34,8 @@ def main(argv):
             continue
         pre = prefix.get(fn)
         if pre is None:
+            if any(f and f not in by_fnv for f in fn):   # a shader of the game's program (seen.tsv): no replacement, and not in the package
+                continue
             ss = [by_fnv[f] if f else None for f in fn]
             dxil = all(s.dxil is not None for s in ss if s is not None)
             h = cf.KeyHash()

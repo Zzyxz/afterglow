@@ -1,4 +1,4 @@
-// Native mode: pipelines compiled from a plan at the first launch (F4RHI_PSOPLAN=1, default off). docs/port/CHANGES.md 3.12; dev notes pso_precompile.md
+// Native mode: pipelines compiled from a plan at the first launch (on when a plan file is there; F4RHI_PSOPLAN=0: off). docs/port/CHANGES.md 3.12; dev notes pso_precompile.md
 //
 // A pipeline state the driver has not seen is compiled in the draw that first needs it (n11_cache.h). The cache file
 // only knows what an earlier run drew. The plan is the other side: a list, made outside the game by
@@ -8,7 +8,7 @@
 //
 // What happens with the switch on:
 //   - when the game has created no shader for two seconds (Device::PsoPlanKick, at a present) the plan file is read
-//     (f4rhi_pso_plan.bin beside the executable, or F4RHI_PSOPLAN_FILE). When it is missing, or was made for other
+//     (shader-list.bin in the plugin's folder, or F4RHI_PSOPLAN_FILE). When it is missing, or was made for other
 //     game data (the fingerprint in its header: names, sizes and times of the archives and plugins under Data), the
 //     command line in F4RHI_PSOPLAN_CMD is run first, if there is one, and the file read again;
 //   - every entry whose shaders are live is turned into the pipeline a draw would ask for (the replacement shaders when
@@ -157,27 +157,49 @@ struct PsoPlan {
         return true;
     }
 
+    // ---- a driver that crashes on an entry ---------------------------------------------------------------------------
+    // A compile inside a driver can end the whole process, and it would at every start. Each thread writes down which entry it is at, in a file that is mapped, so that it survives
+    // the process: <cache file>.plan.now. Entries found there at the next start were being compiled when the process
+    // died: they are left out from then on, and the rest goes on. After three such ends while the picture was held the plan
+    // stays off. A new driver starts the file again, as it does the store.
+    struct Now { char magic[8]; UINT64 driver; UINT32 ends, skips; UINT64 at[64], skip[512]; };
+    HANDLE nowFile = INVALID_HANDLE_VALUE, nowMap = nullptr; Now* now = nullptr; std::unordered_set<UINT64> skip;
+    static UINT64 NameOf(const unsigned char* entry, UINT32 size) { const UINT64 h = HashBytes(entry, size); return h ? h : 1; }
+    void CloseNow() { if (now) UnmapViewOfFile(now); if (nowMap) CloseHandle(nowMap); if (nowFile != INVALID_HANDLE_VALUE) CloseHandle(nowFile); now = nullptr; nowMap = nullptr; nowFile = INVALID_HANDLE_VALUE; skip.clear(); }
+    bool OpenNow()   // false: the plan is to stay off
+    {
+        CloseNow(); nowFile = CreateFileW((storePath + L".now").c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr); if (nowFile == INVALID_HANDLE_VALUE) return true;
+        nowMap = CreateFileMappingW(nowFile, nullptr, PAGE_READWRITE, 0, sizeof(Now), nullptr); now = nowMap ? (Now*)MapViewOfFile(nowMap, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Now)) : nullptr; if (!now) { CloseNow(); return true; }
+        const UINT64 driver = HashBytes(&header, sizeof header);
+        if (memcmp(now->magic, "F4PSNOW1", 8) || now->driver != driver) { memset(now, 0, sizeof *now); memcpy(now->magic, "F4PSNOW1", 8); now->driver = driver; }
+        UINT32 found = 0; for (UINT64& a : now->at) if (a) { if (now->skips < 512) now->skip[now->skips++] = a; a = 0; ++found; } if (now->skips > 512) now->skips = 512;
+        if (found) Log("native: pso plan: the last run ended while %u entries were being compiled: they are left out from now on (%u in all; %u such ends)", found, now->skips, now->ends);
+        for (UINT32 i = 0; i < now->skips; ++i) skip.insert(now->skip[i]);
+        if (now->ends >= 3) { Log("native: pso plan: three runs ended while the plan was compiled: it stays off (delete %ls.now to try again)", storePath.c_str()); return false; }
+        return true;
+    }
+
     // ---- lifetime ----------------------------------------------------------------------------------------------------
     // After the cache file was opened (the device's pipeline lock held). `cache` is only read here.
     void Open(const PipelineCache& cache, ID3D12Device* device, ID3D12RootSignature* graphics, ID3D12RootSignature* compute, bool dxil)
     {
         Stop(); char e[64]; on = false;
-        if (!(GetEnvironmentVariableA("F4RHI_PSOPLAN", e, sizeof e) && atoi(e) > 0)) return;
+        planPath = EnvW(L"F4RHI_PSOPLAN_FILE"); if (planPath.empty()) planPath = ExeDir() + L"shader-list.bin";
+        if (GetEnvironmentVariableA("F4RHI_PSOPLAN", e, sizeof e) ? atoi(e) <= 0 : GetFileAttributesW(planPath.c_str()) == INVALID_FILE_ATTRIBUTES) return;   // not set: on when the setup made a plan (rhi\setup\setup.ps1)
         if (!cache.active) { Log("native: pso plan: F4RHI_PSOPLAN is set but there is no pipeline cache file (F4RHI_PSOCACHE=0): off"); return; }
         d12 = device; roots[0] = graphics; roots[1] = compute; dxilOn = dxil; header = cache.header; storePath = cache.path + L".plan";
-        planPath = EnvW(L"F4RHI_PSOPLAN_FILE"); if (planPath.empty()) planPath = ExeDir() + L"f4rhi_pso_plan.bin";
         dataDir = EnvW(L"F4RHI_PSOPLAN_DATA"); if (dataDir.empty()) dataDir = ExeDir() + L"Data";
         command = EnvW(L"F4RHI_PSOPLAN_CMD");
         layerMask = GetEnvironmentVariableA("F4RHI_PSOPLAN_LAYERS", e, sizeof e) ? (UINT)atoi(e) : 7u; if (!layerMask) layerMask = 7;
-        holdOn = true; capS = 0; if (GetEnvironmentVariableA("F4RHI_PSOPLAN_HOLD", e, sizeof e)) { const double v = atof(e); if (v <= 0) holdOn = false; else if (v > 1) capS = v; }
+        holdOn = true; capS = 60; if (GetEnvironmentVariableA("F4RHI_PSOPLAN_HOLD", e, sizeof e)) { const double v = atof(e); if (v <= 0) holdOn = false; else capS = v > 1 ? v : 0; }   // 1: no limit
         SYSTEM_INFO si; GetSystemInfo(&si); threadsHold = si.dwNumberOfProcessors > 3 ? si.dwNumberOfProcessors - 2 : 1; threadsBack = si.dwNumberOfProcessors / 4 ? si.dwNumberOfProcessors / 4 : 1;
         if (GetEnvironmentVariableA("F4RHI_PSOPLAN_THREADS", e, sizeof e) && atoi(e) > 0) threadsHold = (UINT)atoi(e) > 64 ? 64 : (UINT)atoi(e);
         if (GetEnvironmentVariableA("F4RHI_PSOPLAN_BG", e, sizeof e) && atoi(e) > 0) threadsBack = (UINT)atoi(e) > 64 ? 64 : (UINT)atoi(e);
         if (threadsBack > threadsHold) threadsBack = threadsHold;
-        keep = GetEnvironmentVariableA("F4RHI_PSOPLAN_KEEP", e, sizeof e) && e[0] == '1';
+        keep = GetEnvironmentVariableA("F4RHI_PSOPLAN_KEEP", e, sizeof e) && e[0] == '1'; times = GetEnvironmentVariableA("F4RHI_PSOPLAN_TIMES", e, sizeof e) && e[0] == '1';
         sliceFrom = sliceCount = 0; sliceStep = 1; if (GetEnvironmentVariableA("F4RHI_PSOPLAN_SLICE", e, sizeof e)) { unsigned a = 0, b = 0, c = 1; sscanf_s(e, "%u,%u,%u", &a, &b, &c); sliceFrom = a; sliceCount = b; sliceStep = c ? c : 1; }   // measurements: entries from,count[,every]
         fileKeys.clear(); for (auto& r : cache.index) fileKeys.insert(r.first);
-        if (!OpenStore()) return;
+        if (!OpenStore()) return; if (!OpenNow()) { CloseNow(); CloseStore(); return; }
         missFile = CreateFileW((storePath + L".miss").c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         on = true; state = kIdle; planRead = false; firstRun = true; idsReady = false; background = !holdOn;
         Log("native: pso plan on (F4RHI_PSOPLAN): plan %ls, layers 0x%x, %u threads while the picture is held, %u behind the game; %s", planPath.c_str(), layerMask, threadsHold, threadsBack,
@@ -186,12 +208,12 @@ struct PsoPlan {
     void Stop()
     {
         stop = true; if (manager.joinable()) manager.join(); stop = false;
-        if (on) Summary("at its end"); keptLive.clear(); CloseStore(); on = false; state = kIdle; file.clear(); at.clear(); stateOf.clear(); live.clear(); idsReady = false; idFull.clear(); idLayout.clear(); idSet.clear(); idShader.clear();
+        if (on) Summary("at its end"); keptLive.clear(); CloseStore(); CloseNow(); on = false; { std::lock_guard<std::mutex> hold(readyLock); ready.clear(); } tried.clear(); state = kIdle; file.clear(); at.clear(); stateOf.clear(); live.clear(); idsReady = false; idFull.clear(); idLayout.clear(); idSet.clear(); idShader.clear();
     }
     void Summary(const char* when)
     {
-        Log("native: pso plan %s: %ld entries, %ld compiled this run (%.1f s of threads' time, %.1f MB stored), %ld the store or the cache file had, %ld with a shader the game has not created, %ld the driver refused; draws: %ld pipelines came from the store (%.0f ms creating them), misses: %ld planned but not there yet, %ld a state the plan lacks, %ld an input layout the plan lacks, %ld shaders the plan never puts together, %ld a shader the plan does not know, %ld before the plan was read",
-            when, total.load(), made.load(), threadUs.load() / 1e6, bytesStored.load() / 1048576.0, had.load(), notLive.load(), failed.load(), hits, hitMs, miss[0], miss[1], miss[2], miss[3], miss[4], miss[5]);
+        Log("native: pso plan %s: %ld entries, %ld compiled this run (%.1f s of threads' time, %.1f MB stored), %ld the store or the cache file had, %ld with a shader the game has not created, %ld the driver refused; draws: %ld pipelines came from the store (%.0f ms creating them), %ld were kept ready, misses: %ld planned but not there yet, %ld a state the plan lacks, %ld an input layout the plan lacks, %ld shaders the plan never puts together, %ld a shader the plan does not know, %ld before the plan was read",
+            when, total.load(), made.load(), threadUs.load() / 1e6, bytesStored.load() / 1048576.0, had.load(), notLive.load(), failed.load(), hits, hitMs, readyUsed, miss[0], miss[1], miss[2], miss[3], miss[4], miss[5]);
     }
     bool Holding() const { return on && holdOn && firstRun && state.load(std::memory_order_relaxed) == kRunning && !background.load(std::memory_order_relaxed); }
 
@@ -254,18 +276,85 @@ struct PsoPlan {
                     if (v && !differs) break; Ids(d, names, id); idFull.insert(id[0]); idLayout.insert(id[1]); idSet.insert(id[2]);
                 }
             }
-            idsReady = true;
-            Log("native: pso plan: %ls: %ld entries (%ld of layers switched off), made for game data %016llx%s; %zu sets of shaders, %zu with an input layout; %zu shaders live, %zu replaced by the lighting hook",
-                planPath.c_str(), total.load(), skipped, head.fingerprint, head.fingerprint == fingerprint ? "" : fingerprint ? ", which is NOT the data in place: the plan is used as it is (stale)" : " (no Data folder found to compare)", idSet.size(), idLayout.size(), live.size(), aliasNow.size());
+            idsReady = true; size_t swapped = 0; { std::unordered_set<UINT64> from; for (UINT32 o : at) { StoredPipeline s; memcpy(&s, file.data() + o + 8, sizeof s); for (int i = 0; i < 5; ++i) if (s.shader[i][0]) from.insert(s.shader[i][0]); } for (auto& a : aliasNow) swapped += from.count(a.first); }
+            Log("native: pso plan: %ls: %ld entries (%ld of layers switched off), made for game data %016llx%s; %zu sets of shaders, %zu with an input layout; %zu shaders live, %zu replaced by our own, %zu of those in the plan",
+                planPath.c_str(), total.load(), skipped, head.fingerprint, head.fingerprint == fingerprint ? "" : fingerprint ? ", which is NOT the data in place: the plan is used as it is (stale)" : " (no Data folder found to compare)", idSet.size(), idLayout.size(), live.size(), aliasNow.size(), swapped);
         } else { long again = 0; for (unsigned char& s : stateOf) if (s == 2) { s = 0; ++again; } notLive = 0; examined -= again; Log("native: pso plan: shaders were created since the last run: %ld entries looked at again", again); }
         next = 0; const long made0 = made.load(), failed0 = failed.load(); const ULONGLONG t0 = GetTickCount64(); double memory0[2], memory1[2]; MemoryNow(memory0);
+        if (now && Holding()) ++now->ends;   // taken back below: what stays is an end in between
         std::vector<std::thread> workers; for (UINT w = 0; w < threadsHold; ++w) workers.emplace_back([this, w] { Work(w); });
-        for (auto& t : workers) t.join();
+        for (auto& t : workers) t.join(); if (now) now->ends = 0;
         const double seconds = (GetTickCount64() - t0) / 1000.0;
         Log("native: pso plan: run %ld through in %.1f s%s: %ld pipelines compiled (%.1f a second; %.1f ms each on its thread), %ld refused by Direct3D 12 (%ld so far refused with the replacement shaders and then tried with the game's own), %ld left for want of a live shader; the store holds %zu, %.1f MB",
             runs.load(), seconds, stop ? " (stopped)" : "", made.load() - made0, seconds > 0 ? (made.load() - made0) / seconds : 0.0, made.load() > 0 ? threadUs.load() / 1000.0 / made.load() : 0.0, failed.load() - failed0, dxilRefused.load(), notLive.load(), slots.size(), dataEnd / 1048576.0);
         if (keep) { MemoryNow(memory1); Log("native: pso plan: F4RHI_PSOPLAN_KEEP: %zu pipelines kept alive: the process's committed memory went from %.0f to %.0f MB, its video memory from %.0f to %.0f MB", keptLive.size(), memory0[0], memory1[0], memory0[1], memory1[1]); }
+        if (times) SayTimes(); if (!stop) KeepSlow();
         state = kDone;
+    }
+    // F4RHI_PSOPLAN_TIMES=1, a measurement: every entry the store has is created from its stored form; how long by size.
+    struct Timed { UINT32 size; float ms; }; std::mutex timedLock; std::vector<Timed> timed; bool times = false;
+    void TimeStored(const UINT64 key[2], const StoredPipeline& s, D3D12_GRAPHICS_PIPELINE_STATE_DESC p, D3D12_COMPUTE_PIPELINE_STATE_DESC c, const LARGE_INTEGER& f)
+    {
+        std::vector<unsigned char> blob; if (!Take(key, blob)) return; ComPtr<ID3D12PipelineState> pso; LARGE_INTEGER t0, t1; p.CachedPSO.pCachedBlob = c.CachedPSO.pCachedBlob = blob.data(); p.CachedPSO.CachedBlobSizeInBytes = c.CachedPSO.CachedBlobSizeInBytes = blob.size();
+        QueryPerformanceCounter(&t0); const HRESULT hr = s.compute ? d12->CreateComputePipelineState(&c, IID_PPV_ARGS(&pso)) : d12->CreateGraphicsPipelineState(&p, IID_PPV_ARGS(&pso)); QueryPerformanceCounter(&t1); if (FAILED(hr)) return;
+        const float ms = (float)((t1.QuadPart - t0.QuadPart) * 1000.0 / f.QuadPart); std::lock_guard<std::mutex> hold(timedLock); timed.push_back({ (UINT32)blob.size(), ms }); if (keep) keptLive.push_back(pso);
+        if (ms > 4) Log("native: pso plan: slow from its stored form: %.1f ms, %.1f KB, key %016llx, vs %016llx ps %016llx hs %016llx ds %016llx", ms, blob.size() / 1024.0, key[0], s.shader[0][0], s.shader[1][0], s.shader[2][0], s.shader[3][0]);
+    }
+    void SayTimes()
+    {
+        static const UINT32 edge[] = { 0, 8, 16, 24, 32, 40, 48, 56, 64, 96, 4096 };
+        for (int i = 0; i + 1 < (int)(sizeof edge / sizeof edge[0]); ++i) {
+            std::vector<float> t; for (const Timed& x : timed) if (x.size >= edge[i] * 1024 && x.size < edge[i + 1] * 1024) t.push_back(x.ms); if (t.empty()) continue;
+            std::sort(t.begin(), t.end()); double sum = 0; for (float v : t) sum += v; Log("native: pso plan: from the stored form, %u to %u KB: %zu pipelines, %.2f ms on average, median %.2f, 95 %% %.2f, longest %.2f", edge[i], edge[i + 1], t.size(), sum / t.size(), t[t.size() / 2], t[t.size() * 95 / 100], t.back());
+        }
+        timed.clear();
+    }
+    // ---- kept ready --------------------------------------------------------------------------------------------------
+    // Some pipelines the driver compiles again although it is given its own stored form (NVIDIA 621.47: the water's
+    // pixel shaders, 11 to 17 ms each time; all others load in 0.3 to 0.6 ms). So each set of shaders is tried once with
+    // its stored form, and every entry of a set that took longer than kSlowMs is created here and held for its draw.
+    static constexpr float kSlowMs = 4; static constexpr size_t kReadyMost = 1500;
+    std::mutex readyLock; std::unordered_map<UINT64, std::pair<UINT64, ComPtr<ID3D12PipelineState>>> ready; std::unordered_set<UINT64> tried; std::atomic<long> readyMade{ 0 }; long readyUsed = 0;
+    ComPtr<ID3D12PipelineState> TakeReady(const UINT64 key[2])
+    {
+        ComPtr<ID3D12PipelineState> got; if (!on) return got; std::lock_guard<std::mutex> hold(readyLock); auto it = ready.find(key[0]); if (it == ready.end() || it->second.first != key[1]) return got;
+        got.Swap(it->second.second); ready.erase(it); ++readyUsed; return got;
+    }
+    // Entry i from its stored form; how long the driver took, in ms, or less than 0 (not in the store, or refused: the draw sorts that out).
+    float FromStore(size_t i, UINT64 key[2], ComPtr<ID3D12PipelineState>& pso)
+    {
+        UINT32 size; memcpy(&size, file.data() + at[i], 4); StoredPipeline s; D3D12_GRAPHICS_PIPELINE_STATE_DESC p; D3D12_INPUT_ELEMENT_DESC el[64]; StoredElement kept[64]; if (!Unpack(file.data() + at[i] + 8, size, s, p, el, kept) || s.compute) return -1;
+        const Live* ls[5] = {}; bool allDxil = dxilOn; for (int k = 0; k < 5; ++k) if (s.shader[k][0]) { ls[k] = Resolve(s.shader[k][0]); if (!ls[k]) return -1; if (!ls[k]->dxil) allDxil = false; }
+        for (int originals = allDxil ? 0 : 1; originals < 2; ++originals) {
+            D3D12_SHADER_BYTECODE code[5] = {}; for (int k = 0; k < 5; ++k) if (ls[k]) { code[k].pShaderBytecode = originals ? ls[k]->bytes : ls[k]->dxil; code[k].BytecodeLength = originals ? ls[k]->size : ls[k]->dxilSize; }
+            p.pRootSignature = roots[0]; p.VS = code[0]; p.PS = code[1]; p.HS = code[2]; p.DS = code[3]; p.GS = code[4]; StableKey(p, key); std::vector<unsigned char> blob; if (fileKeys.count(key[0])) return -1; if (!Take(key, blob)) continue;
+            p.CachedPSO.pCachedBlob = blob.data(); p.CachedPSO.CachedBlobSizeInBytes = blob.size(); LARGE_INTEGER t0, t1, f; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t0); const HRESULT hr = d12->CreateGraphicsPipelineState(&p, IID_PPV_ARGS(&pso)); QueryPerformanceCounter(&t1);
+            return FAILED(hr) ? -1 : (float)((t1.QuadPart - t0.QuadPart) * 1000.0 / f.QuadPart);
+        }
+        return -1;
+    }
+    template <class F> void OnThreads(size_t count, UINT most, F each)
+    {
+        std::atomic<size_t> take{ 0 }; std::vector<std::thread> t; UINT n = background.load() ? threadsBack : threadsHold; if (n > most) n = most;
+        for (UINT w = 0; w < n; ++w) t.emplace_back([&] { if (background.load()) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); for (size_t i; !stop.load(std::memory_order_relaxed) && (i = take++) < count;) each(i); });
+        for (auto& x : t) x.join();
+    }
+    void KeepSlow()
+    {
+        const ULONGLONG t0 = GetTickCount64(); double m0[2], m1[2]; MemoryNow(m0); std::unordered_map<UINT64, std::vector<UINT32>> sets; std::vector<UINT64> order;
+        for (size_t i = 0; i < at.size(); ++i) {
+            if (stateOf[i] != 1) continue; StoredPipeline s; memcpy(&s, file.data() + at[i] + 8, sizeof s); if (s.compute) continue; KeyHash h; for (int k = 0; k < 5; ++k) h.Add(s.shader[k][0]);
+            if (tried.count(h.a)) continue; auto& v = sets[h.a]; if (v.empty()) order.push_back(h.a); v.push_back((UINT32)i);
+        }
+        std::vector<float> took(order.size(), -1.0f); std::vector<UINT32> make;
+        auto one = [&](size_t n) { float best = -1; for (UINT32 i : sets[order[n]]) { UINT64 key[2]; ComPtr<ID3D12PipelineState> pso; best = FromStore(i, key, pso); if (best >= 0) break; } return best; };
+        OnThreads(order.size(), 64, [&](size_t n) { took[n] = one(n); });
+        // (with every core busy a quick one is sometimes slow as well: those over the mark are tried again, up to twice, two at a time)
+        for (int again = 0; again < 2; ++again) { std::vector<size_t> over; for (size_t n = 0; n < order.size(); ++n) if (took[n] > kSlowMs) over.push_back(n); OnThreads(over.size(), 2, [&](size_t k) { const float t = one(over[k]); if (t >= 0 && t < took[over[k]]) took[over[k]] = t; }); }
+        size_t slow = 0; float longest = 0; for (size_t n = 0; n < order.size(); ++n) { tried.insert(order[n]); if (took[n] <= kSlowMs) continue; ++slow; if (took[n] > longest) longest = took[n]; auto& v = sets[order[n]]; make.insert(make.end(), v.begin(), v.end()); }
+        size_t have; { std::lock_guard<std::mutex> hold(readyLock); have = ready.size(); } const size_t wanted = make.size(); if (make.size() + have > kReadyMost) make.resize(kReadyMost > have ? kReadyMost - have : 0);
+        const double tried_s = (GetTickCount64() - t0) / 1000.0; const long made0 = readyMade.load(); OnThreads(make.size(), 64, [&](size_t n) { UINT64 key[2]; ComPtr<ID3D12PipelineState> pso; if (FromStore(make[n], key, pso) < 0) return; ++readyMade; std::lock_guard<std::mutex> hold(readyLock); ready[key[0]] = { key[1], pso }; });
+        MemoryNow(m1); if (order.size()) Log("native: pso plan: %zu sets of shaders tried from their stored form: %zu took over %.0f ms (the longest %.0f), so their %zu pipelines are kept ready: %ld made; %.1f s to try, %.1f s in all, %.0f MB of memory", order.size(), slow, kSlowMs, longest, wanted, readyMade.load() - made0, tried_s, (GetTickCount64() - t0) / 1000.0, m1[0] - m0[0]);
     }
     const Live* Resolve(UINT64 name) const
     {
@@ -276,11 +365,13 @@ struct PsoPlan {
     {
         bool lowered = false; LARGE_INTEGER f; QueryPerformanceFrequency(&f);
         for (;;) {
+            if (now && w < 64) now->at[w] = 0;
             if (stop.load(std::memory_order_relaxed)) break;
-            if (background.load(std::memory_order_relaxed)) { if (w >= threadsBack) break; if (!lowered) { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); lowered = true; } }
+            if (background.load(std::memory_order_relaxed)) { if (now && now->ends) now->ends = 0; if (w >= threadsBack) break; if (!lowered) { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); lowered = true; } }
             const size_t i = next++; if (i >= at.size()) break; if (stateOf[i]) continue;
             UINT32 size; memcpy(&size, file.data() + at[i], 4); StoredPipeline s; D3D12_GRAPHICS_PIPELINE_STATE_DESC p; D3D12_INPUT_ELEMENT_DESC el[64]; StoredElement kept[64];
             if (!Unpack(file.data() + at[i] + 8, size, s, p, el, kept)) { stateOf[i] = 1; ++examined; ++failed; continue; }
+            const UINT64 name = NameOf(file.data() + at[i] + 8, size); if (skip.count(name)) { stateOf[i] = 1; ++examined; ++failed; continue; }
             const Live* ls[5] = {}; bool all = true, allDxil = dxilOn;
             for (int k = 0; k < 5 && all; ++k) if (s.shader[k][0]) { ls[k] = Resolve(s.shader[k][0]); if (!ls[k]) all = false; else if (!ls[k]->dxil) allDxil = false; }
             if (!all || !ls[0]) { stateOf[i] = 2; ++notLive; ++examined; continue; }
@@ -291,13 +382,14 @@ struct PsoPlan {
                 if (s.compute) { c.pRootSignature = roots[1]; c.CS = code[0]; StableKey(c, key); }
                 else { p.pRootSignature = roots[0]; p.VS = code[0]; p.PS = code[1]; p.HS = code[2]; p.DS = code[3]; p.GS = code[4]; StableKey(p, key); }
                 if (fileKeys.count(key[0]) || Has(key)) { known = true; break; }
+                if (now && w < 64) now->at[w] = name;
                 QueryPerformanceCounter(&t0);
                 hr = s.compute ? d12->CreateComputePipelineState(&c, IID_PPV_ARGS(&pso)) : d12->CreateGraphicsPipelineState(&p, IID_PPV_ARGS(&pso));
                 QueryPerformanceCounter(&t1); threadUs += (t1.QuadPart - t0.QuadPart) * 1000000 / f.QuadPart;
                 if (SUCCEEDED(hr) || IsLoss(hr)) break;
                 if (!originals) ++dxilRefused;
             }
-            if (known) { ++had; continue; }
+            if (known) { ++had; if (times) TimeStored(key, s, p, c, f); continue; }
             if (FAILED(hr)) {
                 if (failed++ < 24) Log("native: pso plan: an entry's pipeline -> 0x%08lx (%s; original hashes vs %016llx ps %016llx hs %016llx ds %016llx; %u elements, %u targets format %u, depth format %u)", hr, allDxil ? "with the replacement shaders and with the game's own" : "the game's own shaders", s.shader[0][0], s.shader[1][0], s.shader[2][0], s.shader[3][0], s.elements, s.targets, s.rtvFormats[0], s.dsvFormat);
                 if (IsLoss(hr)) { stop = true; break; } continue;
