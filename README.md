@@ -2,8 +2,12 @@
 
 <h1 align="center">Afterglow</h1>
 
+<p align="center"><b>Fallout 4 in the Modern Era</b></p>
+
 <p align="center">
-An ongoing modernisation of Fallout 4 (PC): ray-traced lighting, frame generation, low latency<br>and fixes for running at high frame rates.
+Neon signs reflect in puddles outside Goodneighbor. Clouds cast moving shadows over Sanctuary.<br>
+One F4SE plugin brings ray-traced lighting and volumetric clouds to Fallout 4 on PC,<br>
+with DLSS or FSR upscaling, frame generation and fixes for high frame rates.
 </p>
 
 <p align="center">
@@ -17,7 +21,7 @@ An ongoing modernisation of Fallout 4 (PC): ray-traced lighting, frame generatio
 <a href="https://www.nexusmods.com/fallout4/mods/113483"><img alt="Download on Nexus Mods" height="48" src="https://img.shields.io/badge/Download%20on-Nexus%20Mods-E6832B?style=for-the-badge&labelColor=1D1D21"></a>
 </p>
 
-<p align="center"><b>Version 0.6.0</b>: choose the download for your game version</p>
+<p align="center"><b>Afterglow 0.6.0</b> &nbsp;·&nbsp; Choose the file that matches your game version</p>
 
 <div align="center">
 
@@ -28,10 +32,11 @@ An ongoing modernisation of Fallout 4 (PC): ray-traced lighting, frame generatio
 
 </div>
 
-<p align="center"><a href="https://github.com/local-ai-demon/afterglow/releases/tag/v0.6.0">What is new in 0.6.0</a> &nbsp;·&nbsp; <a href="https://www.nexusmods.com/fallout4/mods/113483">Nexus Mods</a><br><sub>0.6.0 was tested on a Linux PC with an AMD card. DLSS was tested with 0.4.0 on Windows (RTX 3070 Ti).</sub></p>
+<p align="center"><a href="https://github.com/local-ai-demon/afterglow/releases/tag/v0.6.0">Release notes</a> &nbsp;·&nbsp; <a href="https://www.nexusmods.com/fallout4/mods/113483?tab=description">Nexus Mods</a></p>
 
 <p align="center">
-<a href="#side-by-side"><b>Comparison</b></a> &nbsp;·&nbsp;
+<a href="#side-by-side"><b>Screenshots</b></a> &nbsp;·&nbsp;
+<a href="#boston-walk"><b>Video</b></a> &nbsp;·&nbsp;
 <a href="#features"><b>Features</b></a> &nbsp;·&nbsp;
 <a href="#performance"><b>Performance</b></a> &nbsp;·&nbsp;
 <a href="#getting-started"><b>Getting started</b></a> &nbsp;·&nbsp;
@@ -39,11 +44,18 @@ An ongoing modernisation of Fallout 4 (PC): ray-traced lighting, frame generatio
 <a href="#credits"><b>Credits</b></a>
 </p>
 
+## Quick start
+
+1. Install the matching [Fallout 4 Script Extender](https://f4se.silverlock.org) and add the Afterglow ZIP to your mod manager.
+2. Launch your copy of Fallout 4 through `f4se_loader.exe`. The first run can stutter while shaders compile.
+3. Press **F10** to open Afterglow options. Each setting explains its effect and performance cost.
+
+Ray tracing needs a **DXR 1.1** graphics card (GeForce RTX, Radeon RX 6000 or newer, or Intel Arc).
+The [plugin](plugin/README.md) leaves `Fallout4.exe` untouched. To uninstall, remove Afterglow in your mod manager.
+
 > [!IMPORTANT]
-> **An F4SE plugin.** Afterglow no longer replaces `Fallout4.exe`: it is one plugin for the
-> [Fallout 4 Script Extender](https://f4se.silverlock.org), next to your other mods. [How that works](plugin/README.md)
->
-> There are no game files here, and you need your own copy of the game.
+> Testing for 0.6.0 so far covers one PC with an AMD card running Linux and Proton.
+> See [compatibility and testing](#compatibility-and-testing) for Windows, other graphics cards and other mods.
 
 > [!NOTE]
 > **Built on the work of others.** Afterglow continues
@@ -53,11 +65,58 @@ An ongoing modernisation of Fallout 4 (PC): ray-traced lighting, frame generatio
 
 ## Side by side
 
+**Vanilla on the left, Afterglow 0.6.0 on the right.** Each pair shows the same place, time of day and weather.
+The Afterglow shots use FSR Quality at 1440p. Use the [comparison sliders on Nexus Mods](https://www.nexusmods.com/fallout4/mods/113483?tab=images) to inspect the details.
+
+### Wet streets
+
+At Trinity, the sky and sunlit buildings appear in the puddles. Outside Goodneighbor, the neon sign reflects in the street.
+Raindrops ripple the surface as puddles fill, and the reflections fade as the ground dries.
+
+![Trinity after rain, with the buildings reflected in the road beside a wrecked car on the right](docs/images/0.6.0/trinity.jpg)
+
+![Goodneighbor at night, with the neon sign reflected in a puddle on the right](docs/images/0.6.0/goodneighbor.jpg)
+
+### Fire in the rain
+
+At Faneuil Hall, the flames light the haze above the wreckage and cast an orange reflection across the wet pavement.
+
+![Faneuil Hall in the rain, with firelight spreading through the air and across the street on the right](docs/images/0.6.0/faneuil.jpg)
+
+### Light and shadow
+
+In Concord, bounced light reveals the rust on a shaded truck. In Diamond City, the market awning casts a shadow across the boards.
+At Red Rocket, look for your own shadow at the bottom of the frame.
+
+![A red pickup behind sandbags in Concord, with more detail in the shaded door on the right](docs/images/0.6.0/concord.jpg)
+
+![Diamond City at night, with a deep shadow beneath the red awning at Power Noodles on the right](docs/images/0.6.0/diamondcity.jpg)
+
+![The road by Red Rocket, with long tree shadows and the player's shadow on the right](docs/images/0.6.0/redrocket.jpg)
+
+Nights and shaded areas can look darker than in vanilla. For brighter shade outdoors during the day, press **F10** and raise **Shade brightness**.
+
+### Clouds and water
+
+Three layers of clouds move with the weather. Waves break up the reflection of the pink sky on the lake.
+Across the river in Sanctuary, cloud shadows fall over the houses.
+
+![A lake framed by bare trees, with pink clouds reflected in rippling water on the right](docs/images/0.6.0/lake.jpg)
+
+![A wooden bridge over the river, with clouds and brighter water on the right](docs/images/0.6.0/river.jpg)
+
+![Sanctuary at sunset, with houses in shadow beneath a bank of clouds on the right](docs/images/0.6.0/sanctuary.jpg)
+
+### Boston walk
+
+This video and the measurements below come from an early build, before the updates to smoke, fire, explosions, water,
+skin and hair, and before wet streets and volumetric clouds.
+
 <p align="center"><a href="https://www.youtube.com/watch?v=wFfktHabR2Q"><img src="docs/images/comparison_preview.webp" alt="The same walk through Boston: vanilla on the left, Afterglow on the right" width="100%"></a></p>
 
 <p align="center"><b><a href="https://www.youtube.com/watch?v=wFfktHabR2Q">Watch the full video on YouTube</a></b><br><sub>In 4K at 60 fps. Vanilla on the left, Afterglow on the right. <a href="docs/images/afterglow_comparison.jpg">Still picture</a></sub></p>
 
-The same 70-second walk through Boston. Averages:
+The table shows average frame rates and latency over the same 70-second walk through Boston.
 
 | | FPS | FPS with frame generation | Latency |
 |---|---|---|---|
@@ -73,11 +132,13 @@ The same 70-second walk through Boston. Averages:
 Anti-Lag 2 here. Latency is the time from the start of a frame, when input is read, to the finished picture, without mouse and
 monitor: ray tracing and frame generation both add to it. The vanilla side also has the game speed and loading fixes, so that the
 two walks match. One run each, characters frozen, nothing recorded; the live numbers in the video
-come from these 4K runs. Measured before volumetric smoke was added.</sub>
+come from these 4K runs.</sub>
 
 ## Features
 
-What Afterglow adds so far:
+**Version 0.6.0** adds wet streets, volumetric clouds, ground fog, rainbows, first-person shadows, HDR10 and NVIDIA Reflex.
+This release also addresses endless loading on 1.11.240 and very low frame rates with frame generation.
+Both fixes still need confirmation from affected players. If either problem persists, [save your log](#troubleshooting) before restarting.
 
 | Area | What it does |
 |---|---|
@@ -104,20 +165,21 @@ What Afterglow adds so far:
 | **Script extender** | An F4SE plugin: the game's program file stays as it is, and other F4SE plugins load beside it. [With other mods](plugin/README.md#with-other-mods) |
 | **Card setup** | [`tools/get-gpu-files.sh`](tools/get-gpu-files.sh) finds the graphics card (Linux) and fetches the files its maker publishes for it. |
 
+<details>
+<summary><b>More screenshots of flames, puddles, evening light, water and smoke</b></summary>
+
 ![The same fires with the game's own flames (left) and Afterglow's (right)](docs/images/fire.jpg)
 <sub>The game's own flames on the left, Afterglow's on the right. The light they throw on the street is Afterglow's in both.</sub>
 
 ![A street after the rain: puddles mirror the sky and the houses](docs/images/0.6.0/puddles.jpg)
-
-![Faneuil Hall in the rain: vanilla on the left, Afterglow on the right](docs/images/0.6.0/faneuil.jpg)
-
-![Goodneighbor at night: vanilla on the left, Afterglow on the right](docs/images/0.6.0/goodneighbor.jpg)
 
 ![Sanctuary in the evening, with Afterglow's clouds](docs/images/0.6.0/evening.jpg)
 
 ![The same river: the game's own water (left) and Afterglow's (right)](docs/images/water.jpg)
 
 ![The same fire with flat smoke (left) and volumetric smoke (right), by day and at night](docs/images/smoke.jpg)
+
+</details>
 
 ### Roadmap
 
@@ -137,16 +199,18 @@ What Afterglow adds so far:
 - [x] Skin and hair
 - [ ] 4K textures
 
-Something wrong? [Where the log is and what it says](docs/port/troubleshooting.md).
+### Compatibility and testing
 
-> [!WARNING]
-> **Tested on two machines:** Radeon RX 7900 XTX, Linux with Proton; and GeForce RTX 3070 Ti Laptop, Windows 11,
-> where DLSS and Ray Reconstruction work. Not run on Intel cards yet.
-
-> [!NOTE]
-> The rest of this page comes from the base project; its frame rates were measured before Afterglow's changes.
+- **Afterglow 0.6.0** was tested on both supported game versions with a Radeon RX 7900 XTX under Linux with Proton.
+  Testing on Windows and on NVIDIA and Intel cards is still pending, including Reflex and HDR on Windows.
+  DLSS and Ray Reconstruction worked in **0.4.0** on a GeForce RTX 3070 Ti Laptop running Windows 11.
+- **[Fallout 4 Community Shaders 0.6.0](plugin/README.md#fallout-4-community-shaders)** takes priority for effects both mods provide.
+  **High FPS Physics Fix** handles game timing when installed. **[Addictol](plugin/README.md#with-other-mods)** also works alongside Afterglow.
+- **ENB and ReShade** are unlikely to work. Apart from Community Shaders, avoid combining Afterglow with another renderer, upscaler or frame generation mod.
 
 ## Performance
+
+The following benchmarks come from the base project and predate Afterglow's changes. For the early Afterglow results, see the [Boston walk](#boston-walk).
 
 ### Ray tracing off and on
 
@@ -335,8 +399,11 @@ configuration (native Direct3D 12, ray-traced shadows and lights, DLSS quality w
 
 ## Troubleshooting
 
-`Data\F4SE\Plugins\Afterglow\Afterglow.log` is written anew at every start. Its first lines say which mode, adapter and options
-are in effect, and every fallback says why in a sentence:
+**Copy `Data\F4SE\Plugins\Afterglow\Afterglow.log` before restarting the game.** Each launch overwrites it.
+Check the copy for personal folder paths before sharing it. Include your graphics card, operating system, game version
+and the log when [reporting a bug on Nexus Mods](https://www.nexusmods.com/fallout4/mods/113483?tab=bugs).
+
+The [troubleshooting guide](docs/port/troubleshooting.md) explains how to read the log. Its first lines show the active renderer, graphics card and settings.
 
 | Machine | What happens |
 |---|---|
@@ -347,10 +414,11 @@ are in effect, and every fallback says why in a sentence:
 | Another mod changes the same function | the log names the address: [with other mods](plugin/README.md#with-other-mods) |
 | No Direct3D 12 | one message box (shown once), then the original Direct3D 11 renderer; `native mode failed` in the log |
 | Direct3D 12 without DXR 1.1 | the game's own shadows and lights; the log says the ray view could not be made |
+| DLSS causes problems | Press **F10**, set **Upscaler** to **FSR**, then restart the game |
 | No DLSS (not an NVIDIA card, or the DLL missing) | FSR upscaling, `FSR ...` |
 | Neither DLSS nor FSR | full resolution with the game's own anti-aliasing; `DLSS: ...` |
 | No Ray Reconstruction DLL | DLSS Super Resolution with our own denoisers |
-| An HDR display | HDR10 output, when HDR is on in the system's display settings and *HDR output* is on in Afterglow's settings |
+| HDR on Windows | Enable HDR in Windows first, switch on **HDR output** in Afterglow, then restart the game |
 
 Only a person can check the Pip-Boy, VATS, the pause menu, scopes and workbenches; no test of ours sends input to the
 game. Section 5 of [`docs\port\CHANGES.md`](docs/port/CHANGES.md) lists what is known and open.
@@ -368,7 +436,11 @@ need an NVIDIA card; some need files made from your game data in `.local\`.
 - [momusdigital/f4_decomp](https://github.com/momusdigital/f4_decomp), by momusdigital and the contributors named in
   [`CREDITS.md`](CREDITS.md): the decompiled source.
 - StarMrGamer: the idea of one shared ray query for all rays of a shader (Fallout4-RT 1.3), used here in our own form.
-- The changes for AMD cards were written with Claude Code.
+- NVIDIA for DLSS and Reflex, AMD for FSR and Anti-Lag 2, and the F4SE team for the script extender.
+  Neither NVIDIA nor AMD sponsors or endorses Afterglow.
+
+Afterglow's own code was written with Claude Code (Claude Opus 5.6). The screenshots and video are game captures.
+The mod contains no AI-generated textures, voices or models.
 
 ## Licence
 
