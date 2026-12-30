@@ -192,3 +192,11 @@ colours do not depend on it. `F4RHI_AIR` and `F4RHI_FOG_FAR` keep their values a
 
 `f4rhi_pipelines.bin.dxil.rt` belongs to one package. When it is empty, `PipelineCache::Inherit` takes the descriptions and shaders
 (not the driver's blobs) from `f4rhi_pipelines.bin.dxil`, compiles them on the start's threads and stores them: 1,527 pipelines in 1.4 s.
+
+## Fixed after 0.4.0
+
+- **Streaks down the water.** Where a mirrored ray left the picture, the edge's own colour was drawn on, or the first free
+  place beside a tree: upright bands. Now a dozen places around, from the picture mirrored at its edge, are averaged.
+- **A straight seam between two tiles.** Some pieces of land were missing from the ray scene (the game gives them no depth
+  hint), so the water had no bed there: taller waves, no foam. All land in view is taken now (`F4RHI_RTLAND`; 0: as before,
+  2: also behind the camera, with which the market in Diamond City was the slower in three runs of three).

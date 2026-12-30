@@ -29,3 +29,11 @@ sorting the packed rays by direction (slower).
 
 `F4RHI_CONSOLE` takes two more commands. `rttune BITS` turns a choice the other way round within a run (512
 `F4RHI_GI_PACK`, 1024 `F4RHI_RTSKIPFLAT`) and starts a new window; `gputime NAME` logs the passes' times since then.
+
+## Solid things first (`F4RHI_RTSOLIDFIRST`)
+
+A sun ray stops at the first thing it meets, and which box it opens first is luck of the driver's top-level structure. In
+Diamond City's market the same view cost 9.9 or 13.2 ms from one start of the game to the next: in the dear case rays waded
+through cloth, fences and people before they reached the stadium wall. Where a ray is likely to be stopped (deep shadow in the last frame,
+or two shaded points in a row for sun shafts), solid things are now tried alone first, then the cut-outs. Each kind of
+instance has a mask bit of its own (`rtp::KindMask`). The dear case costs 11.8 ms now; the cheap one is unchanged.

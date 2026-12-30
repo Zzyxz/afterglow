@@ -74,7 +74,7 @@ static void Black()
 // F4RHI_Frame: every present, on the presenting thread.
 static void Frame()
 {
-    if (OnMainThread()) { Black(); return; }
+    hangwatch::Beat(OnMainThread()); if (OnMainThread()) { Black(); return; }
     if (!Limit()) return;
     const double now = NowMs(); if (now - s.pollMs.load() > 100) return;   // (the game is not asking: the load is still on, or this is not a load)
     Pump(12);

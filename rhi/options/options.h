@@ -120,14 +120,14 @@ inline const MenuPlace* MenuOrder(int* count)
 {
     static const MenuPlace k[] = {
         { "F4RHI_DLSS", "" }, { "F4RHI_UPSCALER", "F4RHI_DLSS" }, { "F4RHI_DLSS_RR", "F4RHI_DLSS" }, { "F4RHI_DLSS_RR_HUE", "F4RHI_DLSS_RR" }, { "F4RHI_DLSS_HDR", "F4RHI_DLSS" },
-        { "F4RHI_FG", "" }, { "F4RHI_LOWLATENCY", "" }, { "F4RHI_FPSCAP", "" }, { "F4RHI_COUNTER", "" },
+        { "F4RHI_FG", "" }, { "F4RHI_LOWLATENCY", "" }, { "F4RHI_FPSCAP", "" }, { "F4RHI_COUNTER", "" }, { "F4RHI_OPTIONS_KEY", "" },
         { "F4RHI_SHADOWS", "" }, { "F4RHI_SOFTSHADOWS", "F4RHI_SHADOWS" }, { "F4RHI_CASTER_RANGE", "F4RHI_SHADOWS" },
         { "F4RHI_GI", "" }, { "F4RHI_GI_SUNSCALE", "F4RHI_GI" }, { "F4RHI_GI_SHADE", "F4RHI_GI" }, { "F4RHI_GI_SKY", "F4RHI_GI" }, { "F4RHI_GLASS_LIGHT", "F4RHI_GI" }, { "F4RHI_GI_INDOORS", "F4RHI_GI" }, { "F4RHI_GI_COLOUR", "F4RHI_GI" },
         { "F4RHI_LIGHTSHADOWS", "" }, { "F4RHI_LIGHTFILL_SCALE", "F4RHI_LIGHTSHADOWS" }, { "F4RHI_PIPBOYLIGHT_MODE", "F4RHI_LIGHTSHADOWS" }, { "F4RHI_LIGHTSHADOWS_SHADE", "F4RHI_LIGHTSHADOWS" },
         { "F4RHI_AO", "" },
         { "F4RHI_SMOKE", "" }, { "F4RHI_FIRE", "" }, { "F4RHI_FIRE_LIGHT", "" }, { "F4RHI_GODRAYS", "" }, { "F4RHI_GODRAYS_SCALE", "F4RHI_GODRAYS" }, { "F4RHI_FOG_STYLE", "F4RHI_GODRAYS" }, { "F4RHI_AIR", "F4RHI_GODRAYS" }, { "F4RHI_AIR_WARM", "F4RHI_AIR" },
         { "F4RHI_FOV_FIRST", "" }, { "F4RHI_FOV_THIRD", "" }, { "F4RHI_FOV_HANDS", "" },
-        { "F4RHI_SKIN", "" }, { "F4RHI_HAIR", "" }, { "F4RHI_METAL", "" }, { "F4RHI_RTREFLECT", "" }, { "F4RHI_RTREFLECT_RAYS", "F4RHI_RTREFLECT" }, { "F4RHI_RTREFLECT_WATER", "" }, { "F4RHI_WAVES", "F4RHI_RTREFLECT_WATER" }, { "F4RHI_FOAM", "F4RHI_RTREFLECT_WATER" }, { "F4RHI_WATER_COLOUR", "F4RHI_RTREFLECT_WATER" }, { "F4RHI_MIRROR_MOTION", "" }, { "F4RHI_FOG_FAR", "" }, { "F4RHI_FOG_BRIGHT", "" }, { "F4RHI_GRASS_FAR", "" }, { "F4RHI_CONTACTSHADOWS", "" },
+        { "F4RHI_SKIN", "" }, { "F4RHI_HAIR", "" }, { "F4RHI_CHARLIGHT", "" }, { "F4RHI_METAL", "" }, { "F4RHI_RTREFLECT", "" }, { "F4RHI_RTREFLECT_RAYS", "F4RHI_RTREFLECT" }, { "F4RHI_RTREFLECT_WATER", "" }, { "F4RHI_WAVES", "F4RHI_RTREFLECT_WATER" }, { "F4RHI_FOAM", "F4RHI_RTREFLECT_WATER" }, { "F4RHI_WATER_COLOUR", "F4RHI_RTREFLECT_WATER" }, { "F4RHI_MIRROR_MOTION", "" }, { "F4RHI_FOG_FAR", "" }, { "F4RHI_FOG_BRIGHT", "" }, { "F4RHI_GRASS_FAR", "" }, { "F4RHI_CONTACTSHADOWS", "" },
         { "F4RHI_FAR_COLOUR", "" }, { "F4RHI_HDR", "" }, { "F4RHI_HDR_COLOUR", "F4RHI_HDR" },
         { "F4RHI_POSTSCALE", "" }, { "F4RHI_FLARESCALE", "" }, { "F4RHI_LOADSCALE", "" },   // repairs under a render scale: on in play, seldom touched
     };
@@ -152,6 +152,7 @@ struct Table
         F4OPT("F4RHI_METAL", "Metal surfaces", "Display", TOGGLE, RESTART, 0, 1, 1, "", "", "0", "Bare metal reflects like metal: stronger, in its own colour, with less of a flat body colour. The game's materials do not say what is metal; it is worked out from the material files. Needs GGX lighting."),
         F4OPT("F4RHI_SKIN", "Realistic skin", "Display", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "Light spreads under the skin: soft, reddish edges of shadows on faces, and ears and fingers that glow with the light behind them (with ray-traced shadows). Needs GGX lighting."),
         F4OPT("F4RHI_HAIR", "Realistic hair", "Display", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "Hair shines as strands do: a white and a coloured highlight across it, and a glow with the light behind it. Needs GGX lighting."),
+        F4OPT("F4RHI_CHARLIGHT", "Character light", "Materials", TOGGLE, LIVE, 0, 1, 1, "", "", "1", "The soft light without a source that the game puts on people and creatures so that they stand out. Off: they are lit by what is around them alone, darker in dark places."),
         F4OPT("F4RHI_SHADOWS", "Ray-traced sun shadows", "Ray tracing", TOGGLE, RESTART, 0, 1, 1, "", "", "0", "The sun's shadows traced with rays, in place of the game's shadow maps: right at every distance."),
         F4OPT("F4RHI_SOFTSHADOWS", "Soft sun shadows", "Ray tracing", TOGGLE, RESTART, 0, 1, 1, "", "", "0", "Sun shadows that grow softer with the distance from what casts them."),
         F4OPT("F4RHI_SUNCASCADES", "Sun cascade plan (advanced)", "Ray tracing", SLIDER, RESTART, 0, 95, 1, "", "", "0", "Which of the game's own sun shadow work is left out under ray-traced sun shadows (a bit mask; 95 in the play configuration)."),
@@ -172,7 +173,7 @@ struct Table
         F4OPT("F4RHI_LIGHTFILL_SCALE", "Fill-light level", "Ray tracing", SLIDER, LIVE, 0, 4, 0.05, "", "", "0.25", "Brightness of the game's invisible helper lights, which light rooms without a lamp to be seen. Lower is darker and truer."),
         F4OPT("F4RHI_RTTRANSMIT", "Light through thin surfaces", "Ray tracing", CHOICE, RESTART, 0, 0, 0, "0|1|2", "Off|Foliage|Foliage and sheets", "0", "Leaves and thin sheets let part of the light through."),
         F4OPT("F4RHI_RTREFLECT", "Reflections", "Ray tracing", CHOICE, RESTART, 0, 0, 0, "0|1|lite|metal", "Off|On|Lite|Metal", "0", "Ray-traced reflections. Lite: shiny cube-mapped surfaces only, one ray for 4 x 4 pixels, short rays. Metal: metal alone, whole parts of it, cleaned up by Ray Reconstruction (needs Metal surfaces)."),
-        F4OPT("F4RHI_RTREFLECT_RAYS", "Metal reflection rays", "Ray tracing", CHOICE, LIVE, 0, 0, 0, "1|2|4", "Every pixel|1 in 2|1 in 4", "1", "How many of metal's pixels get a reflection ray each frame. Every pixel is clean; fewer rays are a little faster and leave fine grain on bright metal. Needs Reflections: Metal and Ray Reconstruction."),
+        F4OPT("F4RHI_RTREFLECT_RAYS", "Reflection rays", "Ray tracing", CHOICE, LIVE, 0, 0, 0, "1|2|4", "Every pixel|1 in 2|1 in 4", "1", "How many of the shiny pixels get a reflection ray each frame. Every pixel is clean; fewer rays are faster and leave fine grain on bright metal. Needs Reflections (On or Metal) and Ray Reconstruction."),
         F4OPT("F4RHI_RTREFLECT_WATER", "Better water", "Ray tracing", CHOICE, RESTART, 0, 0, 0, "0|1", "Off|On", "0", "Ray-traced: water mirrors the shore, bridges, trees, the land behind and the sky. Waves, foam and depth colour need it. Works with every choice of Reflections."),
         F4OPT("F4RHI_GGX", "GGX lighting", "Ray tracing", CHOICE, RESTART, 0, 0, 0, "0|1|2", "Off|On|Comparison (numpad + steps through the sets)", "0", "Replacement light shaders with GGX highlights. 2 is a developer comparison mode and is not offered in menus."),
         F4OPT("F4RHI_CASTERS", "Shadow caster feed", "Ray tracing", TOGGLE, RESTART, 0, 1, 1, "", "", "0", "Objects outside the view still cast ray-traced shadows."),
@@ -215,6 +216,7 @@ struct Table
         F4OPT("F4RHI_PIPBOYSCALE", "Pip-Boy keeps the render scale", "Screens", CHOICE, LIVE, 0, 0, 0, "0|1|2", "Off|Pip-Boy|All such screens", "0", "The world behind the Pip-Boy stays at the size DLSS renders it, so the frame rate does not drop when it opens."),
         F4OPT("F4RHI_POSTSCALE", "Effects after DLSS at full size", "Screens", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "Effects drawn after DLSS (VATS and others) fill the whole screen."),
         F4OPT("F4RHI_FLARESCALE", "Sun glare follows the render scale", "Screens", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "The sun's glare stays hidden behind buildings while DLSS is on."),
+        F4OPT("F4RHI_OPTIONS_KEY", "Key for this window", "Display", CHOICE, LIVE, 0, 0, 0, "F10|F7|F9|F11|Home|End|Insert|none", "F10|F7|F9|F11|Home|End|Insert|None", "F10", "The key that opens this window while playing, for when another mod uses F10. None: only through Settings > Display > Afterglow options."),
         F4OPT("F4RHI_COUNTER", "Frame counter", "Display", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "Frames a second, the time of a frame and its curve over the last frames, in the top left corner of the picture."),
     }, count(0), lock(SRWLOCK_INIT), fileRead(false)
     {

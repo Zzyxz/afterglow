@@ -55,6 +55,7 @@ switched off again or the mod is removed.
 | Light Limit Fix | lamp shadows |
 | Vanilla PBR | GGX lighting, metal surfaces, reflections |
 | Dynamic Cubemaps | reflections |
+| Subsurface Scattering | realistic skin |
 | Water Effects, Unified Water | better water: reflections, waves, foam, depth |
 | Performance Overlay | the frame counter |
 | **Upscaling, Frame Generation, HDR Display, RenderDoc** | **the whole renderer** |

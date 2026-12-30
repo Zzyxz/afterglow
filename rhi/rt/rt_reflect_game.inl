@@ -80,7 +80,7 @@ static void ReflectRead()
     rfl.metal = s.metal = EnvIs("F4RHI_RTREFLECT", "metal");
     if (rfl.metal) { s.glossMin = 0.1f; s.glossFade = 0.25f; rfl.ratio = 4; s.rayLength = 4096.0f; s.maxDist = 8192.0f; s.missKeep = true; s.pick = true; s.wideMoments = true; s.shadedKeep = 0.5f; s.history = 64; if (ggx) { s.envGain = 0; s.envScaleWeight = true; }
         if (!EnvIs("F4RHI_METAL", "1")) Log("rt reflections: F4RHI_RTREFLECT=metal without F4RHI_METAL=1: no surface is marked, nothing will be traced"); }
-    rfl.rawRatio = rfl.metal ? 1 : rfl.ratio;   // under Ray Reconstruction: a ray for every pixel, no filter of our own. (One ray for 4 x 4 pixels, filtered, was handed over before: the model took
+    rfl.rawRatio = rfl.lite ? rfl.ratio : 1;   // (=1 as well since 0.5: its one ray for 2 x 2 pixels, handed over raw, was the "super grainy" of a player's report) under Ray Reconstruction: a ray for every pixel, no filter of our own. (One ray for 4 x 4 pixels, filtered, was handed over before: the model took
                                                 // what was left of the noise, soft spots four pixels wide, for detail of the surface and kept it: dots along every edge and groove, blinking.)
     const float glossDefault = s.glossMin, rayDefault = s.rayLength, gainDefault = s.envGain;
     if (GetEnvironmentVariableA("F4RHI_RTREFLECT_GLOSS", e, sizeof e)) s.glossMin = (float)atof(e); if (!(s.glossMin >= 0 && s.glossMin <= 1)) s.glossMin = glossDefault;
@@ -184,7 +184,7 @@ static UINT ReflectRays()
 {
     static UINT v = 0; static UINT64 at = 0; if (v && g_presentIndex - at < 15) return v;
     char e[16]; at = g_presentIndex; const int now = f4opt::Env("F4RHI_RTREFLECT_RAYS", e, sizeof e) ? atoi(e) : 1; const UINT n = now == 2 || now == 4 ? (UINT)now : 1u;
-    if (n != v) Log("rt reflections: metal gets a ray for %s (F4RHI_RTREFLECT_RAYS)", n == 1 ? "every pixel" : n == 2 ? "one pixel in 2" : "one pixel in 4"); return v = n;
+    if (n != v) Log("rt reflections: reflecting surfaces get a ray for %s under Ray Reconstruction (F4RHI_RTREFLECT_RAYS)", n == 1 ? "every pixel" : n == 2 ? "one pixel in 2" : "one pixel in 4"); return v = n;
 }
 static bool MirrorMotionOn();   // rt_water_game.inl
 static bool ReflectRun12(const rtp::Frame& frame, bool reset)
@@ -193,7 +193,7 @@ static bool ReflectRun12(const rtp::Frame& frame, bool reset)
     // Ray Reconstruction denoises the whole picture: the pass hands over its raw rays and how far they went (RrNative). Without it, the pass's own filter on its coarser grid.
     // (F4RHI_RTREFLECT_RRRAW and _RES are read again here, so that one launch can show the arrangements after each other: tests)
     { char e[8]; if (GetEnvironmentVariableA("F4RHI_RTREFLECT_RRRAW", e, sizeof e)) rfl.rrRaw = e[0] != '0'; if (GetEnvironmentVariableA("F4RHI_RTREFLECT_RES", e, sizeof e) && (e[0] == '1' || e[0] == '2' || e[0] == '4')) rfl.ratio = rfl.rawRatio = e[0] - '0';
-      const UINT rays = rfl.metal ? ReflectRays() : 1u; rfl.pass.settings.sparse = rays;
+      const UINT rays = rfl.lite ? 1u : ReflectRays(); rfl.pass.settings.sparse = rays;
       rfl.pass.settings.limit = GetEnvironmentVariableA("F4RHI_RTREFLECT_LIMIT", e, sizeof e) ? (float)atof(e) : rays == 4 ? 2.0f : 0.0f; }
     const bool raw = rfl.rrRaw && RrActive(); const UINT ratio = raw ? rfl.rawRatio : rfl.ratio;
     if (rfl.width != dv.width || rfl.height != dv.height || rfl.madeRaw != raw || rfl.madeRatio != ratio) {

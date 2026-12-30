@@ -714,3 +714,10 @@ Not done: textures at the rendered size in place of the output's (about a third 
 
 **Not run yet on this state:** `rt_test`, `refl_test`, `rr_test` and `lights_test` since the raw rays, `_RAYS` and the limit were added. Run
 since: options, metal rules, composite, GGX (all passed, before 1 in 4 became the default). A check of the three ray counts (same light on average, a distance for every reflecting pixel) is written and not built.
+
+## 10. A ray for every pixel with `F4RHI_RTREFLECT=1` too
+
+Under Ray Reconstruction `=1` handed over one raw ray for 2 x 2 pixels, the arrangement section 9 had already found to
+leave white dots; a player called it "super grainy". It now traces every pixel, and "Reflection rays"
+(`F4RHI_RTREFLECT_RAYS`) works with it. Not yet seen on an NVIDIA card. Without Ray Reconstruction the pass filters itself: flicker
+of a still picture 1.04 with reflections against 1.08 without (street), 0.11 against 0.09 (Third Rail).

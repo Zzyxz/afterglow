@@ -2210,6 +2210,7 @@ static bool WaterWanted() { static const bool v = EnvIs("F4RHI_RTREFLECT_WATER",
 struct WaterMesh { std::vector<float> tris; float xf[16] = {}; UINT64 seenAt = 0; const void* shape = nullptr; UINT vertices = 0, triangles = 0; };
 static std::mutex g_waterLock; static std::unordered_map<const void*, WaterMesh> g_water;   // by geometry
 static std::atomic<long> g_waterSeen{ 0 }, g_waterRefused{ 0 };
+static int LandIn() { static const int v = EnvIs("F4RHI_RTLAND", "0") ? 0 : EnvIs("F4RHI_RTLAND", "2") ? 2 : 1; return v; }   // F4RHI_RTLAND=0: land as the game marks it (SceneGeometry); 1: all land in view; 2: all round the camera as well
 static void WaterSeen(const void* geometry, GeomRead r)
 {
     ++g_waterSeen;
@@ -2303,6 +2304,9 @@ static void SceneGeometry(const void* accumulator, const void* geometry, const v
     if (r.flags & (3ull << 33)) {
         if (LodCensusOn()) { const int v = shadowView ? 1 : 0, k = (r.flags >> 33 & 1) ? 0 : 1; g_lodSeen[v][k].fetch_add(1, std::memory_order_relaxed); g_lodSeenTris[v][k].fetch_add(r.triangles < 4000000 ? r.triangles : 0, std::memory_order_relaxed); if (r.flags >> 9 & 1) g_lodSeenCast[v].fetch_add(1, std::memory_order_relaxed); }   // counted only: refused as before
         ++scene.skipped[SKIP_LOD]; return; }
+    // The loaded cells' land (flag 14, a landscape's many textures): always solid. The game marks only some of its pieces with the depth hint (none of
+    // those with flag 46), and the others were left out of the structure: no bounce, no shadow, no lake bed there, and a line in the water at the cell's edge.
+    if (LandIn() && r.flags >> 14 & 1) hints |= 1u << 25;
     t_touch.vtable = r.vtable; t_touch.main = !shadowView; t_touch.radius = r.bound[3]; t_touch.type = r.type; t_touch.flags = r.flags; t_touch.tile = 0; t_touch.alphaRef = 0; t_touch.glass = false;
     t_touch.color = t_touch.glow = 0; t_touch.emissive[0] = t_touch.emissive[1] = t_touch.emissive[2] = 0;
     t_touch.backLight = RtTransmit() ? ReadBackLight(static_cast<const char*>(geometry)) : 0;
@@ -3626,7 +3630,7 @@ static bool Invert4(const double* m, double* out)   // Gauss-Jordan, row-major 4
 // space, as world = M * clip with M in row-major order. Whether the game's matrix is meant for row or column vectors is
 // decided here: the right reading sends the middle of the screen along the game's own view direction.
 // Returns 0 when neither reading does, else 1 (as stored) or 2 (transposed), with the agreement in *match.
-static int ClipToWorld(const float* viewProj, const float* viewDir, float* out, double* match)
+static int ClipToWorld(const float* viewProj, const float* viewDir, float* out, double* match, bool only = false)   // only: whether either reading fits, nothing kept or said
 {
     // The reading is a property of the game, not of the frame: once one frame has told the two apart (one reading agrees,
     // the other does not) it is kept. Asked every frame, a camera along a world axis (facing 0, 90, 180 or 270 with pitch 0)
@@ -3652,6 +3656,7 @@ static int ClipToWorld(const float* viewProj, const float* viewDir, float* out, 
         dots[reading] = dot; for (int i = 0; i < 16; ++i) outs[reading][i] = (float)inv[i];
         if (dot > bestDot) { bestDot = dot; best = reading; for (int i = 0; i < 16; ++i) out[i] = (float)inv[i]; }
     }
+    if (only) return best;
     { int k = known.load(std::memory_order_relaxed);
       if (!k && best && dots[3 - best] < 0.9) { known = k = best; Log("camera: the game's view-projection matrix is read %s from now on (agreement %.5f against %.5f for the other reading)", best == 1 ? "as stored" : "transposed", dots[best], dots[3 - best]); }
       // (a game whose first pictures all look along a world axis - "coc" sets the player down facing exactly north - has not told
@@ -3985,34 +3990,80 @@ struct CameraPick { int count, picked; bool jitter[16]; const void* reference[16
 static const struct { size_t matrix, posAdjust; const char* name; } kCameraSources[4] = {
     { 0xd0, 0x210, "viewProjMat + PosAdjust" }, { 0x110, 0x210, "viewProjUnjittered + PosAdjust" },
     { 0x150, 0x21c, "currentViewProjUnjittered + CurrentPosAdjust" }, { 0x190, 0x228, "previousViewProjUnjittered + PreviousPosAdjust" } };
-static bool ReadCameraCache(CameraRead* o, CameraPick* pick)
+// Which entry is the world's. The game never takes an entry out of the cache: every camera that ever drew (a scope, the local map, the Pip-Boy)
+// stays with the last view it had. The rule was the last fitting entry, so after a weapon's scope or another cell had added one, a dead camera was
+// taken: its matrix fitted no view and every traced pass stopped for the rest of the run (a player's log, 2026-12-29: "camera entry 5 of 7"),
+// or, worse, it fitted an old one. Now an entry must also be in use: under the upscaler or the game's own anti-aliasing the jittered matrix is
+// another in every frame. Of those in use the one taken last stays; where none changes (a still frame without jitter) that one too, if it fits.
+struct CameraSeen { const void* reference; float viewProj[16], viewDir[4], posAdjust[3]; bool twin, placed; };
+struct CameraTrack { const void* reference; float viewProj[16]; UINT64 changedAt; };
+static SRWLOCK g_cameraLock = SRWLOCK_INIT; static CameraTrack g_cameraTrack[64]; static UINT g_cameraTracks = 0; static const void* g_cameraLast = nullptr;
+static int CameraChoose(const CameraSeen* seen, const int* index, UINT n, int count)
+{
+    static long long said = 0; const UINT64 now = g_presentIndex + 1; int rank[64]; int best = -1; const char* why = "";
+    AcquireSRWLockExclusive(&g_cameraLock);
+    for (UINT i = 0; i < n; ++i) {
+        UINT t = 0; while (t < g_cameraTracks && g_cameraTrack[t].reference != seen[i].reference) ++t;
+        if (t == g_cameraTracks) { if (t == 64) { g_cameraTracks = t = 0; } g_cameraTrack[t] = { seen[i].reference, {}, now }; memcpy(g_cameraTrack[t].viewProj, seen[i].viewProj, 64); ++g_cameraTracks; }
+        CameraTrack& k = g_cameraTrack[t]; if (memcmp(k.viewProj, seen[i].viewProj, 64)) { memcpy(k.viewProj, seen[i].viewProj, 64); k.changedAt = now; }
+        const bool live = now - k.changedAt <= 8;   // (a few presents: the pictures of a loading screen, frames that draw no world)
+        rank[i] = (live ? 8 : 0) + (seen[i].reference == g_cameraLast ? 4 : 0) + (seen[i].twin && seen[i].placed ? 2 : 0) + (seen[i].twin != seen[i].placed ? 1 : 0);
+        if (!seen[i].placed && !seen[i].twin) rank[i] = -1;
+    }
+    for (UINT tried = 0; tried < n; ++tried) {   // from the best rank down (the later of two), the first that gives a view
+        int at = -1; for (UINT i = 0; i < n; ++i) if (rank[i] >= 0 && (at < 0 || rank[i] >= rank[at])) at = (int)i; if (at < 0) break;
+        float out[16]; if (ClipToWorld(seen[at].viewProj, seen[at].viewDir, out, nullptr, true)) { best = at; break; } rank[at] = -1; why = " (others gave no view)";
+    }
+    const bool changed = best >= 0 && seen[best].reference != g_cameraLast; if (changed) g_cameraLast = seen[best].reference;
+    ReleaseSRWLockExclusive(&g_cameraLock);
+    if (changed && said++ < 40) Log("camera: the world's is entry %d of %d in the game's cache%s", index[best], count, why);
+    if (best < 0) { static int none = 0; if (none++ < 3) for (UINT i = 0; i < n; ++i) Log("camera: none fits; entry %d of %d: twin %d, placed %d (%.0f %.0f %.0f), looking %.3f %.3f %.3f", index[i], count, (int)seen[i].twin, (int)seen[i].placed, seen[i].posAdjust[0], seen[i].posAdjust[1], seen[i].posAdjust[2], seen[i].viewDir[0], seen[i].viewDir[1], seen[i].viewDir[2]); }
+    return best < 0 ? -1 : index[best];
+}
+static UINT CameraList(CameraPick* pick, CameraSeen* seen, int* index)   // the jittered entries; ~0u: the cache cannot be read
 {
     __try {
         const char* state = reinterpret_cast<const char*>(GetModuleHandleA(nullptr)) + RVA(0x6541ef0);
-        const char* data = *(const char* const*)(state + 0x140); UINT count = *(const UINT*)(state + 0x150);
-        pick->count = (int)count; pick->picked = -1;
-        if (!data || count > 64) return false;
-        // Seen in game: the cache holds the interface camera (PosAdjust 0, with and without jitter), the first-person
-        // camera (jitter only) and the world camera (with and without jitter). The world camera is the jittered entry
-        // that has an unjittered twin for the same NiCamera; of those, one with a non-zero PosAdjust wins.
-        int fallback = -1, twin = -1;
+        const char* data = *(const char* const*)(state + 0x140); UINT count = *(const UINT*)(state + 0x150), n = 0;
+        pick->count = (int)count; pick->picked = -1; if (!data || count > 4096) return ~0u;
         for (UINT i = 0; i < count; ++i) {
-            const char* e = data + (size_t)i * 0x250; const float* pa = (const float*)(e + 0x210); bool jitter = *(const bool*)(e + 0x240);
-            const void* reference = *(void* const*)(e + 0x238); bool placed = pa[0] != 0 || pa[1] != 0 || pa[2] != 0;
+            const char* e = data + (size_t)i * 0x250; const float* pa = (const float*)(e + 0x210); const bool jitter = *(const bool*)(e + 0x240); const void* reference = *(void* const*)(e + 0x238);
             if (i < 16) { pick->jitter[i] = jitter; pick->reference[i] = reference; memcpy(pick->posAdjust[i], pa, 12); memcpy(pick->viewDir[i], e + 0x40, 12); }
             if (!jitter) continue;
-            bool hasTwin = false;
-            for (UINT k = 0; k < count && !hasTwin; ++k) { const char* o2 = data + (size_t)k * 0x250; hasTwin = k != i && *(void* const*)(o2 + 0x238) == reference && !*(const bool*)(o2 + 0x240); }
-            if (hasTwin && placed) pick->picked = (int)i;
-            else if (hasTwin && twin < 0) twin = (int)i;
-            else if (placed) fallback = (int)i;
+            if (n == 64) { memmove(seen, seen + 1, 63 * sizeof *seen); memmove(index, index + 1, 63 * sizeof *index); n = 63; }   // (the latest 64)
+            CameraSeen& c = seen[n]; index[n++] = (int)i; c.reference = reference; memcpy(c.viewProj, e + 0xd0, 64); memcpy(c.viewDir, e + 0x40, 16); memcpy(c.posAdjust, pa, 12);
+            c.placed = pa[0] != 0 || pa[1] != 0 || pa[2] != 0; c.twin = false;
+            for (UINT k = 0; k < count && !c.twin; ++k) { const char* o2 = data + (size_t)k * 0x250; c.twin = k != i && *(void* const*)(o2 + 0x238) == reference && !*(const bool*)(o2 + 0x240); }
         }
-        if (pick->picked < 0) pick->picked = twin >= 0 && fallback < 0 ? twin : fallback;
-        if (pick->picked < 0) return false;
-        const char* e = data + (size_t)pick->picked * 0x250;
+        return n;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return ~0u; }
+}
+static void BigOnes();
+static void DeadCamera(int kind)   // 1: a view that fits nothing, 2: the world's view as it is now, left standing
+{
+    __try {
+        char* state = reinterpret_cast<char*>(GetModuleHandleA(nullptr)) + RVA(0x6541ef0); char* data = *(char**)(state + 0x140); UINT* count = (UINT*)(state + 0x150); const UINT room = *(const UINT*)(state + 0x148);
+        int from = -1; for (UINT i = 0; i < *count; ++i) if (*(void**)(data + i * 0x250 + 0x238) == g_cameraLast) from = (int)i;
+        if (from < 0 || *count + 2 > room) { Log("deadcam: no room (%u of %u) or no camera", *count, room); return; }
+        for (int j = 0; j < 2; ++j) { char* e = data + (size_t)*count * 0x250; memcpy(e, data + (size_t)from * 0x250, 0x250); *(UINT64*)(e + 0x238) = 0x1000 + kind; *(bool*)(e + 0x240) = j == 0; if (kind == 1) memset(e + 0xd0, 0, 0x140); ++*count; }
+        Log("deadcam: kind %d put at the end, %u entries now", kind, *count);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { Log("deadcam: failed"); }
+}
+static bool CameraEntry(int entry, CameraRead* o)
+{
+    __try {
+        const char* e = *(const char* const*)(reinterpret_cast<const char*>(GetModuleHandleA(nullptr)) + RVA(0x6541ef0) + 0x140) + (size_t)entry * 0x250;
         memcpy(o->viewProj, e + kCameraSources[g_cameraSource].matrix, 64); memcpy(o->viewDir, e + 0x40, 16); memcpy(o->posAdjust, e + kCameraSources[g_cameraSource].posAdjust, 12); o->posAdjust[3] = 0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+// Seen in game: the cache holds the interface camera (PosAdjust 0, with and without jitter), the first-person
+// camera (jitter only) and the world camera (with and without jitter). The world camera is a jittered entry
+// that has an unjittered twin for the same NiCamera; of those, one with a non-zero PosAdjust wins.
+static bool ReadCameraCache(CameraRead* o, CameraPick* pick)
+{
+    static thread_local CameraSeen seen[64]; int index[64]; const UINT n = CameraList(pick, seen, index); if (n == ~0u || !n) return false;
+    pick->picked = CameraChoose(seen, index, n, pick->count); return pick->picked >= 0 && CameraEntry(pick->picked, o);
 }
 // w3-tlas: F4RHI_SCENECHECK, at the sun's mask: what the pass is handed this frame against the last (g_scCount[4..7]).
 static void SceneCheckInputs(const CameraPick& pick, const CameraRead& cam, const void* renderTargetManager)
@@ -4205,6 +4256,8 @@ extern "C++" { namespace meter { static bool Console(const char* c); } namespace
 extern "C++" {   // hitch
 #include "hitch/hitch_report.inl"   // hitch: the "hitch:" log lines (F4RHI_HITCH)
 namespace hitchrep { size_t ScenePending() { return scenejobs::g_waiting + (scenejobs::PrepOn() ? scenejobs::PrepWaiting() : 0); } }
+#include <shlobj.h>
+#include "hitch/hang_watch.inl"
 #include "hitch/load_hold.inl"      // hitch: F4RHI_LOADHOLD, F4RHI_LoadReady
 #include "hitch/hitch_test.inl"     // hitch: F4RHI_HitchTest, for rhi\hitch\test
 #include "hitch/game_load.inl"      // the game's own loading: F4RHI_GAME_TEXPACE, F4RHI_GAME_TEXSWAPS, F4RHI_GAME_LOADPOLL
@@ -4477,6 +4530,8 @@ __declspec(dllexport) void __stdcall F4RHI_Frame(void* rendererData, void* rende
                 else if (!strncmp(c, "profile ", 8)) { char* sp = strrchr(c, ' '); double secs = sp > c + 8 ? atof(sp + 1) : 10; if (sp > c + 8) *sp = 0; strncpy_s(prof::label, c + 8, _TRUNCATE); prof::ask = 1; profUntil = now + secs * 1000; holdUntil = profUntil; }
                 else if (!strncmp(c, "geo ", 4)) { g_geoHold = atoi(c + 4) == 0; Log("console: draw packets %s", g_geoHold ? "refused from here on" : "taken again"); }
                 else if (!strncmp(c, "split ", 6)) { g_geoSplit = atoi(c + 6); Log("console: draw packets split after %d textures or views", g_geoSplit); }
+                else if (!strcmp(c, "bigones")) BigOnes();   // (a test: the large shapes around the camera, and whether the ray scene has them)
+                else if (!strncmp(c, "deadcam ", 8)) DeadCamera(atoi(c + 8));   // (a test: entries of cameras that no longer draw, as a weapon's scope leaves them in the game's cache)
                 else if (!strncmp(c, "rttune ", 7)) { g_rtTune = (UINT)strtoul(c + 7, nullptr, 0); g_gpuTime.Clear(); g_gpuWindow = g_presentIndex; }
                 else if (!strncmp(c, "rtset ", 6)) RtSetConsole(c + 6);
                 else if (!strncmp(c, "gputime ", 8)) { char t[1200]; double total = 0; const long frames = (long)(g_presentIndex - g_gpuWindow); g_gpuTime.Report(t, sizeof t, frames, &total); Log("gputime %s: rttune 0x%x, %ld frames, total %.3f (%s)", c + 8, g_rtTune, frames, total, t); g_gpuWindow = 0; }
@@ -4997,7 +5052,7 @@ __declspec(dllexport) int __cdecl F4RHI_SunShadows(int stage, void* rendererData
     CameraRead cam = {}; CameraPick pick = {};
     bool ok = ds < 13 && a < 101 && rd->depthStencilTargets[ds].texture && rd->renderTargets[a].rtView && ReadCameraCache(&cam, &pick) &&
               ClipToWorld(cam.viewProj, cam.viewDir, ray.clipToWorld, nullptr) && ReadSun(ray.toSun);
-    if (!ok) { if (said < 3) { ++said; Log("shadow mask: not applied (depth slot %u, light target slot %u, camera entry %d of %d)", ds, a, pick.picked, pick.count); } return 0; }
+    if (!ok) { if (said < 3) { ++said; float sun[3]; Log("shadow mask: not applied (depth slot %u, light target slot %u, camera entry %d of %d, sun %d)", ds, a, pick.picked, pick.count, (int)ReadSun(sun)); } return 0; }
     if (SceneCheckOn()) SceneCheckInputs(pick, cam, renderTargetManager);   // w3-tlas
     memcpy(ray.posAdjust, cam.posAdjust, sizeof ray.posAdjust); memcpy(g_cameraPos, cam.posAdjust, sizeof g_cameraPos);
     ApplyTargets t = {}; t.rtv[0] = rd->renderTargets[a].rtView; t.count = 1;
@@ -7475,7 +7530,7 @@ static bool FgShotCopy(int k, ID3D12Resource* from, D3D12_RESOURCE_STATES state)
 }
 static void FgShotSave()
 {
-    ComPtr<ID3D12Fence> f; if (FAILED(g.device12->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&f)))) return; subq::Signal(g.queue.Get(), f.Get(), 1); while (f->GetCompletedValue() < 1) Sleep(1);
+    ComPtr<ID3D12Fence> f; if (FAILED(g.device12->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&f)))) return; subq::Signal(g.queue.Get(), f.Get(), 1); { const UINT64 from = GetTickCount64(); while (f->GetCompletedValue() < 1) { if (GetTickCount64() - from > 5000) { Log("wait for the graphics card given up after 5 s"); break; } Sleep(1); } }
     char path[MAX_PATH]; F4WhereA(nullptr, path, sizeof path); char* slash = strrchr(path, '\\'); if (!slash) return; strcpy_s(slash + 1, sizeof path - (slash + 1 - path), "f4rhi_shots"); CreateDirectoryA(path, nullptr); const size_t at = strlen(path);
     static const char* const kind[3] = { "prev", "gen", "cur" };
     for (int k = 0; k < 3; ++k) {
@@ -8410,13 +8465,17 @@ void F4Rhi_Start()
 {
     char path[MAX_PATH]; DWORD n = F4WhereA(F4Self(), path, MAX_PATH);
     if (n > 4 && n < MAX_PATH) { strcpy_s(path + n - 4, 5, ".log"); g_log = _fsopen(path, "w", _SH_DENYNO); }   // readable while the game runs
+    {   // where the script extender and its plugins keep their logs, and where players look: a line that says where ours is, or, if none could be opened beside the DLL (a folder without write access), the log itself
+        char docs[MAX_PATH] = ""; if (F4IsPlugin() && SHGetFolderPathA(nullptr, CSIDL_PERSONAL, nullptr, 0, docs) == S_OK && strlen(docs) < MAX_PATH - 60) {
+            strcat_s(docs, "\\My Games\\Fallout4\\F4SE\\Afterglow.log"); FILE* other = _fsopen(docs, "w", _SH_DENYNO);
+            if (other && g_log) { fprintf(other, "Afterglow was loaded. Its log: %s\n(With Mod Organizer 2 that file is in the \"overwrite\" folder.)\n", path); fclose(other); } else if (other) g_log = other; } }
     // Release defaults (options\options.h, docs/port/release_defaults.md): with nothing set, the play configuration.
     // Before anything else reads a switch. g_frameTimeFlags was initialised from the environment before DllMain ran:
     // read again now that F4RHI_FRAMETIME may have been given its play value.
     { char folder[MAX_PATH]; const DWORD got = GetModuleFileNameA(F4Self(), folder, MAX_PATH); if (char* slash = got && got < MAX_PATH ? strrchr(folder, '\\') : nullptr) { slash[1] = 0; if (F4IsPlugin()) community::Start(folder); } }
     if (community::S().device) SetEnvironmentVariableA("F4RHI_FRAMETIME", "0x8bf");   // the repairs of the game's speed need no renderer (as in f4opt::PlaySwitches)
     const bool defaults = f4opt::StartDefaults(); g_frameTimeFlags.store(FrameTimeEnv());
-    Log("f4rhi loaded"); Log(defaults ? "defaults: the play configuration is built in (a switch set in the environment or in f4rhi.ini wins; F4RHI_DEFAULTS=0: everything off unless set)"
+    hangwatch::Start(); Log("f4rhi loaded"); Log(defaults ? "defaults: the play configuration is built in (a switch set in the environment or in f4rhi.ini wins; F4RHI_DEFAULTS=0: everything off unless set)"
                                       : "defaults: none (F4RHI_DEFAULTS=0, or F4RHI_MODE names a mode other than native): only what is set is on");
     if (const community::State& cs = community::S(); cs.installed) {
         Log("community shaders: installed; features on: %s%s", cs.on[0] ? cs.on : "none", cs.shaders ? "" : " (its shaders are switched off)");
@@ -8435,4 +8494,13 @@ BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID)
         if (!F4IsPlugin()) F4Rhi_Start();
     }
     return TRUE;
+}
+static void BigOnes()
+{
+    for (const auto& e : cf.live) {
+        CasterLook look = {}; GeomRead r = {}; if (!CasterRead(e.geometry, &look) || !ReadGeometry(static_cast<const char*>(e.geometry), &r) || r.bound[3] < 700) continue;
+        const float d[2] = { r.xf[12] - g_cameraPos[0], r.xf[13] - g_cameraPos[1] }; if (d[0] * d[0] + d[1] * d[1] > 7000.f * 7000.f) continue;
+        char name[64] = "?"; ReadName(static_cast<const char*>(e.geometry), name, sizeof name); const auto held = scene.instances.find(e.geometry);
+        Log("bigones: '%s' kind %d attached %d hidden %d lighting %d flags %016llx type %d alpha %d %04x, %u vertices %u triangles, at %.0f %.0f %.0f radius %.0f, in the scene %d", name, (int)e.kind, (int)look.attached, (int)look.hidden, (int)look.lighting, r.flags, (int)r.type, (int)r.alpha, r.alphaFlags, r.vertices, r.triangles, r.xf[12], r.xf[13], r.xf[14], r.bound[3], held != scene.instances.end() ? 1 : 0);
+    }
 }

@@ -93,7 +93,8 @@ What Afterglow adds so far:
 | **Upscaling** | NVIDIA DLSS with Ray Reconstruction on RTX cards, AMD FSR on every other card. The files of both are in the download. |
 | **Frame generation** | AMD FSR, or NVIDIA DLSS on RTX 40 and newer. Output is held just under the display's refresh rate. |
 | **Low latency** | AMD Anti-Lag 2, NVIDIA Reflex (not in the downloads yet) or Intel XeLL, by graphics card. |
-| **Settings** | A window of its own with six pages: Settings > Display > Afterglow options, or F10 while playing. It says what each setting does and costs. |
+| **Skin and hair** | Light spreads under the skin, ears and fingers glow with the light behind them, and hair shines strand by strand. [How it works](docs/port/skin_hair.md). In the source, not in 0.4.0. |
+| **Settings** | A window of its own with six pages: Settings > Display > Afterglow options, or F10 while playing (the key can be changed there). It says what each setting does and costs. |
 | **High frame rates** | Game speed and jump height no longer change with the frame rate. |
 | **Script extender** | An F4SE plugin: the game's program file stays as it is, and other F4SE plugins load beside it. [With other mods](plugin/README.md#with-other-mods) |
 | **Card setup** | [`tools/get-gpu-files.sh`](tools/get-gpu-files.sh) finds the graphics card (Linux) and fetches the files its maker publishes for it. |
@@ -117,7 +118,10 @@ What Afterglow adds so far:
 - [x] Better water: waves, foam and depth
 - [x] Works beside Fallout 4 Community Shaders (in the source; in the next download)
 - [ ] Fewer loading screens
+- [x] Skin and hair (in the source, not in 0.4.0)
 - [ ] 4K textures
+
+Something wrong? [Where the log is and what it says](docs/port/troubleshooting.md).
 
 > [!WARNING]
 > **Tested on two machines:** Radeon RX 7900 XTX, Linux with Proton; and GeForce RTX 3070 Ti Laptop, Windows 11,

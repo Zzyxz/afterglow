@@ -36,9 +36,10 @@ static const Place kPlaces[] = {
     { "F4RHI_AO",                 0, "Bounced light", "", "About 2 ms a frame outdoors (at 2560 x 1440)." },
     { "F4RHI_SKIN",               1, "People", "F4RHI_GGX", "Too little to measure." },
     { "F4RHI_HAIR",               1, "People", "F4RHI_GGX", "Too little to measure." },
+    { "F4RHI_CHARLIGHT",          1, "People", "", "Free." },
     { "F4RHI_METAL",              1, "Material", "F4RHI_GGX", "Free without reflections." },
     { "F4RHI_RTREFLECT",          1, "Rays", "", "Metal: 0.3 to 1.1 ms a frame. Lite: 0.3 to 0.6 ms." },
-    { "F4RHI_RTREFLECT_RAYS",     1, "Rays", "F4RHI_RTREFLECT=metal&F4RHI_DLSS_RR", "Every pixel: 0.3 to 1.1 ms a frame, most where there is much metal. 1 in 2: up to 0.7. 1 in 4: up to 0.6." },
+    { "F4RHI_RTREFLECT_RAYS",     1, "Rays", "F4RHI_RTREFLECT&F4RHI_DLSS_RR", "Every pixel: 0.3 to 1.1 ms a frame, most where there is much metal. 1 in 2: up to 0.7. 1 in 4: up to 0.6." },
     { "F4RHI_RTREFLECT_WATER",    1, "Rays", "", "0.5 to 0.7 ms a frame where there is water in view, else free (Radeon RX 7900 XTX, 1440p)." },
     { "F4RHI_LIGHTSHADOWS",       2, "Rooms", "", "0.6 to 1.1 ms a frame indoors." },
     { "F4RHI_LIGHTFILL_SCALE",    2, "Rooms", "F4RHI_LIGHTSHADOWS", "Free." },
@@ -69,6 +70,7 @@ static const Place kPlaces[] = {
     { "F4RHI_LOWLATENCY",         4, "Frame rate", "", "Free. The mouse feels more direct." },
     { "F4RHI_REFLEX",             4, "Frame rate", "", "Free. The mouse feels more direct." },
     { "F4RHI_COUNTER",            4, "Frame rate", "", "Too little to measure." },
+    { "F4RHI_OPTIONS_KEY",           4, "Frame rate", "", "Free." },
     { "F4RHI_FOV_FIRST",          5, "Field of view", "", "Not measured." },
     { "F4RHI_FOV_THIRD",          5, "Field of view", "", "Not measured." },
     { "F4RHI_FOV_HANDS",          5, "Field of view", "", "Not measured." },
@@ -379,10 +381,25 @@ static void Give(const game::RendererData* rd)
     for (int y = 0; y < kTipH; ++y) for (int x = 0; x < kTipW; ++x) { bool edge; const bool in = InArrow(x, y, &edge); mark[y * kTipW + x] = in ? (edge ? 0x000000u : 0xf0f5f0) : x < w && y < h ? px[(size_t)(ay + y) * W + ax + x] & 0xffffffu : 0u; }
     Convert(kind, mark, kTipW * kTipH, wide); cx->UpdateSubresource(tip.Get(), 0, nullptr, wide, kTipW * bytes, 0); const D3D11_BOX part = { 0, 0, 0, (UINT)w, (UINT)h, 1 }; cx->CopySubresourceRegion(bb.Get(), 0, (UINT)(X + ax), (UINT)(Y + ay), 0, tip.Get(), 0, &part);
 }
+static int Key()   // F4RHI_OPTIONS_KEY, read again twice a second
+{
+    static int key = VK_F10; static UINT64 at = 0; const UINT64 now = GetTickCount64(); if (now < at) return key; at = now + 500;
+    static const struct { const char* name; int code; } k[] = { { "F10", VK_F10 }, { "F7", VK_F7 }, { "F9", VK_F9 }, { "F11", VK_F11 }, { "Home", VK_HOME }, { "End", VK_END }, { "Insert", VK_INSERT }, { "none", 0 } };
+    char v[f4opt::VALUE]; if (f4opt::Env("F4RHI_OPTIONS_KEY", v, sizeof v)) for (const auto& e : k) if (!_stricmp(v, e.name)) { if (key != e.code) Log("options window: opened with %s", e.name); key = e.code; }
+    return key;
+}
+// F4RHI_CHARLIGHT=0: the game's character light off, by its own switch (BSShaderManager::State::CharacterLightEnabled, what the console's "cl" turns). On again only what was switched off here.
+static void CharacterLight()
+{
+    static bool off = false; static UINT64 at = 0; const UINT64 now = GetTickCount64(); if (now < at) return; at = now + 250;
+    char v[f4opt::VALUE]; const bool want = f4opt::Env("F4RHI_CHARLIGHT", v, sizeof v) && !strcmp(v, "0"); if (!want && !off) return; if (!GameKnown()) return;
+    __try { bool* on = reinterpret_cast<bool*>(reinterpret_cast<char*>(GetModuleHandleA(nullptr)) + RVA(0x6721bc4)) + 0xc; if (want != off) Log("character light: %s", want ? "off" : "on"); if (want) *on = false; else *on = true; off = want; } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
 static void Frame(const game::RendererData* rd)   // every frame of the main thread, over the finished picture and the frame counter
 {
+    if (OnMainThread()) CharacterLight();
     if (state != 1 || dead || !OnMainThread()) return;
-    if (!g_background) { static bool was = false; const bool down = (GetAsyncKeyState(VK_F10) & 0x8000) && GetForegroundWindow() == g_gameWindow; if (down && !was) { if (open) Shut(-1, 0); else Open(false); } was = down; }
+    if (!g_background) { static bool was = false; const int key = Key(); const bool down = key && (GetAsyncKeyState(key) & 0x8000) && GetForegroundWindow() == g_gameWindow; if (down && !was) { if (open) Shut(-1, 0); else Open(false); } was = down; }
     if (!open) { if (tex && !holding) { tex.Reset(); tip.Reset(); shown_.clear(); shown_.shrink_to_fit(); } return; }
     std::vector<In> list; AcquireSRWLockExclusive(&lock); list.swap(came); ReleaseSRWLockExclusive(&lock); Act(list, NowMs()); if (open) Give(rd);
 }

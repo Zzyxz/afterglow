@@ -279,7 +279,7 @@ static void CasterExamine(CasterEntry& e, const CasterPre* pre = nullptr)   // h
         // a caster by its kind: a triangle shape the scene can take, lit by the lighting shader, with "cast shadows" (shader
         // flag 9) and neither decal flag (26, 27; the shadow-map hook's own test is flag 26), and not distant LOD (33, 34)
         bool shape = r.type == 3 || r.type == 5 || r.type == 8 || (r.skinned && r.type == 4);
-        if (!shape || !look.lighting || (r.flags & cf.need) != cf.need || (r.flags & cf.never) || (r.flags & (3ull << 33))) {
+        if (!shape || !look.lighting || ((r.flags & cf.need) != cf.need && !(LandIn() == 2 && r.flags >> 14 & 1)) || (r.flags & cf.never) || (r.flags & (3ull << 33))) {
             if (!shape) { ++cf.why[0]; ++cf.whyType[r.type & 15]; } else ++cf.why[!look.lighting ? 1 : (r.flags & cf.need) != cf.need ? 2 : (r.flags & cf.never) ? 3 : 4];
             if (shape && !r.skinned && (r.flags & (3ull << 33)) && LodCastersMode()) { AcquireSRWLockExclusive(&g_lodFoundLock); if (g_lodFound.size() < 65536) g_lodFound.push_back(e.geometry); ReleaseSRWLockExclusive(&g_lodFoundLock); }   // F4RHI_LODCASTERS: never the feed's caster, but sun\lodcasters.inl looks at it from here on
             e.kind = 1; return; }

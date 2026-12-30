@@ -537,17 +537,23 @@ void water(uint3 id : SV_DispatchThreadID)
                     if (!((r_flags & REFL_REUSE) && ScreenColor(v, at, rd, ht.normal, g_instances[ht.inst].attrBase != ~0u, false, c, 0.5 * r_ratio))) c = ShadeHitStill(at, ht);
                     c = Finite(c); float l = Luma(c); if (l > r_clampLuma) c *= r_clampLuma / l;
                 } else if ((r_waterFlags & 2) && (r_flags & REFL_REUSE)) {
-                    // Nothing within reach: the sky, or land further off, if the camera sees it in that direction. Something near may
-                    // stand before it there (a trunk on this shore): a little beside it, then. Beyond the picture's edge the colour at
-                    // the edge goes on, giving way to the sky's mean colour: water at one's feet mirrors the sky overhead.
-                    static const float2 kBeside[7] = { float2(0, 0), float2(0.03, 0), float2(-0.03, 0), float2(0, 0.12), float2(0, 0.25), float2(0, 0.45), float2(0, 0.7) };   // x: sideways, y: toward the middle
+                    // Nothing within reach: the sky, or land further off, if the camera sees it in that direction. Where it does not (beyond the
+                    // picture's edge, or behind a trunk on this shore), the soft mean of a dozen places around, taken from the picture mirrored at
+                    // its edge, giving way to the sky's mean colour: water at one's feet mirrors the sky overhead. (It was the edge's own colour,
+                    // or the first free place beside it: the edge's row drawn out into upright streaks, with hard bands where a tree stood in it.)
                     float seen = 0; float4 cs = mul(r_worldToClip, float4(o + rd * 1e6, 1));
                     if (cs.w > 0) {
-                        float2 uv = GbufUv(cs), in_ = clamp(uv, 0.03, 0.97), out_ = abs(uv - in_);
-                        for (int k = 0; k < 7 && seen == 0; ++k) {
-                            float2 at = float2(lerp(in_.x + kBeside[k].x, 0.5, kBeside[k].y), in_.y);
-                            if (ScreenColor(v, 0, k > 0 || any(out_ > 0) ? GbufViewDir(v, at * v.rect) : rd, 0, false, true, c, r_ratio)) seen = saturate(1 - 1.5 * max(out_.x, out_.y));
-                        }
+                        const float2 uv = GbufUv(cs), in_ = clamp(uv, 0.03, 0.97), out_ = abs(uv - in_); const float edge = saturate(max(out_.x, out_.y) / 0.03);
+                        float3 sharp = 0; const bool direct = edge < 1 && ScreenColor(v, 0, rd, 0, false, true, sharp, r_ratio); seen = saturate(1 - 1.5 * max(out_.x, out_.y));
+                        if (!direct || edge > 0) {
+                            const float2 mid = in_ - clamp(uv - in_, -0.3, 0.3), inward = float2(1, mid.y < 0.5 ? 1 : -1); float4 sum = 0;
+                            for (int k = 0; k < 12; ++k) {
+                                const float2 by = float2(((k & 3) - 1.5) * 0.13 + ((k >> 2) - 1) * 0.04, (k >> 2) * 0.09); float3 q;
+                                const float2 at = clamp(mid + by * inward, 0.02, 0.98);
+                                if (ScreenColor(v, 0, GbufViewDir(v, at * v.rect), 0, false, true, q, 24)) sum += float4(q, 1) * exp(-20 * dot(by, by));
+                            }
+                            const float3 soft = lerp(Sky(rd), sum.rgb / max(sum.a, 1e-4), saturate(sum.a / 2)); c = direct ? lerp(sharp, soft, edge) : soft;   // (few places free: mostly the mean colour, so that none of them shows when it goes)
+                        } else c = sharp;
                     }
                     c = lerp(Sky(rd), c, seen * seen * (3 - 2 * seen)); met = 60000;
                     c = Finite(c); float l = Luma(c); if (l > r_clampLuma) c *= r_clampLuma / l;

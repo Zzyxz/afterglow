@@ -891,3 +891,9 @@ favoured mode once under `F4RHI_DLSS='quality'`.
 right test and at what distance; how many lights need the list; which mode looks right, room by room or as one
 default; whether mode 3 needs more than the present indirect light gives; whether exteriors (street lamps, fill
 lights under overpasses) want the same treatment.
+
+## Reuse between pixels: tried, not kept
+
+ReSTIR DI (samples shared between neighbours and frames) was built for the lamps and compared in play. The lamps were already
+clean, so it brought nothing to see. It is not in the source. ReSTIR for the bounced light stays a choice
+(`F4RHI_GI=restir`, in the menu): about the same noise for 0.25 ms more.
