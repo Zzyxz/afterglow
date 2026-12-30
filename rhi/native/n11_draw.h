@@ -897,6 +897,11 @@ inline void Context::WriteSubresource(ResourceCore* dst, UINT sub, const D3D11_B
     UINT mip = sub % dst->mips;
     UINT w = dst->width >> mip, h = dst->height >> mip, dp = dst->dim == D3D11_RESOURCE_DIMENSION_TEXTURE3D ? dst->depth >> mip : 1; if (!w) w = 1; if (!h) h = 1; if (!dp) dp = 1;
     UINT x = 0, y = 0, z = 0;
+    if (box) {   // the same for a box that is turned round, that reaches past the edge or that cuts through a block of a compressed format
+        const UINT block = IsBlockCompressed(dst->format) ? 4u : 1u;
+        if (box->right <= box->left || box->bottom <= box->top || box->back <= box->front || box->right > AlignUp(w, block) || box->bottom > AlignUp(h, block) || box->back > dp ||
+            ((box->left | box->top | box->right | box->bottom) & (block - 1))) return;
+    }
     if (box) { x = box->left; y = box->top; z = box->front; w = box->right - box->left; h = box->bottom - box->top; dp = box->back - box->front; if (!w || !h || !dp) return; }
     D3D12_RESOURCE_DESC rd = dst->r.res->GetDesc(); rd.Width = w; rd.Height = h; rd.DepthOrArraySize = (UINT16)(rd.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? dp : 1); rd.MipLevels = 1; rd.Flags = D3D12_RESOURCE_FLAG_NONE; rd.Alignment = 0;
     if (DepthResource(dst)) { WriteDepth(dst, sub, box, data, rowPitch); return; }
