@@ -18,6 +18,7 @@ inline const Rule kRules[] = {
     { "Skylighting", "F4RHI_SUNCASCADES", "0" }, { "Skylighting", "F4RHI_UMBRA_NOSHADOW", "0" },    // both read the game's own shadow maps, which ray-traced sun shadows leave out
     { "VolumetricShadows", "F4RHI_SUNCASCADES", "0" }, { "VolumetricShadows", "F4RHI_UMBRA_NOSHADOW", "0" },
     { "Skylighting", "F4RHI_GODRAYS", "0" }, { "VolumetricShadows", "F4RHI_GODRAYS", "0" },         // with those maps the game draws its own sun shafts and never asks for ours (F4RHI_SunShadows, stage 2)
+    { "CloudShadows", "F4RHI_CLOUDS", "0" }, { "CloudShadows", "F4RHI_CLOUDSHADOWS", "0" },   // theirs are the shadows of the game's own clouds
     { "SubsurfaceScattering", "F4RHI_SKIN", "0" },
     { "ScreenSpaceShadows", "F4RHI_CONTACTSHADOWS", "0" },
     { "LightLimitFix", "F4RHI_LIGHTSHADOWS", "0" },

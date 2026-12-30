@@ -345,6 +345,12 @@ CALL(ImagespaceEnd2, void*, (void* a, void* b, void* c, void* d)) { void* r = o_
 MID(ImagespaceBegin2) { HdrStage(1); }    // (1.11.240 has the function twice, once within another)
 MID(ImagespaceEndB) { HdrStage(2); }
 CALL(ImagespaceEnd2B, void*, (void* a, void* b, void* c, void* d)) { void* r = o_ImagespaceEnd2B(a, b, c, d); HdrStage(2); return r; }
+WRAP(SkyGeometry, void, (char* shader, char* pass))
+{
+    char* const property = *(char**)(pass + 0x10); float* const colour = (float*)(property + 0x70);
+    if (!F4RHI_SkyDraw(Renderer(), Targets(), property, *(unsigned*)(shader + 0x118))) { o_SkyGeometry(shader, pass); return; }
+    float kept[4]; memcpy(kept, colour, 16); memset(colour, 0, 16); o_SkyGeometry(shader, pass); memcpy(colour, kept, 16);   // drawn, but nothing of it shows
+}
 MID(PreUi) { F4RHI_SunGodrays(1, Renderer(), Targets()); }
 MID(PreUiEnd) { HdrStage(0); }
 static unsigned s_taaSource, s_taaDest;

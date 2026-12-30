@@ -5002,6 +5002,7 @@ static void FwdSet(const RayViewArgs& ray)
 // Called by the game from DrawWorld::DeferredLightsImpl. stage 0, before the sun is drawn: returns 1 when the game should
 // draw the sun unshadowed because stage 1 will supply the shadows. stage 1, right after the sun was drawn into the light
 // targets (33, and 34 when `secondTarget`): traces the sun shadow mask and multiplies it into them. Returns 1 when done.
+static void CloudsShadow(const ApplyTargets& t, const RayViewArgs& ray);
 __declspec(dllexport) int __cdecl F4RHI_SunShadows(int stage, void* rendererData, void* renderTargetManager, int secondTarget)
 {
     if (!g_sunShadows.load(std::memory_order_relaxed) || !Bridged() || dv.failed) return 0;
@@ -5073,6 +5074,7 @@ __declspec(dllexport) int __cdecl F4RHI_SunShadows(int stage, void* rendererData
     if (first) { first = false; D3D11_TEXTURE2D_DESC d = {}; if (rd->renderTargets[a].texture) rd->renderTargets[a].texture->GetDesc(&d);
         Log("shadow mask: first use -> %d (light target slot %u %ux%u format %d, %d target(s), to the sun %.3f %.3f %.3f)", done, a, d.Width, d.Height, (int)d.Format, t.count, ray.toSun[0], ray.toSun[1], ray.toSun[2]); }
     if (done && !debugMode) g_sunMaskDoneAt = g_presentIndex + 1; else g_sunMaskDoneAt = 0;
+    if (done && !debugMode) CloudsShadow(t, ray);   // sky/clouds.inl
     if (done && !debugMode) FwdSet(ray); else FwdClear();   // forward surfaces: the same sun, the same scene (F4RHI_DXIL_RT)
     return done;
 }
@@ -6951,6 +6953,7 @@ __declspec(dllexport) int __cdecl F4RHI_Ambient(int stage, void* rendererData, v
 #include "grass/far_grass.inl"   // grass beyond the loaded cells (F4RHI_GRASS_FAR, F4RHI_GRASS_BUILD)
 #include "smoke/particles.inl"   // the game's particles as they are drawn (F4RHI_SMOKE): ParticlesHook, ParticlesList
 #include "fire/firelight.inl"       // flames as lights (F4RHI_FIRE_LIGHT)
+#include "sky/clouds.inl"
 #include "sun/godrays.inl"   // sun shafts without the cascades (F4RHI_GODRAYS): F4RHI_SunGodrays, GodraysOn
 #include "smoke/volume.inl"        // F4RHI_SMOKE: the smoke puffs as a volume
 #include "fire/flames.inl"           // F4RHI_FIRE: the flames coloured by their heat

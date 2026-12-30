@@ -84,6 +84,7 @@ call  ImagespaceEnd2      0x1421f9a40 upscale
 mid   ImagespaceBegin2    0x1421fa247 upscale
 mid   ImagespaceEndB      0x1421fa2bc upscale
 call  ImagespaceEnd2B     0x1421fa2f0 upscale
+wrap  SkyGeometry         0x14221b020 sky
 mid   PreUi               0x1421fa1cc upscale
 mid   PreUiEnd            0x1421fa1d9 upscale
 mid   TaaTextures         0x14221504b upscale

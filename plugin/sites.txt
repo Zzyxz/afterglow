@@ -92,6 +92,9 @@ call  AccumB              0x14284f892 occlusion
 call  AccumC              0x14284f8ba occlusion
 call  AccumD              0x14284f91e occlusion
 
+# the sky (rhi/sky/clouds.inl)
+wrap  SkyGeometry         0x14287b130 sky
+
 # upscaling and the image effects
 mid   HdrMenuBegin        0x140d3e3a0 upscale
 mid   HdrMenuEnd          0x140d3e3a5 upscale

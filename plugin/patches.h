@@ -13,6 +13,7 @@ int __cdecl F4RHI_OptionsMenuChange(unsigned id, double value);
 struct F4RhiMenuRow { unsigned size; unsigned id; int movieType; int choiceCount; double value; const char* text; const char* choices[8]; };   // as in rhi/options/options_glue.inl
 int __cdecl F4RHI_OptionsMenuRow(int row, F4RhiMenuRow* out);
 int __cdecl F4RHI_SunGodrays(int stage, void* a, void* b);
+int __cdecl F4RHI_SkyDraw(void* rendererData, void* renderTargetManager, const char* property, unsigned technique);
 int __cdecl F4RHI_TexInflate(const void* input, const void* chunks, const unsigned* sizes, unsigned first, unsigned last, void* dest);
 int __cdecl F4RHI_Umbra(int what, int arg);
 unsigned __cdecl F4RHI_FrameTimeFlags(void);
