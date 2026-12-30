@@ -51,6 +51,7 @@
 
 #include "ggx_brdf.hlsl"
 #include "metal.hlsli"
+#include "skin_hair.hlsli"
 #if DF_MODEL != 0
 cbuffer Tuning : register(b11) { float4 tuning[3]; }   // the module's own (N11_SetTuning): [1] metal.hlsli's knobs, [2].x 1: show how much metal every pixel is (tests)
 #endif
@@ -236,6 +237,30 @@ float3 SkinBlur(float2 uv, float3 centre, bool firstPerson)
     }
     return sum;
 }
+#if DF_MODEL != 0
+// F4RHI_SKIN: the same two passes with 17 samples in place of 11 and a wider, redder spread; and only the LIGHT is spread, not
+// the skin's own colour with it, so pores, freckles and paint keep their sharpness. Weights: a narrow and a wide bell for each
+// channel (width squared, share): red 0.30 45 %, 1.90 55 %; green 0.12 70 %, 0.80 30 %; blue 0.07 85 %, 0.45 15 %.
+float3 SkinSpread(float2 uv, float3 centre, float3 albedo, bool firstPerson)
+{
+    float k = (firstPerson ? 1.0 : 0.0) * c0[0].z + 1.0, d0 = tLinearDepth.SampleLevel(s15, uv, 0).x * k;
+    float2 step = c0[0].x * float2(0.078125, 0.138890) / d0; const float3 e = 0.02;
+    float3 light = centre / (albedo + e), sum = 0.0, all = 0.0;
+    [loop] for (int i = -8; i <= 8; ++i)
+    {
+        float at = 3.0 * i * abs(i) / 64.0, wide = max(6.0 * abs(i) / 64.0, 0.047), r2 = -0.5 * at * at;   // closer together near the middle; wide: the stretch each stands for
+        float3 w = wide * (float3(0.45, 0.70, 0.85) * exp(r2 / float3(0.30, 0.12, 0.07)) / sqrt(float3(0.30, 0.12, 0.07)) + float3(0.55, 0.30, 0.15) * exp(r2 / float3(1.90, 0.80, 0.45)) / sqrt(float3(1.90, 0.80, 0.45)));
+        float2 q = uv + step * at; float3 tap = light;
+        if (i != 0 && IsMaterial(tMaterial.SampleLevel(s3, q, 0).w, 5.0))
+        {
+            float3 c = tScene.SampleLevel(s10, q, 0).xyz / (tAlbedo.SampleLevel(s0, q, 0).xyz + e);
+            tap = lerp(c, light, min(abs(d0 - tLinearDepth.SampleLevel(s15, q, 0).x * k) * (c0[0].y * 0.1), 1.0));
+        }
+        sum += tap * w; all += w;
+    }
+    return sum / all * (albedo + e);
+}
+#endif
 #endif
 
 float4 main(float4 svPosition : SV_Position
@@ -344,7 +369,11 @@ float4 main(float4 svPosition : SV_Position
 #if defined(DC_SCENE)
     float3 lit = tScene.SampleLevel(s10, uv, 0).xyz;
 #if defined(DC_SSS)
+#if DF_MODEL != 0 && defined(DC_ALBEDO)
+    if (IsMaterial(material.w, 5.0)) lit = added + (tuning[0].z > 0.0 ? SkinSpread(uv, lit, albedo.xyz, firstPerson) : SkinBlur(uv, lit, firstPerson));
+#else
     if (IsMaterial(material.w, 5.0)) lit = added + SkinBlur(uv, lit, firstPerson);
+#endif
 #endif
 #elif defined(DC_NO_ALBEDO)
     float3 lit = diffuse * 0.5 + added;

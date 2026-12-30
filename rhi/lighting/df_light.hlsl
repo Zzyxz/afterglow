@@ -45,7 +45,10 @@
 // The module's own constants (rhi\native, N11_SetTuning): y = F4RHI_FAR_COLOUR, in place of DF_FAR_SATURATION; 0: not given.
 #if DF_MODEL != 0 && defined(DF_SUN)
 #include "metal.hlsli"
-cbuffer Tuning : register(b11) { float4 tuning; }
+#endif
+#if DF_MODEL != 0 && (defined(DF_SUN) || defined(DF_POINT))
+#include "skin_hair.hlsli"
+cbuffer Tuning : register(b11) { float4 tuning; }   // z, w: F4RHI_SKIN, F4RHI_HAIR (0: the game's skin and hair)
 #endif
 #define DF_FAR_NEAR 7000.0
 #define DF_FAR_FAR 11000.0
@@ -219,7 +222,7 @@ PsOut main(float4 svPosition : SV_Position)
     float rainExponentScale = 1.0;
 #endif
 
-    float d = 0.0, s = 0.0;
+    float d = 0.0, s = 0.0; float3 d3 = -1.0, s3 = -1.0;      // d3, s3: in colour, in place of d and s (below 0: not used)
     if (hair)
     {
         // hair keeps the game's model in every build: RT 30 holds a direction there, not gloss and strength
@@ -228,6 +231,9 @@ PsOut main(float4 svPosition : SV_Position)
         s *= nl;
 #else
         s = 0.0;
+#endif
+#if DF_MODEL != 0
+        if (tuning.w > 0.0) HairLight(HairDirection(material.xyz, N), N, V, L, albedo.xyz, d3, s3);
 #endif
     }
     else
@@ -254,6 +260,13 @@ PsOut main(float4 svPosition : SV_Position)
 #else
         GgxLight(m, N, V, L, false, d, s);
 #endif
+        if (tuning.z > 0.0 && IsSkin(material.w))
+        {
+            d3 = SkinDiffuse(NL); s3 = s;
+#if defined(DF_SUN)
+            if (NL < 0.15) d3 += SkinBehind(NL);   // (the traced shadow mask knows how thick the skin is: rt_shadow.hlsl)
+#endif
+        }
 #endif
     }
 #if DF_MODEL == 0
@@ -267,8 +280,9 @@ PsOut main(float4 svPosition : SV_Position)
 #endif
 #endif
 
-    diffuseSum = C * d;
-    specularSum = C * s * specularScale;
+    if (d3.x < 0.0) { d3 = d; s3 = s; }
+    diffuseSum = C * d3;
+    specularSum = C * s3 * specularScale;
 #if defined(DF_SUN)
     // the game's translucency stand-ins, kept as they are: back-light (albedo alpha) and subsurface wrap (RT 30 z)
     float k = hair ? 0.0 : material.z * 100.0;

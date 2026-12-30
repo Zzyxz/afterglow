@@ -30,6 +30,9 @@ void main(uint3 id : SV_DispatchThreadID)
     // off the surface along its normal (pulling toward the eye instead gave rings next to lamps: BASELINE_CHECKS R4)
     const bool sheets = away && (g_flags & RT_FLAG_BACK_SHEETS), leaf = away && !sheets;
     float3 from = pos + (sheets ? -n : n) * Bias(dist);
+    if (away && (g_flags & RT_FLAG_SKIN) && !wantT && t_depth.Load(int3(px, 0)) > g_depthMin && IsSkin(t_b.Load(int3(px, 0)).w)) {
+        u_0[px] = float4(SkinPass(pos, n, SunSample(float2(Rand(px, g_frame, 0), Rand(px, g_frame, 1))), g_shadowRayLength), 1); return;
+    }
     uint spp = max(g_shadowSpp, 1u); float3 sum = 0; float tNear = kRtNoOccluder;
     for (uint s = 0; s < spp; ++s) {
         uint k = g_frame * spp + s;

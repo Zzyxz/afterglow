@@ -76,7 +76,7 @@ bool LampSurface(uint2 px, out float3 pos, out bool firstPerson)
     return true;
 }
 
-struct Surface { float3 pos, N, V; float NV; float4 material; float4 albedo; bool hair; };
+struct Surface { float3 pos, N, V; float NV; float4 material; float4 albedo; bool hair; bool skin; };
 
 // What lamp l adds at a surface before any shadow, as the game's light pixel shader computes it (df_light.hlsl with
 // DF_POINT, and DF_SPOT / DF_SPECULAR / DF_IGNORE_ROUGHNESS / DF_IGNORE_RIM by the light's flags; technique bit 0x800,
@@ -145,10 +145,22 @@ bool Lamp(RtLight l, Surface sf, out float3 d3, out float3 s3, out float3 L, out
     if (!(att > 0.001)) return false;
     if (l.flags & RT_LIGHT_FLAT) { d3 = l.color * att; NL = 1; return true; }
     NL = dot(sf.N, L); float nl = saturate(NL);
-    if (NL <= 0 && !sf.hair) return false;                    // (every term of the game's shader is zero there)
+    const bool skin = sf.skin && (g_lsFlags & RT_LS_SKIN);
+    if (NL <= 0 && !sf.hair && !skin) return false;           // (every term of the game's shader is zero there)
     float gloss = sf.material.x, strength = sf.material.y; bool spec = (l.flags & RT_LIGHT_SPECULAR) != 0;
     float exponent = GameSpecularExponent(gloss);
     float d = 0, s = 0;
+    if (sf.hair && (g_lsFlags & RT_LS_HAIR)) {
+        const float3x3 toView = (float3x3)g_viewToWorld; const float3 n = mul(sf.N, toView);   // (v x M: from the world to the view)
+        float3 hd, hs; HairLight(HairDirection(sf.material.xyz, n), n, mul(sf.V, toView), mul(L, toView), sf.albedo.rgb, hd, hs);
+        d3 = l.color * att * hd; s3 = spec ? l.color * att * hs : 0;
+        return any(d3 > 0) || any(s3 > 0);
+    }
+    if (skin) {   // (the light from behind is what thin skin would pass: the ray knows how thick it is, SkinPass)
+        if (spec && NL > 0) { float unused; GgxLight(GgxMaterialFromGame(exponent, strength), sf.N, sf.V, L, true, unused, s); }
+        d3 = l.color * att * (SkinDiffuse(NL) + SkinBehind(NL)); s3 = l.color * (s * att);
+        return any(d3 > 0) || any(s3 > 0);
+    }
     if (sf.hair) {
         // (target 30 holds the hair's direction in VIEW space there: the model is evaluated in that space, as the game does)
         VanillaHair(sf.material.xyz, mul(sf.V, (float3x3)g_viewToWorld), mul(L, (float3x3)g_viewToWorld), NL, sf.albedo.w, g_hairScale, g_hairShift, d, s);
@@ -270,7 +282,7 @@ void trace(uint3 id : SV_DispatchThreadID)
     //  shortens the vector by a few parts in ten thousand - 5 to 15 % of a tight highlight)
     sf.N = DecodeNormal(GNormal(px)); sf.V = normalize(g_cameraPos - sf.pos); sf.NV = dot(sf.N, sf.V);
     sf.material = GMaterial(px); sf.albedo = GAlbedo(px);
-    sf.hair = abs(sf.material.w * 255.0 - 1.0) < 0.25;
+    sf.hair = IsHair(sf.material.w); sf.skin = IsSkin(sf.material.w);
     bool grid = g_gridDim.x != 0;
 
     // Every light of the cell when there are no more than g_lsCandidates of them (the unshadowed light is then exact).
@@ -398,10 +410,11 @@ void trace(uint3 id : SV_DispatchThreadID)
             float tOcc; vis = VisibilityNearest(from, dir, max(len - LampStop(l, len), 0), tOcc);
             if (contact) { vis = 0; tOcc = min(tOcc, 1.0); }
             u_1[px] = float4(vis, RtNrdPenumbraLocal(tOcc, len, 2 * size));
-        } else if (!own && BodySoft(firstPerson, size)) {
+        } else if (!own && BodySoft(firstPerson, size) && !(sf.skin && pNL < 0 && (g_lsFlags & RT_LS_SKIN))) {
             g_rtBody = RT_MASK_PLAYER; vis = Visibility(from, dir, 0, max(len - LampStop(l, len), 0)); g_rtBody = RT_BODY_ALL;
             if (any(vis > 0)) vis *= BodyLets(from, l.pos, pL, pDist, float2(Hash(px, g_frame, 9), Hash(px, g_frame, 10)));
-        } else vis = Visibility(from, dir, 0, max(len - LampStop(l, len), 0));
+        } else if (sf.skin && pNL < 0 && (g_lsFlags & RT_LS_SKIN) && !firstPerson) vis = SkinPass(sf.pos, sf.N, dir, max(len - LampStop(l, len), 0));
+        else vis = Visibility(from, dir, 0, max(len - LampStop(l, len), 0));
         if (contact) vis = 0;
         g_rtBody = keepBody;
     } else if (g_lsFlags & RT_LS_SIGNAL) u_1[px] = float4(1, 1, 1, kRtNoOccluder);
@@ -533,7 +546,7 @@ void resolve(uint3 id : SV_DispatchThreadID)
         // fixture green, effect blue, fill red, unknown grey; black where no lamp lights it. Brighter where that light gives more.
         Surface sf; bool fp; uint first, count = 0; d = 0; s = 0;
         if (LampSurface(px, sf.pos, fp) && CellOf(sf.pos, first, count)) {
-            sf.N = DecodeNormal(GNormal(px)); sf.V = normalize(g_cameraPos - sf.pos); sf.NV = dot(sf.N, sf.V); sf.material = 0; sf.albedo = 1; sf.hair = false;
+            sf.N = DecodeNormal(GNormal(px)); sf.V = normalize(g_cameraPos - sf.pos); sf.NV = dot(sf.N, sf.V); sf.material = 0; sf.albedo = 1; sf.hair = false; sf.skin = false;
             float best = 0; uint cls = 0; bool any = false;
             for (uint j = 0; j < min(count, 256u); ++j) {
                 uint idx = g_gridDim.x != 0 ? min(g_lightGrid[first + j], g_lightCount - 1) : j; float3 d3, s3, L; float dist, NL;   // hitch-s1d: min
@@ -562,7 +575,7 @@ void census(uint3 id : SV_DispatchThreadID)
         Surface sf; bool firstPerson;
         if (!LampSurface(px, sf.pos, firstPerson)) continue;
         sf.N = DecodeNormal(GNormal(px)); sf.V = normalize(g_cameraPos - sf.pos); sf.NV = dot(sf.N, sf.V);
-        sf.material = GMaterial(px); sf.albedo = GAlbedo(px); sf.hair = abs(sf.material.w * 255.0 - 1.0) < 0.25;
+        sf.material = GMaterial(px); sf.albedo = GAlbedo(px); sf.hair = IsHair(sf.material.w); sf.skin = IsSkin(sf.material.w);
         float3 d3, s3, L; float dist, NL;
         if (!Lamp(l, sf, d3, s3, L, dist, NL)) continue;
         float w = Luma(sf.albedo.rgb * d3 + s3); sum += w; if (w > 1e-5) lit += 1;

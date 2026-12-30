@@ -356,7 +356,7 @@ void Passes::Denoise(ID3D12GraphicsCommandList4* list, const char* what, UINT sc
 void Passes::Shadow(ID3D12GraphicsCommandList4* list)
 {
     Tex* srv[kSrvs - 4] = { &geo_[cur_ & 1] }; Tex* uav[kUavs] = { &shRaw_, nullptr, nullptr };
-    Dispatch(list, P_SHADOW, "shadow trace", rw_, rh_, srv, uav, 0, 0, 0);
+    Dispatch(list, P_SHADOW, "shadow trace", rw_, rh_, srv, uav, 0, 0, 0, (frame_.c.flags & FLAG_SKIN) ? frame_.material : nullptr);
     Tex* out = &shRaw_; nrdRan_ &= ~1u;
     if (settings.denoise && settings.nrdShadow && nrdBegun_) {   // SIGMA; its result lands where the own denoiser's would
         rtnrd::ShadowArgs a; a.trace = shRaw_.r.Get(); memcpy(a.toLight, frame_.c.toSun, sizeof a.toLight); a.frames = settings.nrdShadowFrames; a.label = "shadow nrd";

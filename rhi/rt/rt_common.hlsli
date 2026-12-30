@@ -64,10 +64,13 @@ cbuffer PassCb : register(b1) { uint p_a, p_b, p_c, p_d; }   // per dispatch; me
 #define RT_LS_FP_MATRIX  16u   // g_fpInvProj is valid
 #define RT_LS_NOSHADOW   32u   // no rays at all: every light arrives (the look check against the game's own lamps)
 #define RT_LS_SIGNAL     128u  // trace writes into u_1, in place of a reservoir, the signal NVIDIA's SIGMA takes (rt_lights.hlsl: rgb the light that gets through toward the chosen lamp, a the penumbra's radius from the nearest occluder)
+#define RT_LS_SKIN       256u  // F4RHI_SKIN, F4RHI_HAIR: rhi\lighting\skin_hair.hlsli in place of the game's model
+#define RT_LS_HAIR       512u
 #define RT_LS_CENTRE     64u   // the one-ray estimates are written around last frame's denoised share (no colour noise in fully lit places)
 #define RT_FLAG_WHITE_NOISE 0x400u    // random numbers are an independent hash a pixel, a frame and a dimension instead of blue noise shared across the screen (DLSS Ray Reconstruction wants uncorrelated samples: docs\port\dlss_rr.md)
 #define RT_FLAG_TRANSMIT  0x10000u // thin things (RT_INST_THIN: leaves, cloth, shades) let a tinted share of the light through instead of stopping it (docs\port\rt_transmission.md)
 #define RT_FLAG_TRANSMIT_DEBUG 0x20000u // light that came through a thin layer is returned magenta
+#define RT_FLAG_SKIN      0x100000u // F4RHI_SKIN: light through thin parts of a body (SkinPass); the sun's pass has the game's material target in t_b
 #define RT_FLAG_CONTACT   0x80000u // F4RHI_CONTACTSHADOWS: a short march through the depth buffer toward the light covers the stretch a shadow ray's start offset skips (ContactShadow)
 
 // Instance masks (D3D12_RAYTRACING_INSTANCE_DESC::InstanceMask). Shadow rays take OPAQUE|CUTOUT|GLASS, indirect and
@@ -363,6 +366,17 @@ bool Closest(float3 o, float3 d, float tMin, float tMax, out RtHit h)
     h.emissive = i.emissive;
     if (i.glow && g_tableTex != ~0u) { float3 m = g_matTex[NonUniformResourceIndex(g_tableTex)].Load(int3((i.glow - 1) & 255, ((i.glow - 1) >> 8) & 255, 0)).rgb; h.emissive *= (g_flags & RT_FLAG_TEX_GAMMA) ? pow(m, 2.2) : m; }
     return true;
+}
+// Light that reaches the skin at pos (normal n, facing away from the light) from behind: a ray toward the light first through the
+// flesh, whose depth says what is left of each colour, then on to the light. Nothing met within reach: the body is thicker than light goes
+// (or is not in the ray tracing scene), and nothing arrives.
+#include "../lighting/skin_hair.hlsli"
+float3 SkinPass(float3 pos, float3 n, float3 dir, float tMax)
+{
+    RtHit ht; float3 from = pos - n * SKIN_START;
+    if (!Closest(from, dir, 0, min(SKIN_DEEPEST, tMax), ht)) return 0;
+    float3 left = SkinThrough(ht.t); if (left.r < 0.004) return 0;
+    float on = ht.t + 0.3; return left * Visibility(from + dir * on, dir, 0, max(tMax - on, 0));
 }
 // ---- local lights ---------------------------------------------------------------------------------------------------
 // How far off the surface a ray starts (the depth buffer's position is less exact far away; the growth is capped so

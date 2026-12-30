@@ -4192,7 +4192,7 @@ extern "C++" {
 static void RtNextEndOfFrame(void* rendererData, void* renderTargetManager);
 static void FwdClear();   // forward surfaces (F4RHI_DXIL_RT), further down
 static void FogTick();   // F4RHI_FOG_FAR, further down
-namespace metal { static void Start(); static void Tick(); static float knobs[4]; } static void ColourTick(); static float g_bounceGrey = 0; static float g_rrHue = 1;   // F4RHI_HDR_COLOUR, F4RHI_FAR_COLOUR, F4RHI_GI_COLOUR (1 - the share), further down
+namespace metal { static void Start(); static void Tick(); static float knobs[4]; } static void ColourTick(); static float g_skinHair[2] = {}; static float g_bounceGrey = 0; static float g_rrHue = 1;   // F4RHI_HDR_COLOUR, F4RHI_FAR_COLOUR, F4RHI_GI_COLOUR (1 - the share), further down
 namespace fovopt { static void Tick(); }      // F4RHI_FOV_FIRST, F4RHI_FOV_THIRD: camera/fov.inl
 namespace fargrass { static void Tick(); }   // F4RHI_GRASS_FAR: grass/far_grass.inl
 extern "C++" { namespace campath { static void Tick(); static void Counter(const game::RendererData* rd); static bool WalkTo(const char* s); static bool Holding(); } namespace optwin { static void Frame(const game::RendererData* rd); static void FrameStart(); static bool Console(const char* c); } }   // F4RHI_PATH, F4RHI_COUNTER: camera/path.inl; options/options_window.inl
@@ -4804,6 +4804,10 @@ static void ColourTick()   // once a frame
     if (bn != thrown) { thrown = bn; g_bounceGrey = 1 - bn / 100; Log("colours (F4RHI_GI_COLOUR): bounced light has %.0f %% of its own colour, the rest is the hue the game gives the shade", bn); }
     static float hue = -1; float h = f4opt::Env("F4RHI_DLSS_RR_HUE", e, sizeof e) ? (float)atof(e) : 60.0f; h = h < 0 ? 0 : h > 100 ? 100 : h;
     if (h != hue) { hue = h; g_rrHue = h / 100; Log("colours (F4RHI_DLSS_RR_HUE): Ray Reconstruction takes a pixel to linear light %.0f %% by one factor for its three channels, the rest each channel by itself (0: the older way, bounced light leans to the surface's strongest channel)", h); }
+    for (int i = 0; i < 2; ++i) {   // F4RHI_SKIN, F4RHI_HAIR (lighting/skin_hair.hlsli; live)
+        const float v = f4opt::Env(i ? "F4RHI_HAIR" : "F4RHI_SKIN", e, sizeof e) && atoi(e) == 1 && f4opt::Env("F4RHI_GGX", e, sizeof e) && e[0] == '1' ? 1.0f : 0.0f; static float was[2] = { -1, -1 };
+        if (v != was[i]) { was[i] = v; g_skinHair[i] = v; N11_SetTuning(2 + i, v); Log("%s: %s", i ? "hair (F4RHI_HAIR)" : "skin (F4RHI_SKIN)", v > 0 ? "on" : "the game's own"); }
+    }
     if (fn != distant) { distant = fn; N11_SetTuning(1, fn); Log("colours (F4RHI_FAR_COLOUR): distant sunlit surfaces at %.2f of the game's saturation", fn); }
 }
 // F4RHI_TEX_RANGE (live, 1 to 40; 1: the game's): how far the game keeps its textures sharp. The game picks a texture's
@@ -5433,6 +5437,7 @@ struct RtNext {
     // for the local lights' pass (F4RHI_LIGHTSHADOWS), which runs later in the frame: this frame's constants and inputs as Begin had them
     rtp::Frame kept; UINT64 preparedAt = 0; int cameraEntry = -1; float eyeNow[3] = {}, posAdjustNow[3] = {};
     // last frame's diffuse light (the game's target 33 as it stood at Present), for F4RHI_GI_LIT
+    ComPtr<ID3D11Texture2D> mat11; ComPtr<ID3D12Resource> mat12; ID3D11Texture2D* matKnown = nullptr; bool matNow = false;   // F4RHI_SKIN: this frame's copy of the material target for the sun's trace
     ComPtr<ID3D11Texture2D> lit11; ComPtr<ID3D12Resource> lit12; UINT64 litAt = 0; long litFrames = 0; bool litFailed = false;
     double ms = 0; long frames = 0, shadowFrames = 0, giFrames = 0;
 };
@@ -6026,6 +6031,12 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
         if (!dv.extraUsable[i]) { static int said = 0; if (said++ < 3) Log("rt passes: no shared copy of the %s target; not run", i ? "motion vector" : "normal"); return 0; }
         g.context11->CopyResource(dv.extra11[i].Get(), extraSrc[i]);
     }
+    rn.matNow = false;
+    if (g_skinHair[0] > 0 && (want & 1) && rtIds[30] < 101 && rd->renderTargets[rtIds[30]].texture) {   // F4RHI_SKIN: which pixels are skin
+        ID3D11Texture2D* m = rd->renderTargets[rtIds[30]].texture;
+        if (rn.matKnown != m) { WaitForD3D12(dv.lastSubmitted); rn.mat11.Reset(); rn.mat12.Reset(); rn.matKnown = m; D3D11_TEXTURE2D_DESC s; m->GetDesc(&s); s.Usage = D3D11_USAGE_DEFAULT; s.CPUAccessFlags = 0; s.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE; s.MiscFlags = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE; if (s.MipLevels != 1 || s.ArraySize != 1 || FAILED(ShareAs(s, rn.mat11, rn.mat12))) { rn.mat11.Reset(); rn.mat12.Reset(); Log("skin: no copy of the material target: no sunlight through skin"); } }
+        if (rn.mat12) { const D3D11_BOX box = { 0, 0, 0, RenderW(), RenderH(), 1 }; g.context11->CopySubresourceRegion(rn.mat11.Get(), 0, 0, 0, 0, m, 0, &box); rn.matNow = true; }
+    }
     if (!g_reflNow) want &= ~(16 | 32);   // "rtset refl 0"
     if ((want & 16) && !ReflectInputs11(rd, rtIds)) want &= ~16;
     if ((want & 32) && !WaterInputs11()) want &= ~32;
@@ -6151,7 +6162,8 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
                 lr.amb[0][0], lr.amb[0][1], lr.amb[0][2], lr.amb[1][0], lr.amb[1][1], lr.amb[1][2], lr.amb[2][0], lr.amb[2][1], lr.amb[2][2], lr.amb[3][0], lr.amb[3][1], lr.amb[3][2], (int)lr.interior); } }
         const D3D12_RESOURCE_STATES kRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         if (g_lodAlpha.bind && g_lodAlpha.t12) { g_lodAlpha.bind = false; rn.passes.SetMaterialTexture(2, g_lodAlpha.t12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM); if (rn.useRestir) rn.restir.SetMaterialTexture(2, g_lodAlpha.t12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM); }   // F4RHI_LODCASTERS_TREES: the LOD atlas copy (also after the passes were made again: bind is set there)
-        ID3D12Resource* in[7] = { dv.depth12.Get(), dv.extra12[0].Get(), dv.extra12[1].Get(), scene.atlas12.Get(), scene.table12.Get(), litNow ? rn.lit12.Get() : nullptr, g_lodAlpha.t12.Get() };
+        f.material = rn.matNow ? rn.mat12.Get() : nullptr; if (f.material) f.c.flags |= rtp::FLAG_SKIN;
+        ID3D12Resource* in[8] = { dv.depth12.Get(), dv.extra12[0].Get(), dv.extra12[1].Get(), scene.atlas12.Get(), scene.table12.Get(), litNow ? rn.lit12.Get() : nullptr, g_lodAlpha.t12.Get(), f.material };
         for (ID3D12Resource* r : in) if (r) Transition(r, D3D12_RESOURCE_STATE_COMMON, kRead);
         g_gpuTime.Mark(g.list.Get(), "rt inputs");
         // >>> F4RHI_DLSS_RR hunk 4 of 8: Ray Reconstruction denoises, so the passes hand over what they traced: no temporal
@@ -6624,7 +6636,7 @@ __declspec(dllexport) int __cdecl F4RHI_LightShadows(int stage, void* light, uns
     const int fpSource = LightShadowsFrameData(&c); ++ls.fpBy[fpSource < 3 ? (fpSource ? 1 : 0) : 2];
     if (fpSource != ls.fpSource) { static int said = 0; ls.fpSource = fpSource; if (said++ < 8) Log("lamps: the first-person projection: %s", fpSource == 1 ? "from the shadow state of the context the game renders with (+0x8a0)" : fpSource == 2 ? "from the default context's shadow state (+0x8a0)" :
         fpSource == 3 ? "worked out from the first-person camera's cache entry (the shadow state holds no usable one)" : "not found - first-person pixels are lit from a place at arm's length, without shadow rays"); }
-    c.lsFlags = ls.lsFlags | (fpSource ? rtp::LS_FP_MATRIX : 0);
+    c.lsFlags = ls.lsFlags | (fpSource ? rtp::LS_FP_MATRIX : 0) | (g_skinHair[0] > 0 ? rtp::LS_SKIN : 0) | (g_skinHair[1] > 0 ? rtp::LS_HAIR : 0);
     c.lsCandidates = ls.candidates; c.lsLightNear = ls.lightNear; c.lsLightSize = ls.lightSize; c.lsSpatialRadius = 24; c.lsMaxM = 20; c.lsSnap = 0.02f;
     c.pad2 = 0; c.pad1 = 0; if (pip.rec >= 0) for (UINT k = 0; k < n; ++k) if (keys[k] == pip.light) { c.pad2 = rtp::PipboyConstant(k, pip.p.size);
         // (the light as the game has it: one record after the box lights' - no cell's list holds it; without room for it first-person pixels get nothing of the light)
