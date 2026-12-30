@@ -95,7 +95,8 @@ static bool WaterRun12(const rtp::Frame& frame, bool reset)
         float half = 10240; for (int i = 0; i < 2; ++i) s.waterEdge[i] = (floorf((frame.c.cameraPos[i] + rn.posAdjustNow[i]) / 4096) + 0.5f) * 4096 - rn.posAdjustNow[i];
         for (size_t i = 0; i < rfw.tris.size(); i += 3) half = (std::max)(half, (std::max)(fabsf(rfw.tris[i] - s.waterEdge[0]), fabsf(rfw.tris[i + 1] - s.waterEdge[1])));
         s.waterEdge[2] = half; }
-    rtp::ReflectFrame f; f.scene = frame; f.scene.lit = nullptr; s.motion = MirrorMotionOn(); s.waterMoves = !RrActive() && !(g_rtTune & 4096);   // ("rttune 4096": held, as before) if (s.motion && rfl.ranAt == g_presentIndex + 1 && rfl.pass.settings.motion) f.scene.motion = rfl.pass.Motion();
+    rtp::ReflectFrame f; f.scene = frame; f.skyDome = SkyDome12(); f.scene.lit = nullptr; s.motion = MirrorMotionOn(); s.waterMoves = !RrActive() && !(g_rtTune & 4096);   // ("rttune 4096": held, as before) 
+    if (s.motion) { if (ID3D12Resource* m = WetMotion()) f.scene.motion = m; else if (rfl.ranAt == g_presentIndex + 1 && rfl.pass.settings.motion) f.scene.motion = rfl.pass.Motion(); }
     f.water = rfw.tris.data(); f.waterTriangles = (UINT)(rfw.tris.size() / 9);
     const bool color = rfl.reuse && rfl.color12 && rfl.colorAt == g_presentIndex && !reset; f.prevColor = color ? rfl.color12.Get() : nullptr;   // the copy made in the frame just before this one (ReflectKeepScene)
     f.scale[0] = g_renderRatio[0]; f.scale[1] = g_renderRatio[1];

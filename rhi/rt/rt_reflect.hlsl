@@ -85,9 +85,17 @@ Texture2D<float4>   t_waterRaw  : register(t25);   // rgb what the mirror ray me
 struct WaterTri { float3 a, b, c; };               // scene space
 StructuredBuffer<WaterTri> t_waterTris : register(t26);
 
+#define REFL_WET      131072u // wet ground (rt_wet.hlsli): what is traced, how it faces and how smooth it is are the rain's business; the resolve gives rgb = light for the specular target, a = how wet
+#define REFL_DOME     262144u // t_waterRaw is the whole sky (SkyToMap below; rhi\rt\rt_sky_game.inl) in the passes that do not read the water's ray
 GbufView View() { return GbufMake(r_texSize, r_scale); }
 uint2 TracedSize(GbufView v) { return (uint2(v.rect) + r_ratio - 1) / r_ratio; }
 
+// The sky in a direction the picture does not show. The layout is clouds.hlsli's SkyToMap.
+float3 SkySeen(float3 d)
+{
+    if (!(r_flags & REFL_DOME)) return Sky(d);
+    float3 m = float3(d.xy, max((d.z + 0.05) / 1.05, 0)); m /= abs(m.x) + abs(m.y) + m.z; return max(t_waterRaw.SampleLevel(g_clampSampler, float2(m.x + m.y, m.x - m.y) * 0.5 + 0.5, 0).rgb, 0);
+}
 // ---- geometry on the traced grid: rg the normal (octahedral), b = alpha + 2 * source, a = distance (0: not traced) --
 float2 OctEnc(float3 n)
 {
@@ -242,6 +250,8 @@ float3 ShadeHit(uint2 h, float3 at, RtHit ht)
     return ht.emissive + ht.albedo * light;
 }
 
+#include "rt_water.hlsli"
+#include "rt_wet.hlsli"
 // r_sparse: the pixel of a block (2 x 1, 2 x 2) that gets the ray this frame. Drawn afresh each frame, block by block. The pixel then shows its ray times
 // the block's size and the others nothing: right on average, and no two pixels ever share a ray, which is what Ray Reconstruction can average away. (A ray shown by a whole
 // block of 2 x 2 or 4 x 4 pixels is a light square to it, a detail it keeps.)
@@ -262,8 +272,9 @@ void trace(uint3 id : SV_DispatchThreadID)
     // REFL_NOGROUND: a pixel that does not face up is taken first (a rail over the road); an up-facing one is taken if the
     // block has no other, and then asked whether it is ground
     const bool sort = (r_flags & REFL_NOGROUND) != 0;
-    bool want = Wanted(v, px, m, pos, dist, sort);
-    if (!want && (r_flags & REFL_PICK)) {
+    float wetS = 0; float3 wetN = 0; bool want;
+    if (r_flags & REFL_WET) { wetS = WetAt(v, px, pos, dist, wetN); want = wetS > 0; m = 0; } else want = Wanted(v, px, m, pos, dist, sort);
+    if (!want && !(r_flags & REFL_WET) && (r_flags & REFL_PICK)) {
         for (uint k = 1; k < r_ratio * r_ratio && !want; ++k) {
             uint2 o = uint2(k % r_ratio, k / r_ratio), q = h * r_ratio + o; if (any(q >= uint2(v.rect))) continue;
             if (Wanted(v, q, m, pos, dist, sort)) { want = true; px = q; pick = o; }
@@ -282,7 +293,7 @@ void trace(uint3 id : SV_DispatchThreadID)
     {
         if (want) {
             float3 n = GbufNormal(px), toEye = normalize(g_cameraPos - pos);
-            float alpha = ReflAlpha(m.x), a = min(alpha, r_alphaCap);
+            float alpha = ReflAlpha(m.x); if (r_flags & REFL_WET) { n = wetN; alpha = WetAlpha(wetS); } const float a = min(alpha, r_alphaCap);
             if (dot(n, toEye) < 0.02) n = normalize(n + toEye * (0.02 - dot(n, toEye)));   // a bump-mapped normal facing away from the eye
             float3 t, b; Basis(n, t, b);
             float3 ve = float3(dot(toEye, t), dot(toEye, b), dot(toEye, n));
@@ -290,7 +301,8 @@ void trace(uint3 id : SV_DispatchThreadID)
             float3 ld = reflect(-ve, hv); if (ld.z < 0.01) ld.z = 0.02 - ld.z;                // (below the surface: mirrored back above it)
             float3 d = normalize(t * ld.x + b * ld.y + n * ld.z), from = pos + n * Bias(dist);
             RtHit ht; float3 c; uint source; float tHit = 0; bool self = false;
-            if (Closest(from, d, 0, r_rayLength, ht)) {
+            const bool faint = (r_flags & REFL_WET) && WetShare(wetS, dot(n, toEye)) < 0.075;   // hardly to be seen on damp ground at one's feet: the sky's light will do
+            if (!faint && Closest(from, d, 0, ((r_flags & REFL_WET) && wetS < 0.55 ? 4500.0 : r_rayLength), ht)) {
                 float3 at = from + d * ht.t; tHit = ht.t;
                 bool haveNormal = g_instances[ht.inst].attrBase != ~0u;
                 // the surface itself: a point in the reflector's own plane cannot be seen in it. A bump-mapped normal sends
@@ -305,7 +317,7 @@ void trace(uint3 id : SV_DispatchThreadID)
                 source = SRC_SKY;
                 if (r_flags & REFL_MISSKEEP) c = 0;   // (the resolve leaves the game's cube map this ray's share)
                 else if (r_flags & REFL_SKYCUBE) c = max(t_skyCube.SampleLevel(g_clampSampler, d, sqrt(a) * r_skyMips).rgb, 0);
-                else c = Sky(d);
+                else c = SkySeen(d);
             }
             if (self) { c = 0; source = SRC_SKY; tHit = (r_flags & REFL_RAWOUT) ? 0.01 : 0; }   // (REFL_RAWOUT: the surface itself, not the far distance)
             c = Finite(c);
@@ -467,7 +479,6 @@ void atrous(uint3 id : SV_DispatchThreadID)
     u_0[h] = float4(mean, varSum / (wSum * wSum));
 }
 
-#include "rt_water.hlsli"
 // ---- water (REFL_WATER) ---------------------------------------------------------------------------------------------
 // The game draws water after its lighting, into the lit scene, and writes neither the G-buffer nor depth: nothing above
 // knows a pixel is water. So the water surfaces in view arrive as a short list of triangles (t_waterTris; they are NOT
@@ -552,10 +563,10 @@ void water(uint3 id : SV_DispatchThreadID)
                                 const float2 at = clamp(mid + by * inward, 0.02, 0.98);
                                 if (ScreenColor(v, 0, GbufViewDir(v, at * v.rect), 0, false, true, q, 24)) sum += float4(q, 1) * exp(-20 * dot(by, by));
                             }
-                            const float3 soft = lerp(Sky(rd), sum.rgb / max(sum.a, 1e-4), saturate(sum.a / 2)); c = direct ? lerp(sharp, soft, edge) : soft;   // (few places free: mostly the mean colour, so that none of them shows when it goes)
+                            const float3 soft = (r_flags & REFL_DOME) ? SkySeen(rd) : lerp(Sky(rd), sum.rgb / max(sum.a, 1e-4), saturate(sum.a / 2)); c = direct ? lerp(sharp, soft, edge) : soft;   // (few places free: mostly the mean colour, so that none of them shows when it goes)
                         } else c = sharp;
                     }
-                    c = lerp(Sky(rd), c, seen * seen * (3 - 2 * seen)); met = 60000;
+                    c = lerp(SkySeen(rd), c, seen * seen * (3 - 2 * seen)); met = 60000;
                     c = Finite(c); float l = Luma(c); if (l > r_clampLuma) c *= r_clampLuma / l;
                 }
                 float under = 0, lit = 1;
@@ -669,9 +680,35 @@ void resolve(uint3 id : SV_DispatchThreadID)
     s_shown = GbufMotion(id.xy); resolvePixel(id.xy);
     if (r_flags & REFL_MOTION) u_2[id.xy] = float4(s_shown, 0, 0);
 }
+// Wet ground: the filtered mirror picture, stirred by the rings where water stands, times what water reflects at this angle; a = how wet.
+void ResolveWet(GbufView v, uint2 px)
+{
+    float3 pos; float dist; u_0[px] = 0; if (!GbufSurface(v, px, pos, dist)) return;
+    const int2 size = TracedSize(v), base = int2(px / r_ratio); const float2 f = r_ratio > 1 ? frac(float2(px) / r_ratio) : 0; float3 c = 0, n = 0; float s = 0, w = 0, best = 0; int2 at = base;
+    for (int j = 0; j < (r_ratio > 1 ? 4 : 1); ++j) {
+        const int2 o = int2(j & 1, j >> 1), q = min(base + o, size - 1); const float wq = (o.x ? f.x : 1 - f.x) * (o.y ? f.y : 1 - f.y) + 0.001; const float4 gq = t_geo.Load(int3(q, 0)); if (gq.a > 0 && abs(gq.a - dist) > 0.03 * dist + 2) continue; w += wq; if (gq.a <= 0) continue;
+        float3 nq; float aq; uint sq; UnpackGeo(gq, nq, aq, sq); s += WetOf(aq) * wq; n += nq * wq; c += t_a.Load(int3(q, 0)).rgb * wq; if (wq > best) { best = wq; at = q; } }
+    if (best <= 0) return; c /= max(w, 1e-4); s /= max(w, 1e-4); n = normalize(n); const float3 eye = (g_cameraPos - pos) / max(dist, 1e-3); const float pool = saturate(s * 2 - 1); float nv = saturate(dot(n, eye));
+    float2 slope = 0;
+    if (pool > 0.05) {
+        const float2 p = pos.xy + r_rippleAt; const float foot = dist * r_pixelAngle / r_ratio / max(nv, 0.05), fine = saturate(1.4 - foot / 5);
+        if (g_wetRain > 0.01 && fine > 0) slope = 0.16 * fine * WetRings(p, r_rippleTime, smoothstep(0.35, 0.9, g_wetRain));
+        slope += (0.002 + 0.01 * g_wetRain) * (float2(WaterNoise(p / 13 + 0.9 * r_rippleTime), WaterNoise(p / 11 - 0.8 * r_rippleTime + 9)) - 0.5); slope *= pool;
+        // a mirror tilted by the slope shows what stands elsewhere: the way to it on the screen, for a thing as far off as the ray went
+        const float3 rd = reflect(-eye, n), rt = reflect(-eye, normalize(n + float3(slope, 0))); const float tr = t_b.Load(int3(at, 0)).a, far = tr > 0 ? min(tr, 3000.0) : 3000;
+        const float4 a4 = mul(r_worldToClip, float4(pos - 2 * dot(rd * far, n) * n + rd * far, 1)), b4 = mul(r_worldToClip, float4(pos - 2 * dot(rt * far, n) * n + rt * far, 1));
+        if (a4.w > 0 && b4.w > 0) { const int2 q = clamp(int2((float2(px) + (GbufUv(b4) - GbufUv(a4)) * v.rect) / r_ratio), 0, size - 1); const float4 gq = t_geo.Load(int3(q, 0)); if (gq.a > 0) { float3 nq; float aq; uint sq; UnpackGeo(gq, nq, aq, sq); if (WetOf(aq) > 0.7) c = lerp(c, t_a.Load(int3(q, 0)).rgb, saturate(pool * 2)); } }
+        nv = saturate(nv + dot(slope, eye.xy));
+    }
+    const float share = WetShare(s, nv);
+    if (r_debug >= 1) { u_0[px] = float4(r_debug == 1 ? c : r_debug == 2 ? float3(saturate(s * 2), pool, 0) : share.xxx, s); return; }
+    if ((r_flags & REFL_MOTION) && pool > 0.5 && share > 0.25) { const float tr = t_b.Load(int3(at, 0)).a; s_shown = MotionMirrored(v, px, pos, dist, n, tr > 0 ? tr : 60000.0); }
+    u_0[px] = float4(Finite(c) * share, s);
+}
 void resolvePixel(uint2 px)
 {
     GbufView v = View();
+    if (r_flags & REFL_WET) { ResolveWet(v, px); return; }
     if (r_flags & REFL_RAWOUT) u_1[px] = 0;   // no ray: what this pixel shows moves with the surface
     if (r_flags & REFL_WATER) { float4 wr; if (WaterAt(v, px, wr)) { u_0[px] = wr; return; } if (r_waterFlags & 1) { u_0[px] = 0; return; } }
     float3 pos; float dist;

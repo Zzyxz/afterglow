@@ -222,7 +222,7 @@ static float AirGround(const RayViewArgs& ray, float water)
 static int GodraysRun(int stage, void* a, void* b);
 extern "C" __declspec(dllexport) int __cdecl F4RHI_SunGodrays(int stage, void* a, void* b)
 {
-    const int r = GodraysRun(stage, a, b); if (stage == 1) LampAirLay(a, b); return r;   // the lamps' air is traced with the shafts when there are any, in one submission
+    const int r = GodraysRun(stage, a, b); if (stage == 1) { RainbowLay(a, b); LampAirLay(a, b); } return r;   // the lamps' air is traced with the shafts when there are any, in one submission
 }
 static int GodraysRun(int stage, void* a, void* b)
 {

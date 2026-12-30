@@ -819,6 +819,16 @@ See [3.12](#312-performance-hitches-and-loading): these are hitch fixes to the s
   that path bypassed the traced indirect light and lamp shadows.
 - **Fix:** the game's setting is held at 0. Every earlier picture with many lights in view is void.
 
+### Wet streets, puddles, the sky in water, rainbows (0.6.0)
+
+`F4RHI_WETGROUND` (1 in play; `rhi/rt/rt_wet.hlsli`, `rhi/rt/rt_wet_game.inl`): a second run of the reflections' passes for ground under the
+open sky. Dry when a game is loaded; in rain the film comes in a minute, puddles after it in about four, and after it they shrink within five
+(the game's running time; slept or waited time counts too). Rings only while it rains. The game's own glossy puddles are mirrors in any weather.
+One ray for four pixels: 0.4 to 1.2 ms in rain, 0.05 ms dry (RX 7900 XTX, 1440p, Quality); one a pixel (`F4RHI_WETGROUND_RES=1`) looks the same for 3 ms.
+`rhi/rt/rt_sky_game.inl`: the sky as a 256 x 256 map with our clouds, for mirror rays that leave the picture (water too), and `F4RHI_RAINBOW`.
+Water's rays are now also given the motion of the mirrors before them (the line had been lost behind a comment).
+Community Shaders has no wet ground of its own in 0.6.0, so nothing is handed over.
+
 #### Your own shadow, and long shadows
 
 `F4RHI_PLAYERSHADOW` (on in play) lets the hidden third-person body cast a traced shadow in first person. The game stops

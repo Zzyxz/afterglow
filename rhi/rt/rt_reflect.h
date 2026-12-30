@@ -24,6 +24,7 @@ struct ReflectFrame {
     ID3D12Resource* prevColor = nullptr;  // last frame's lit scene colour, linear (the game's target 1 before tone mapping), same size as the
                                           // other targets; null: every hit is lit here and every miss is the cube map or the ambient
     ID3D12Resource* skyCube = nullptr;    // a cube map of the sky in scene space, linear, for misses that are not on screen; null: the ambient
+    ID3D12Resource* skyDome = nullptr;    // the sky as one flat picture (rt_sky_game.inl), for the same misses
     ID3D12Resource* envmap = nullptr;     // the game's target 29 (y: cube-map index, z: its scale), for ReflectSettings::envOnly and for the weight
     ID3D12Resource* albedo = nullptr;     // the game's target 26, for ReflectSettings::metal (its alpha holds the materials' marks)
     float scale[2] = { 1, 1 };            // the share of its targets the game rendered into this frame (DLSS quality: 0.667)
@@ -86,6 +87,7 @@ struct ReflectSettings {
     float waterTime = 0, waterAt[2] = {};   // the waves' clock in seconds, and what added to a scene point gives its place in the world
     float waveTall = 0, waveLength = 520, waveHeading = 0.6f, waterFoam = 0, waterDepth = 0, waterEdge[3] = { 0, 0, 1e6f };   // live: crest to trough (0: flat with faint ripples), longest wave, where it runs (radians); strength of foam and of the water's own colour (rt_water.hlsli); the square the game has loaded: centre (scene space) and half its side
     float waterMaxDist = 12000.0f;  // water further from the camera is left alone (fading over the last fifth)
+    bool  wet = false, wetGame = false; float wetFilm = 0, wetPools = 0, wetRain = 0, wetGain = 1;   // wet ground and nothing else (rt_wet.hlsli); Result(): rgb for the specular light, a = how wet (0 dry, 0.5 soaked, 1 a puddle)
     UINT  debug = 0;                // 0 none; 2 where each ray's colour came from (green: last frame's picture, red: lit here, cyan: sky from the picture, blue: cube map / ambient); 3 alpha; 4 hit distance; 5 history length; 6 the raw trace
 };
 // What a denoiser outside this file is handed (ReflectSettings::denoise is then skipped): NRD's specular input is the same thing.

@@ -35,7 +35,7 @@ struct ReflCb {                    // rt_reflect.hlsl: ReflCb
 };
 static_assert(sizeof(ReflCb) == 304 && sizeof(ReflCb) <= 768, "ReflCb must match rt_reflect.hlsl");
 enum { P_TRACE, P_TEMPORAL, P_ATROUS, P_RESOLVE, P_WATER, P_COUNT };
-enum : UINT { REFL_REUSE = 1, REFL_SKYCUBE = 2, REFL_ENVONLY = 4, REFL_NOVIRTUAL = 8, REFL_W_VANILLA = 16, REFL_W_GGX = 32, REFL_ENVMAP = 64, REFL_MISSKEEP = 128, REFL_PICK = 256, REFL_W_ENVSCALE = 512, REFL_SOFTGATE = 4096, REFL_STEADY = 8192, REFL_METAL = 16384, REFL_RAWOUT = 32768, REFL_WATER = 1024, REFL_NOGROUND = 2048, REFL_MOTION = 65536 };
+enum : UINT { REFL_REUSE = 1, REFL_SKYCUBE = 2, REFL_ENVONLY = 4, REFL_NOVIRTUAL = 8, REFL_W_VANILLA = 16, REFL_W_GGX = 32, REFL_ENVMAP = 64, REFL_MISSKEEP = 128, REFL_PICK = 256, REFL_W_ENVSCALE = 512, REFL_SOFTGATE = 4096, REFL_STEADY = 8192, REFL_METAL = 16384, REFL_RAWOUT = 32768, REFL_WATER = 1024, REFL_NOGROUND = 2048, REFL_MOTION = 65536, REFL_WET = 131072, REFL_DOME = 262144 };
 enum { kCbSlots = 64, kCbHalf = 768, kCbSize = 2 * kCbHalf };   // a slot: RtCb, then ReflCb (768 as rt_passes.cpp's slot: rtp::Constants is 576 bytes since the merge with w3-rtscale and w3-lights)
 static_assert(sizeof(Constants) <= kCbHalf, "the constants no longer fit their half of a slot");
 const D3D12_RESOURCE_STATES kRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, kWrite = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
@@ -188,7 +188,7 @@ void Reflections::Dispatch(ID3D12GraphicsCommandList4* list, int pipeline, const
 {
     const Frame& f = frame_.scene;
     ID3D12Resource* srv[kSrvs] = { blue_.r.Get(), f.depth, f.normal, f.motion, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, frame_.material, frame_.prevColor, frame_.skyCube, frame_.envmap,
-                                   waterBound_ ? wgeo_.r.Get() : settings.metal ? frame_.albedo : nullptr, waterBound_ ? wraw_.r.Get() : nullptr };   // (bound for the resolve alone: the water pass writes them)
+                                   waterBound_ ? wgeo_.r.Get() : settings.metal || settings.wet ? frame_.albedo : nullptr, waterBound_ ? wraw_.r.Get() : frame_.skyDome };   // (bound for the resolve alone: the water pass writes them)
     ID3D12Resource* out[kUavs] = {};
     for (int i = 0; i < 6; ++i) if (own[i]) { Use(list, *own[i], kRead); srv[4 + i] = own[i]->r.Get(); }
     for (int i = 0; i < kUavs; ++i) if (uav[i]) { Use(list, *uav[i], kWrite); out[i] = uav[i]->r.Get(); }
@@ -274,6 +274,8 @@ void Reflections::Prepare(ID3D12GraphicsCommandList4* list, const ReflectFrame& 
         r.waterFlags = (s.waterOnly ? 1u : 0u) | (s.waterFar ? 2u : 0u) | (s.waterMoves ? 4u : 0u); r.ripple = s.waterRipple; r.rippleTime = s.waterTime; r.rippleAt[0] = s.waterAt[0]; r.rippleAt[1] = s.waterAt[1];
         r.waveTall = s.waveTall; r.waveLen = s.waveLength; r.waveHeading = s.waveHeading; r.foam = s.waterFoam; r.waterDepth = s.waterDepth; for (int k = 0; k < 3; ++k) r.edge[k] = s.waterEdge[k];
     }
+    if (s.wet) { r.flags = (r.flags & ~(REFL_ENVONLY | REFL_MISSKEEP | REFL_PICK | REFL_NOGROUND | REFL_SOFTGATE | REFL_METAL)) | REFL_WET; r.waveTall = s.wetFilm; r.waveLen = s.wetPools; r.waveHeading = s.wetRain; r.foam = s.wetGain; r.waterDepth = s.wetGame ? 1.0f : 0.0f; r.rippleTime = s.waterTime; r.rippleAt[0] = s.waterAt[0]; r.rippleAt[1] = s.waterAt[1]; }
+    if (frame_.skyDome) r.flags |= REFL_DOME;
     frame_.water = nullptr;
     r.envGain = s.envGain;
     r.glossMin = s.glossMin; r.glossFade = s.glossFade; r.strengthMin = s.strengthMin; r.alphaCap = (std::max)(0.001f, s.alphaCap);

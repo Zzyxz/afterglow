@@ -257,6 +257,7 @@ static void ReflectCompose(const game::RendererData* rd, const UINT* rtIds, int 
     if (SUCCEEDED(c->FinishCommandList(FALSE, &cl))) { g.context11->ExecuteCommandList(cl.Get(), TRUE); ++rfl.composed; }
 }
 
+static bool WetInputs11(const game::RendererData* rd, const UINT* rtIds, bool interior); static bool WetRun12(const rtp::Frame& frame, bool reset); static void WetCompose(const game::RendererData* rd, const UINT* rtIds, int secondTarget); static bool WetRan(); static ID3D12Resource* WetMotion(); static rtp::Reflections& WetPass(); static ID3D12Resource* SkyDome12();   // rt_wet_game.inl
 #include "rt_water_game.inl"   // water: waves, depth, foam and its mirror (F4RHI_RTREFLECT_WATER)
 static void ReflectKeepScene1(void* rendererData, void* renderTargetManager);
 // Render_PreUI, after the forward and refraction passes: this frame's lit scene for next frame's rays.
@@ -268,7 +269,7 @@ static void ReflectKeepScene(void* rendererData, void* renderTargetManager)
 }
 static void ReflectKeepScene1(void* rendererData, void* renderTargetManager)
 {
-    if (rfl.failed || !rfl.reuse || rfl.colorFailed || (rfl.ranAt != g_presentIndex + 1 && rfw.ranAt != g_presentIndex + 1)) return;   // (only on frames a pass ran)
+    if (rfl.failed || !rfl.reuse || rfl.colorFailed || (rfl.ranAt != g_presentIndex + 1 && rfw.ranAt != g_presentIndex + 1 && !WetRan())) return;   // (only on frames a pass ran)
     const game::RendererData* rd = static_cast<const game::RendererData*>(rendererData);
     const UINT main = (reinterpret_cast<const UINT*>(static_cast<const char*>(renderTargetManager) + game::kRenderTargetIds))[game::RT_MAIN];
     ID3D11Texture2D* src = main < 101 ? rd->renderTargets[main].texture : nullptr; if (!src) return;

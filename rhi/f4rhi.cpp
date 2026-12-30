@@ -6113,6 +6113,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
     if (!g_reflNow) want &= ~(16 | 32);   // "rtset refl 0"
     if ((want & 16) && !ReflectInputs11(rd, rtIds)) want &= ~16;
     if ((want & 32) && !WaterInputs11()) want &= ~32;
+    const bool wetNow = WetInputs11(rd, rtIds, lr.interior);
     AtlasService(); TableService();
     if (LodAlphaService()) g_lodAlpha.bind = true;   // F4RHI_LODCASTERS_TREES
     if (dv.src != depth || !dv.srcSrv) {
@@ -6267,8 +6268,11 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
         if (rn.passes.nrd && !rn.nrd.Ready() && !rn.nrdLost) { rn.nrdLost = true; Log("rt passes: NRD stopped (%s); the passes' own denoiser runs from here", rn.nrd.Error()); }
         rn.kept = f; rn.preparedAt = g_presentIndex + 1; rn.cameraEntry = pick.picked; memcpy(rn.eyeNow, eye, sizeof eye); memcpy(rn.posAdjustNow, cam.posAdjust, sizeof rn.posAdjustNow);
         if ((want & 16) && !ReflectRun12(f, !continued || jumped)) want &= ~16;   // reflections: on this list, after the other passes; the jitter is f.c.jitter (one convention: integration_w3.md section 3)
+        ID3D12Resource* const dome = SkyDome12(); if (dome) Transition(dome, D3D12_RESOURCE_STATE_COMMON, kRead);
+        const bool wetRan = wetNow && WetRun12(f, !continued || jumped);
         if ((want & 32) && !WaterRun12(f, !continued || jumped)) want &= ~32;
-        if (MirrorMotionOn() && (want & (16 | 32))) { rtp::Reflections& p = want & 32 ? rfw.pass : rfl.pass; if (p.settings.motion) { p.ParkMotion(rt.list.Get()); mirrorMotion.map = p.Motion(); mirrorMotion.at = g_presentIndex + 1; } }
+        if (dome) Transition(dome, kRead, D3D12_RESOURCE_STATE_COMMON);
+        if (MirrorMotionOn() && ((want & (16 | 32)) || wetRan)) { rtp::Reflections& p = want & 32 ? rfw.pass : wetRan ? WetPass() : rfl.pass; if (p.settings.motion) { p.ParkMotion(rt.list.Get()); mirrorMotion.map = p.Motion(); mirrorMotion.at = g_presentIndex + 1; } }
         auto out = [&](ID3D12Resource* from, ID3D12Resource* to) {   // the results stay the passes' own (history); the Direct3D 11 side reads a copy
             Transition(from, kRead, D3D12_RESOURCE_STATE_COPY_SOURCE); Transition(to, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
             D3D12_TEXTURE_COPY_LOCATION dst = {}, src = {}; dst.pResource = to; src.pResource = from; const D3D12_BOX box = { 0, 0, 0, RenderW(), RenderH(), 1 };   // only what was rendered (the rest of both textures is never looked at)
@@ -6839,6 +6843,7 @@ __declspec(dllexport) int __cdecl F4RHI_Ambient(int stage, void* rendererData, v
         UINT ds = dsIds[game::DS_MAIN];
         if (reflect) {   // (the ambient itself is not touched by them: with nothing else on, the game draws it as it is)
             if (RtNextRun(rd, rtIds, dsIds) & 16) ReflectCompose(rd, rtIds, secondTarget);
+            WetCompose(rd, rtIds, secondTarget);
             if (!gi && !g_ambientOcclusion.load(std::memory_order_relaxed)) return 0;
         }
         RayViewArgs ray = {}; ray.fromGame = true; ray.depthMin = GameDepthMin(); ray.bias = 1.0f;
@@ -6967,6 +6972,8 @@ __declspec(dllexport) int __cdecl F4RHI_Ambient(int stage, void* rendererData, v
 #include "fire/firelight.inl"       // flames as lights (F4RHI_FIRE_LIGHT)
 #include "sky/clouds.inl"
 #include "sky/air.inl"     // lamps in the air, the haze of rooms (F4RHI_LAMPAIR)
+#include "rt/rt_sky_game.inl"   // the sky as a map, for mirrors; rainbows
+#include "rt/rt_wet_game.inl"   // wet ground and puddles (F4RHI_WETGROUND)
 #include "sun/godrays.inl"   // sun shafts without the cascades (F4RHI_GODRAYS): F4RHI_SunGodrays, GodraysOn
 #include "smoke/volume.inl"        // F4RHI_SMOKE: the smoke puffs as a volume
 #include "fire/flames.inl"           // F4RHI_FIRE: the flames coloured by their heat
