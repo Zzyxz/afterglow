@@ -111,7 +111,7 @@ static bool WaterRun12(const rtp::Frame& frame, bool reset)
       const D3D12_BOX box = { 0, 0, 0, w, h, 1 }; g.list->CopyTextureRegion(&dst, 0, 0, 0, &src, &box); }
     Transition(rfw.out12.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON); Transition(rfw.pass.Result(), D3D12_RESOURCE_STATE_COPY_SOURCE, kRead);
     rfw.ranAt = g_presentIndex + 1;
-    if (++rfw.frames % 600 == 30) { Log("better water: %u triangles this frame; frames with water %ld, drawn %ld; water geometries registered %ld (refused %ld)", f.waterTriangles, rfw.frames, rfw.drawn, g_waterSeen.exchange(0), g_waterRefused.load()); }
+    if (++rfw.frames % 600 == 30) { Log("better water: %u triangles this frame; the eye %.1f units above the nearest; frames with water %ld, drawn %ld; water geometries registered %ld (refused %ld)", f.waterTriangles, frame.c.cameraPos[2] - rfw.tris[2], rfw.frames, rfw.drawn, g_waterSeen.exchange(0), g_waterRefused.load()); }
     return true;
 }
 static void WaterDraw11(const game::RendererData* rd, UINT main)

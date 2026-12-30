@@ -47,9 +47,14 @@ struct WaterPoint { float3 dir; float2 world; float dist, under, way, sun; };   
 float WaterFoam(WaterPoint w, float foot, float crest, float2 slope)
 {
     if (r_foam <= 0) return 0;
-    float drift = WaterNoise(w.world / 90 + r_rippleTime * 0.05), rim = saturate(1 - w.under / 16);
+    float drift = WaterNoise(w.world / 90 + r_rippleTime * 0.05);
+    // The bed is made of large flat triangles: lines of one depth on it are straight, with corners at its vertices. What the foam goes by is
+    // bent by noise of three sizes, more of it further out, so that neither its rim nor the runs on the shore draw them.
+    const float bent = (WaterNoise(w.world / 47 + 11.3) - 0.5) * 22 + (WaterNoise(w.world / 19 + 3.7) - 0.5) * 12 + (WaterNoise(w.world / 7) - 0.5) * 5;
+    w.under = max(w.under + bent * saturate(w.under / 6 + 0.35), 0);
+    const float rim = smoothstep(0, 1, saturate(1 - w.under / 22));
     // sheets of it that run up the shore one after the other, each broken along its length
-    float run = frac(w.under / 34 + r_rippleTime * 0.16 + 0.9 * drift), line_ = smoothstep(0.62, 0.95, run) * smoothstep(1, 0.97, run) * saturate(1.15 - w.under / 48) * saturate(w.under / 2);
+    float run = frac(w.under / 34 + r_rippleTime * 0.16 + 0.9 * drift), line_ = smoothstep(0.45, 0.85, run) * smoothstep(1, 0.88, run) * saturate(1.15 - w.under / 48) * smoothstep(12, 26, w.under);
     float touch = 0.8 * saturate(1 - w.way / 9), caps = 0.55 * smoothstep(0.80, 0.98, crest);
     float want = max(max(rim * (0.45 + 0.4 * drift), line_ * (0.35 + 0.6 * drift)), max(touch, caps)); if (want < 0.02) return 0;
     float fine = saturate(1.6 - foot / 5);   // threads narrower than a pixel become an even tone

@@ -607,12 +607,16 @@ bool WaterAt(GbufView v, uint2 px, out float4 o)
     }
     if (wAll <= 0) return false;
     n = normalize(n); t /= wAll;
+    { const float4 cs = mul(r_worldToClip, float4(g_cameraPos + dir * t, 1)); if (cs.z <= 0) return false; }   // nearer than the near plane: the game has cut its water away here, and shows what lies under it
     WaterPoint p; p.dir = dir; p.dist = t; p.under = max(under / wAll, 0); p.sun = (g_flags & RT_FLAG_SUN) ? sun / wAll : 0; p.way = min(dist - t, 1e4);
     float facing = max(-dot(n, dir), 0.02), foot = t * r_pixelAngle / r_ratio / facing; p.world = g_cameraPos.xy + dir.xy * t + r_rippleAt;
     // waves: lower over a shallow bed, lower where the wind is weak; a pixel looks a little further on where the surface has sunk below the sheet
-    float2 slope = r_ripple * Waves(p.world, foot); float crest = 0, lost = 0;
+    // The eye close above the surface (going under, or swimming): waves as tall as its height would jump about before it, and all of it would go at
+    // once as the eye passes the sheet. The waves sink first, then the rest gives way to the game's own water.
+    const float above = -dot(n, dir) * t, near_ = smoothstep(1, 14, above);
+    float2 slope = r_ripple * near_ * Waves(p.world, foot); float crest = 0, lost = 0;
     if (r_waveTall > 0) {
-        float gust = 0.55 + 0.75 * WaterNoise(p.world / 1900 + r_rippleTime * 0.02), tall = r_waveTall * gust * saturate(p.under / (3 * r_waveTall)) * (1 + saturate((p.under - 500) / 900)) * ((g_flags & RT_FLAG_SUN) ? 1 : 0.3);
+        float gust = 0.55 + 0.75 * WaterNoise(p.world / 1900 + r_rippleTime * 0.02), tall = r_waveTall * gust * saturate(p.under / (3 * r_waveTall)) * (1 + saturate((p.under - 500) / 900)) * ((g_flags & RT_FLAG_SUN) ? 1 : 0.3) * smoothstep(0.5, 3.5, above / r_waveTall);
         if (tall > 0.05) {
             float3 w = WaveField(p.world, foot, lost); float2 on = dir.xy * (tall * (1 - w.z) / max(facing, 0.12));
             w = WaveField(p.world + on, foot, lost); slope += w.xy * tall; lost *= tall; crest = w.z * saturate(gust);
@@ -622,7 +626,7 @@ bool WaterAt(GbufView v, uint2 px, out float4 o)
     {   // the waves tilt the mirror: this pixel shows what the flat one shows at the pixel whose ray leaves in the same direction
         float3 seen = reflect(reflect(dir, nw), n);
         if (dot(n, seen) < -0.012) { float4 cs = mul(r_worldToClip, float4(g_cameraPos + seen * 1e5, 1));
-            if (cs.w > 0) { float2 un = (GbufUv(cs) + ((r_waterFlags & 4) ? r_jitter : 0)) * v.rect / r_ratio - 0.5; int2 qn = int2(un + 0.5); if (all(qn >= 0) && all(qn < size) && t_waterGeo.Load(int3(qn, 0)).z > 0) u = un; } }
+            if (cs.w > 0) { float2 un = (GbufUv(cs) + ((r_waterFlags & 4) ? r_jitter : 0)) * v.rect / r_ratio - 0.5; un = clamp(un, 0, float2(size) - 1); /* (past the picture's edge: the edge's, where falling back to the flat mirror drew a line) */ int2 qn = int2(un + 0.5); if (t_waterGeo.Load(int3(qn, 0)).z > 0) u = un; } }
     }
     int2 ip = int2(floor(u)); float2 f = u - ip; float3 sum = 0; float met = 0, wm = 0, inv = 0;
     for (int j = 0; j < 4; ++j) {
@@ -630,7 +634,7 @@ bool WaterAt(GbufView v, uint2 px, out float4 o)
         float w = (k.x ? f.x : 1 - f.x) * (k.y ? f.y : 1 - f.y) + 0.01; float4 c = t_waterRaw.Load(int3(q, 0)); sum += c.rgb * w; if (c.a > 0) { met += w; inv += w / c.a; } wm += w;
     }
     float2 off = abs(p.world - r_rippleAt - r_edgeAt); float edge = saturate((r_edgeHalf - max(off.x, off.y)) / 3500);   // gives way to the stand-in instead of ending in a line
-    float far = saturate((r_waterMaxDist - t) / (0.2 * r_waterMaxDist)) * edge * edge * (3 - 2 * edge), cosV = max(-dot(nw, dir), 0.01) + 0.5 * lost;
+    float far = saturate((r_waterMaxDist - t) / (0.2 * r_waterMaxDist)) * edge * edge * (3 - 2 * edge) * near_, cosV = max(-dot(nw, dir), 0.01) + 0.5 * lost;
     float share = met > 1e-4 ? min((0.02 + 0.98 * pow(saturate(1 - cosV), 5)) * r_waterGain, r_waterCap) * (met / wm) * far : 0;
     float3 mirror = met > 1e-4 ? sum / met : 0, add = 0; float way = 0, foam = 0;
     float3 sky = Sky(float3(0, 0, 1)); sky = lerp(sky, Luma(sky), 0.5); float3 sunIn = g_sunColor * p.sun;
