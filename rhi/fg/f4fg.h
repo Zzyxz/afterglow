@@ -91,7 +91,11 @@ void SetMultiplier(int multiplier);
 // The most pictures a second the display path takes (the refresh rate, or a driver frame limit below it); 0: no ceiling.
 // With one set, the multiplier in use is the largest, up to SetMultiplier's, that fits under it at the host's own
 // frame rate, re-chosen as that rate changes (1, so no generation, when the host alone is near the ceiling).
-void SetPresentCeiling(double presentsPerSecond);
+// fill > 0 (for 2x on a display whose half is still a fair rate, 100 to 130 Hz): 2x whenever the host alone fills less than this share of the
+// ceiling; the host is then held to half of it by its owner, who tells the time it waited by Held(). Chosen(): the multiplier in use.
+void SetPresentCeiling(double presentsPerSecond, double fill = 0);
+void Held(double seconds);
+int Chosen();
 // How early a frame's first picture may be ready before its turn without the presenting thread pulling its turns
 // forward, as a fraction of a slot (the time between two pictures): 0.5 at the start, 0.05 to 0.5 accepted. This is the
 // room for the host's frame time to vary without a picture coming late; it is also time every picture waits. Smaller:

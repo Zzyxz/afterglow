@@ -19,7 +19,9 @@ namespace f4fg {
 int Init(const InitDesc& desc) { if (desc.log) desc.log("fg: this build has no frame generation (made without the DLSS SDK and without the frame generation part of the FSR SDK)"); return 0; }
 void Shutdown() {}
 void SetMultiplier(int) {}
-void SetPresentCeiling(double) {}
+void SetPresentCeiling(double, double) {}
+void Held(double) {}
+int Chosen() { return 1; }
 void SetSlack(double) {}
 void SetDisplayRate(double, double) {}
 void CaptureTo(const char*, char* text, size_t size) { if (size) *text = 0; }
@@ -87,7 +89,7 @@ struct State {
     ffxContext ffx = nullptr; UINT64 ffxFrame = 0; ComPtr<ID3D12RootSignature> hudRoot; ComPtr<ID3D12PipelineState> hudPso; ComPtr<ID3D12DescriptorHeap> hudHeap;
     struct { PfnFfxCreateContext create; PfnFfxDestroyContext destroy; PfnFfxConfigure configure; PfnFfxQuery query; PfnFfxDispatch dispatch; } api = {};
 #endif
-    int maxMultiplier = 0; std::atomic<int> multiplier{ 1 }; std::atomic<double> ceiling{ 0 }, slack{ 0.5 }; int chosen = 1;
+    int maxMultiplier = 0; std::atomic<int> multiplier{ 1 }; std::atomic<double> ceiling{ 0 }, slack{ 0.5 }, fill{ 0 }; int chosen = 1, steady = 0; double whole = 0, upAt = 0, downAt = -100, stay = 10;
     UINT renderW = 0, renderH = 0;
     ComPtr<ID3D12Resource> interp[kSets][kMaxGenerated], real[kSets]; std::vector<ComPtr<ID3D12Resource>> buffers;
     ComPtr<ID3D12Fence> fence; UINT64 fenceValue = 0; std::mutex submitLock;   // Execute + Signal as one step, from either thread
@@ -252,7 +254,7 @@ bool FfxRecord(ID3D12GraphicsCommandList* l, const Frame& f, ID3D12Resource* out
     ffxReturnCode_t r = s.api.configure(&s.ffx, &g.header); if (r != FFX_API_RETURN_OK) { if (s.evaluateFailed < 5) Log("fg: FSR configure failed, %u", (unsigned)r); return false; }
     ffxDispatchDescFrameGenerationPrepareV2 p = {}; p.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION_PREPARE_V2; p.frameID = id; p.commandList = l;
     p.renderSize = { f.renderWidth ? f.renderWidth : s.renderW, f.renderHeight ? f.renderHeight : s.renderH }; p.jitterOffset = { c.jitter[0], c.jitter[1] }; p.motionVectorScale = { c.mvecScale[0], c.mvecScale[1] };
-    p.frameTimeDelta = s.interval > 0 ? (float)(s.interval * 1000.0) : 16.7f; p.reset = reset; p.cameraNear = c.cameraNear; p.cameraFar = c.cameraFar; p.cameraFovAngleVertical = c.cameraFov; p.viewSpaceToMetersFactor = 1 / 70.0f;   // 70 of the game's units are a metre
+    { const double each = s.fill.load() > 0 ? s.whole : s.interval; p.frameTimeDelta = each > 0 ? (float)(each * 1000.0) : 16.7f; } p.reset = reset; p.cameraNear = c.cameraNear; p.cameraFar = c.cameraFar; p.cameraFovAngleVertical = c.cameraFov; p.viewSpaceToMetersFactor = 1 / 70.0f;   // 70 of the game's units are a metre
     p.depth = ffxApiGetResourceDX12(f.depth.texture, read); p.motionVectors = ffxApiGetResourceDX12(f.motion.texture, read);
     memcpy(p.cameraPosition, c.cameraPos, 12); memcpy(p.cameraUp, c.cameraUp, 12); memcpy(p.cameraRight, c.cameraRight, 12); memcpy(p.cameraForward, c.cameraFwd, 12);
     r = s.api.dispatch(&s.ffx, &p.header); if (r != FFX_API_RETURN_OK) { if (s.evaluateFailed < 5) Log("fg: FSR prepare failed, %u", (unsigned)r); return false; }
@@ -510,7 +512,9 @@ void SetMultiplier(int multiplier)
     if (s.multiplier.exchange(multiplier) != multiplier) Log("fg: multiplier %d", multiplier);
 }
 
-void SetPresentCeiling(double presentsPerSecond) { s.ceiling = presentsPerSecond > 0 ? presentsPerSecond : 0; }
+void SetPresentCeiling(double presentsPerSecond, double fill) { s.ceiling = presentsPerSecond > 0 ? presentsPerSecond : 0; s.fill = fill > 0 ? fill : 0; }
+void Held(double seconds) { s.softHeld = s.softHeld.load() + seconds; }
+int Chosen() { return s.chosen; }
 
 void SetDisplayRate(double presentsPerSecond, double blockTest) { s.display = presentsPerSecond > 0 ? presentsPerSecond : 0; s.blockTest = blockTest; }
 void SetSlack(double fractionOfSlot) { s.slack = fractionOfSlot < 0.05 ? 0.05 : fractionOfSlot > 0.5 ? 0.5 : fractionOfSlot; }
@@ -552,6 +556,7 @@ HRESULT Present(const Frame& f, UINT syncInterval)
     double t = Now();
     // The host's own frame interval: from one call to the next, less the time the last call was held back here (so a
     // presenting thread that cannot keep up does not stretch the interval it paces by, which would never recover).
+    if (s.lastHostTime > 0) { const double all = t - s.lastHostTime; s.whole = all > 0.25 || s.whole <= 0 ? (all > 0.25 ? 0.25 : all) : s.whole + (all - s.whole) * 0.1; }   // with every wait in it
     if (s.lastHostTime > 0) { double dt = t - s.lastHostTime - s.lastHeld - s.softHeld.exchange(0); if (dt < 0.001) dt = 0.001; if (dt > 0.25 || s.interval <= 0) s.interval = dt > 0.25 ? 0.25 : dt; else s.interval += (dt - s.interval) * 0.1; }
     s.lastHostTime = t;
     { std::unique_lock<std::mutex> hold(s.lock); s.done.wait(hold, [] { return s.unfinished < kSets; }); }   // the set about to be written is no longer shown
@@ -565,7 +570,18 @@ HRESULT Present(const Frame& f, UINT syncInterval)
     // The pace pictures are spaced by: the host's own interval, or the card's time for a frame when that is the longer
     // (a host bound by the card is held back, and time held back is not in its interval).
     const double gpuBusy = s.gpuBusy.load(), pace = s.interval > gpuBusy ? s.interval : gpuBusy > 0.25 ? 0.25 : gpuBusy;
-    if (ceiling > 0 && multiplier > 1 && pace > 0) {
+    const double fill = s.fill.load();
+    if (ceiling > 0 && multiplier > 1 && pace > 0 && fill > 0) {
+        // Up is decided while nothing holds the host, by its real interval (`whole`). Held to half the display's rate its own speed is only guessed (its
+        // work without the waits, and the card's time, which misses what the card did before the last list): so down only when that says there is
+        // room for a good deal more than the display takes, and if it proves wrong the next try waits longer. A menu or a loading screen starts anew.
+        int now = s.chosen < 2 ? 1 : 2; const double room = ceiling * pace;
+        if (!f.gameFrame || f.reset) { now = 1; s.steady = 0; }
+        else if (now == 1) { if (++s.steady > 24 && ceiling * s.whole * fill >= 1) { now = 2; if (t - s.downAt < 4) s.stay = s.stay < 160 ? s.stay * 2 : 160; s.upAt = t; s.steady = 0; } }
+        else if (room < 0.7 && t - s.upAt > s.stay) { if (++s.steady > 60) { now = 1; s.downAt = t; s.steady = 0; } } else s.steady = 0;
+        if (now != s.chosen) { static int said = 0; if (said++ < 40) Log("fg: %d picture(s) a rendered frame (frame interval %.2f ms, %.2f without waits, ceiling %.0f a second, 2 below %.0f)", now, s.whole * 1000.0, pace * 1000.0, ceiling, ceiling * fill); s.chosen = now; }
+        multiplier = now;
+    } else if (ceiling > 0 && multiplier > 1 && pace > 0) {
         double room = ceiling * pace; int now = s.chosen < 1 ? 1 : s.chosen > multiplier ? multiplier : s.chosen;
         if (room >= now + 1.08) now = (int)(room - 0.08); else if (room < now - 0.02) now = (int)(room + 0.02);
         if (now < 1) now = 1; if (now > multiplier) now = multiplier;
@@ -624,7 +640,8 @@ HRESULT Present(const Frame& f, UINT syncInterval)
     UINT64 v = Run(s.hostRing, l); if (!v) return E_FAIL;
     if (evaluate) s.lastEval = v;
     s.prevJobFence = s.lastJobFence.load(); s.lastJobFence = v;
-    { std::lock_guard<std::mutex> hold(s.lock); s.jobs.push_back({ set, v, generatedCount, pace > 0 ? pace : 1.0 / 60, syncInterval, f.tag, t, Now() }); ++s.unfinished; }
+    const double apart = s.fill.load() > 0 && multiplier > 1 && ceiling > 0 && pace < 2 / ceiling ? 2 / ceiling : pace;   // (held to half of the display's rate: that far apart)
+    { std::lock_guard<std::mutex> hold(s.lock); s.jobs.push_back({ set, v, generatedCount, apart > 0 ? apart : 1.0 / 60, syncInterval, f.tag, t, Now() }); ++s.unfinished; }
     s.wake.notify_one();
     s.evalMsSum += (Now() - t) * 1000.0; if (++s.evalMsCount >= 60) { s.evalMs = (s.evalMsSum - s.heldSum * 1000.0) / s.evalMsCount; s.heldMs = s.heldSum * 1000.0 / s.evalMsCount; s.startWaitMs = s.startWaitSum * 1000.0 / s.evalMsCount; s.startWaitSum = 0; s.evalMsSum = 0; s.heldSum = 0; s.evalMsCount = 0; }
     return s.presentResult.exchange(S_OK);

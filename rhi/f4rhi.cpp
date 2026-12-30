@@ -4283,6 +4283,7 @@ static void RtNextEndOfFrame(void* rendererData, void* renderTargetManager);
 static void FwdClear();   // forward surfaces (F4RHI_DXIL_RT), further down
 static void FogTick();   // F4RHI_FOG_FAR, further down
 namespace metal { static void Start(); static void Tick(); static float knobs[4]; } static void ColourTick(); static float g_skinHair[2] = {}; static float g_bounceGrey = 0; static float g_rrHue = 1;   // F4RHI_HDR_COLOUR, F4RHI_FAR_COLOUR, F4RHI_GI_COLOUR (1 - the share), further down
+namespace bumps { static void Tick(); } namespace stuck { static void Tick(); }   // camera/bumps.inl, gamefix/stuck.inl
 namespace fovopt { static void Tick(); }      // F4RHI_FOV_FIRST, F4RHI_FOV_THIRD: camera/fov.inl
 namespace fargrass { static void Tick(); }   // F4RHI_GRASS_FAR: grass/far_grass.inl
 extern "C++" { namespace campath { static void Tick(); static void Counter(const game::RendererData* rd); static bool WalkTo(const char* s); static bool Holding(); } namespace optwin { static void Frame(const game::RendererData* rd); static void FrameStart(); static bool Console(const char* c); } }   // F4RHI_PATH, F4RHI_COUNTER: camera/path.inl; options/options_window.inl
@@ -4308,7 +4309,7 @@ static void PostScalePresent();   // dlss/menu_scale.inl (F4RHI_POSTSCALE, F4RHI
 __declspec(dllexport) void __stdcall F4RHI_Frame(void* rendererData, void* renderTargetManager, void* mainContext)
 {
     joblog::FrameMark jobFrame; hitchrep::Frame(); hitch::Scope hsFrame(hitch::kDllOther);   // hitch: the frame's line, then this function's own time
-    scenejobs::FeedArm(); loadhold::Frame(); gameload::Frame(); FogTick(); ColourTick(); metal::Tick(); VramTick(); TexRangeTick(); fargrass::Tick(); fovopt::Tick(); campath::Tick(); if (!GameNew()) classic::Frame();   // hitch
+    scenejobs::FeedArm(); loadhold::Frame(); gameload::Frame(); FogTick(); ColourTick(); metal::Tick(); VramTick(); TexRangeTick(); fargrass::Tick(); fovopt::Tick(); bumps::Tick(); stuck::Tick(); campath::Tick(); if (!GameNew()) classic::Frame();   // hitch
     { static bool profAsked = false; if (!profAsked && OnMainThread()) { profAsked = true; if (EnvIs("F4RHI_PROFILE", "1")) prof::Start(); } }
     { static bool stacksAsked = false; if (!stacksAsked) { stacksAsked = true; char t[16]; if (GetEnvironmentVariableA("F4RHI_STACKS", t, sizeof t) && atoi(t) > 0) prof::StartStacks(atoi(t)); } }
     static int on = 0; static bool wasDown = false, said = false, envRead = false;
@@ -6992,6 +6993,8 @@ __declspec(dllexport) int __cdecl F4RHI_Ambient(int stage, void* rendererData, v
     return 0;
 }
 
+#include "camera/bumps.inl"      // F4RHI_SPRINTCAM
+#include "gamefix/stuck.inl"     // F4RHI_STUCKFIX
 #include "camera/fov.inl"        // F4RHI_FOV_FIRST, F4RHI_FOV_THIRD
 #include "out/cut_depth_ps.h"
 #include "out/cut_depth_obj_ps.h"
@@ -7447,6 +7450,7 @@ static struct FgState {
     f4fg::Constants constants; bool reset = true, haveCamera = false;
     bool havePrev = false; double prevClip[16] = {}; float prevPos[3] = {};   // last evaluated frame: view-projection with the depth range (clip = M x position), camera position
     unsigned long long worldFrames = 0, otherFrames = 0, hudFrames = 0, hostFrames = 0; bool keyWas = false;
+    bool fill = false;   // 2x on a display of 90 to 130 pictures a second: f4fg decides (SetPresentCeiling's fill), and while it makes pictures the game is held to half of the rate
     double hold = 0, nextStart = 0; bool making = false;                       // with a fixed multiplier: pictures a second not to go over (0: no limit), the next frame's earliest start, generated pictures are being made
     IDXGISwapChain* lateChain = nullptr; HWND lateWindow = nullptr; std::atomic<bool> late{ false }; int lateAsked = 2;   // switched on in the menu after a start without it: set up at the next Present
     double startedAt = 0, buildSum = 0; int buildCount = 0;   // the host's frame start (after its waits), and the time from there to the hand-over
@@ -7756,8 +7760,10 @@ static void FgInit(IDXGISwapChain* layerChain, HWND window, int late = 0)
     // held to its share of the rate (at the start of its frame, before input is read), so no picture is made that is never seen.
     const double rate = FgCeiling(window);
     // A slow display's share would hold the game to few real frames (60 Hz and 2x: 29 a second): there, as with "auto", a picture is only made when the game leaves room for it.
-    const bool roomOnly = asked == 99 || (rate > 0 && rate / fg.asked < 65); if (roomOnly && asked != 99) Log("frame generation: %dx of a display of %.0f pictures a second would leave the game %.0f real frames; pictures are generated only while the game is too slow to fill the display itself", fg.asked, rate, rate / fg.asked);
-    fg.ceiling = roomOnly ? rate : 0; fg.hold = roomOnly ? 0 : rate; fg.on = true; f4fg::SetPresentCeiling(fg.ceiling); { char e[16]; f4fg::SetDisplayRate(EnvIs("F4RHI_FG_THROTTLE", "0") ? 0 : rate, GetEnvironmentVariableA("F4RHI_FG_BLOCKTEST", e, sizeof e) ? atof(e) : 0); }
+    const bool roomOnly = asked == 99 || (rate > 0 && rate / fg.asked < 65); fg.fill = roomOnly && asked == 2 && rate / 2 >= 45;
+    if (fg.fill) Log("frame generation: 2x on a display of %.0f pictures a second: pictures are generated whenever the game alone shows fewer than %.0f; it then renders up to %.0f", rate, rate * 0.85, rate / 2);
+    else if (roomOnly && asked != 99) Log("frame generation: %dx of a display of %.0f pictures a second would leave the game %.0f real frames; pictures are generated only while the game is too slow to fill the display itself", fg.asked, rate, rate / fg.asked);
+    fg.ceiling = roomOnly ? rate : 0; fg.hold = roomOnly && !fg.fill ? 0 : rate; fg.on = true; f4fg::SetPresentCeiling(fg.ceiling, fg.fill ? 0.85 : 0); { char e[16]; f4fg::SetDisplayRate(EnvIs("F4RHI_FG_THROTTLE", "0") ? 0 : rate, GetEnvironmentVariableA("F4RHI_FG_BLOCKTEST", e, sizeof e) ? atof(e) : 0); }
     { char s[16]; const bool set = GetEnvironmentVariableA("F4RHI_FGSLACK", s, sizeof s) && atof(s) > 0; const double slack = set ? atof(s) : 0.2; f4fg::SetSlack(slack); Log("frame generation: slack %.2f of a slot%s, pictures held to %.0f a second (0: no limit)", slack, set ? " (F4RHI_FGSLACK)" : "", rate); }   // 0.2: 1.4 to 2 ms less delay than 0.5 at the same pacing (measured in the game)
     fg.most = most; N11_SetPresentHook(FgPresentHook, FgResizeHook);
     Log("frame generation: on, up to %dx here, %dx in use (%s), ceiling %.0f presents a second (0: none), swap chain %ux%u format %d, tearing %d, picture without the HUD %s",
@@ -7812,12 +7818,13 @@ static double ReflexLimit() { return !rx.on ? 0 : rx.given ? rx.shown.load() : r
 // Frame generation with a fixed multiplier: the game's frames start no closer together than its share of the display's rate.
 static void FgHold()
 {
-    if (!fg.making || !(fg.hold > 0) || ReflexLimit() > 0) { fg.nextStart = 0; return; }   // (Reflex keeps the limit itself)
+    if (!fg.making || !(fg.hold > 0) || ReflexLimit() > 0 || (fg.fill && f4fg::Chosen() < 2)) { fg.nextStart = 0; return; }   // (Reflex keeps the limit itself)
     static HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /* high resolution */, TIMER_ALL_ACCESS);
     const double step = 1000.0 * fg.asked / fg.hold, now = NowMs(), due = fg.nextStart;
     if (due <= now || due - now > 2 * step) { fg.nextStart = (due > 0 && now - due < 0.25 * step ? due : now) + step; return; }
     if (timer && due - now > 0.8) { LARGE_INTEGER t; t.QuadPart = -(LONGLONG)((due - now - 0.5) * 10000); if (SetWaitableTimer(timer, &t, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(timer, 50); }
     while (NowMs() < due) YieldProcessor();
+    if (fg.fill) f4fg::Held((NowMs() - now) / 1000);
     fg.nextStart = due + step;
 }
 // The start of a frame on the game's main thread: frame generation's wait for the card, then the driver's sleep point.
@@ -7826,15 +7833,17 @@ static void ReflexFrameStart()
     if (fg.most) { FgHold(); f4fg::FrameStart(lowLat.Early() || (rx.on && rx.mode >= 1)); }
     LowLatencyStart(); fg.startedAt = NowMs(); g_stat.start = fg.startedAt;
     if (!rx.on) return;
-    if (rx.frames++ % 30 == 0) {
+    static int madeWas = 0; const int made = fg.fill ? f4fg::Chosen() : 0;   // (a change is told to the driver at once)
+    if (rx.frames++ % 30 == 0 || made != madeWas) {
+        madeWas = made;
         const int want = rx.wantMode.load(); if (want != rx.mode) { rx.mode = want; f4reflex::SetMode(want); }
         // The limit is on pictures shown. With frame generation: divided by the pictures per rendered frame; when f4fg
         // chooses that number itself under a ceiling, by one less, so the rendered rate can rise to where f4fg steps down.
         double host = ReflexLimit();
-        if (host > 0 && fg.most && fg.on && !fg.reset) { f4fg::Stats s = {}; f4fg::GetStats(&s); const int m = s.multiplierNow < 1 ? 1 : s.multiplierNow; host /= fg.ceiling > 0 ? (m > 1 ? m - 1 : 1) : m; }
+        if (host > 0 && fg.most && fg.on && !fg.reset) { f4fg::Stats s = {}; f4fg::GetStats(&s); const int m = s.multiplierNow < 1 ? 1 : s.multiplierNow; host /= fg.ceiling > 0 && !fg.fill ? (m > 1 ? m - 1 : 1) : m; }
         rx.hostLimit = host; f4reflex::SetLimit(host); f4reflex::Poll();
     }
-    f4reflex::BeginFrame(); rx.drawingMarked = false;
+    const double slept = NowMs(); f4reflex::BeginFrame(); rx.drawingMarked = false; if (fg.fill && made > 1) f4fg::Held((NowMs() - slept) / 1000);
 }
 static bool ReflexPresentBegin()
 {

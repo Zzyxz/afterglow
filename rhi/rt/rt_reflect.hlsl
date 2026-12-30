@@ -343,7 +343,7 @@ bool History(GbufView v, int2 size, float2 uv, bool virt, float3 target, float3 
         float3 np; float ap; uint sp; UnpackGeo(gp, np, ap, sp);
         // (REFL_STEADY: on a chipped gloss mask the pixel a block is traced from, and with it the lobe's width, changes with the projection jitter; a history
         // refused for that starts again from one ray, which is a dot that blinks. The width may differ by its own size.)
-        if (dot(np, n) < 0.9 || abs(ap - alpha) > ((r_flags & REFL_STEADY) ? 1.0 * alpha + 0.05 : 0.25 * alpha + 0.02)) continue;
+        if (dot(np, n) < ((r_flags & REFL_STEADY) ? 0.9 - 0.25 * saturate((alpha - 0.15) / 0.35) : 0.9) || abs(ap - alpha) > ((r_flags & REFL_STEADY) ? 1.0 * alpha + 0.05 : 0.25 * alpha + 0.02)) continue;
         if (virt) { if (abs(dot(n, g_prevCameraPos + toTarget * gp.a - pos)) > 0.01 * dist + 1.0) continue; }
         else if (abs(gp.a - expect) > tol) continue;
         float wj = (o.x ? f.x : 1 - f.x) * (o.y ? f.y : 1 - f.y);
@@ -450,6 +450,9 @@ void atrous(uint3 id : SV_DispatchThreadID)
     }
     float lumScale = 1 / (r_sigma * sqrt(max(var / vw, 0)) + 1e-3), lum = Luma(c.rgb), inv2s2 = 1 / (2 * sigma * sigma);
     float3 pos = g_cameraPos + GbufViewDir(v, GeoPixel(h, geo)) * geo.a;
+    // How alike the normals must be. REFL_STEADY: a rough surface's lobe is far wider than the 64th power allows for (it halves at 8 degrees), and on a
+    // bump-mapped one no neighbour passes it; the power follows the lobe, 64 up to roughness 0.15 and 8 from 0.42.
+    const bool steady = (r_flags & REFL_STEADY) != 0; const float rr = 0.15 / max(alpha, 0.15), facing = steady ? max(64 * rr * rr, 8) : 64, slope = steady ? 0.25 + 0.5 * alpha : 0.25;
     float w0 = kTap[0] * kTap[0]; float3 sum = c.rgb * w0; float varSum = c.a * w0 * w0, wSum = w0;
     for (int dy = -2; dy <= 2; ++dy) for (int dx = -2; dx <= 2; ++dx) {
         if (!dx && !dy) continue;
@@ -459,16 +462,16 @@ void atrous(uint3 id : SV_DispatchThreadID)
         float4 cq = t_a.Load(int3(q, 0));
         float3 off = g_cameraPos + GbufViewDir(v, GeoPixel(q, gq)) * gq.a - pos;
         float w = kTap[abs(dx)] * kTap[abs(dy)] * exp(-dot(o, o) * inv2s2)
-                * exp(-abs(dot(n, off)) / (0.25 * length(off) + 0.001 * geo.a))
-                * pow(saturate(dot(n, nq)), 64)
+                * exp(-abs(dot(n, off)) / (slope * length(off) + 0.001 * geo.a))
+                * pow(saturate(dot(n, nq)), facing)
                 * exp(-abs(aq - alpha) / (0.3 * alpha + 0.01))
                 * exp(-abs(Luma(cq.rgb) - lum) * lumScale);
         sum += cq.rgb * w; varSum += cq.a * w * w; wSum += w;
     }
     float3 mean = sum / wSum;
-    // REFL_METAL, the last round: a traced pixel in a groove or on an edge has no neighbour that faces its way, so nothing above has averaged it, and its few rays
+    // REFL_METAL and REFL_STEADY, the last round: a traced pixel in a groove or on an edge has no neighbour that faces its way, so nothing above has averaged it, and its few rays
     // stand as a light dot. It may be a quarter brighter than the second brightest of the eight around it, whichever way they face, and twice their mean.
-    if ((r_flags & REFL_METAL) && p_a >= 4) {
+    if ((r_flags & (REFL_METAL | REFL_STEADY)) && p_a >= 4) {
         float l1 = 0, l2 = 0, all = 0; uint count = 0;
         for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
             int2 q = h + int2(x, y); if ((!x && !y) || any(q < 0) || any(q >= size) || t_geo.Load(int3(q, 0)).a <= 0) continue;

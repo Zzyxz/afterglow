@@ -155,7 +155,7 @@ Both fixes still need confirmation from affected players. If either problem pers
 | **Metal** | Bare metal can reflect like metal, told apart from paint, rust and wood by the game's own material files. Off at first. From Fallout4-RT 1.3. [How it works](docs/port/materials.md) |
 | **Upscale before effects** | FSR or DLSS can work on the scene's own light, before bloom and tone map. Off at first. From Fallout4-RT 1.3. |
 | **Upscaling** | NVIDIA DLSS with Ray Reconstruction on RTX cards, AMD FSR on every other card. The files of both are in the download. |
-| **Frame generation** | AMD FSR, or NVIDIA DLSS on RTX 40 and newer. Output is held just under the display's refresh rate. On displays below 134 Hz pictures are only made when the game cannot fill the display itself. |
+| **Frame generation** | AMD FSR, or NVIDIA DLSS on RTX 40 and newer. Output is held just under the display's refresh rate. On 90 to 130 Hz displays pictures are made whenever the game alone reaches less than about 85 % of the refresh rate; on 60 and 75 Hz only when it is slower than half of it. |
 | **Shadows** | You cast a shadow in first person that walks, runs and aims with you, and sun and moon stand low enough for long shadows. |
 | **Low latency** | AMD Anti-Lag 2, NVIDIA Reflex or Intel XeLL, by graphics card. |
 | **HDR** | HDR10 output: lamps, fire and the sun go beyond white, up to what the display can show; the rest of the picture and the menus look as before. Switched on in the settings; HDR must be on for the display. [How it works](docs/port/hdr_output.md) |

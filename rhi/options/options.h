@@ -103,6 +103,7 @@ inline const PlayValue* PlaySwitches(int* count)
         { "F4RHI_WATER", "1" }, { "F4RHI_WATER_GLINT", "0" }, { "F4RHI_WATER_GUIDES", "0" },   // depth colour with the game's own highlight
         { "F4RHI_OPTIONS_INGAME", "1" },       // our rows in the game's Settings > Display
         { "F4RHI_LODCASTERS", "1" }, { "F4RHI_LODCASTERS_TREES", "1" },   // distant stand-in buildings and trees cast sun shadows
+        { "F4RHI_SPRINTCAM", "1" }, { "F4RHI_STUCKFIX", "1" },   // two faults of the game above 60 frames a second (camera\bumps.inl, gamefix\stuck.inl)
         { "F4RHI_MENUSCALE", "1" },            // the pause menu fills the screen under a render scale
         { "F4RHI_UMBRA_NOSHADOW", "1" }, { "F4RHI_UMBRA_JOBS", "6" },   // the game's visibility query: none for the shadow view, six tiles
         { "F4RHI_TEX_THREADS", "4" },          // streamed textures unpacked on four helper threads (rhi\hitch\tex_ahead.inl); needs the executable that asks for it
@@ -181,7 +182,7 @@ struct Table
         F4OPT("F4RHI_PLAYERSHADOW", "Your own shadow", "Ray tracing", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "In first person your body casts a shadow that walks, runs and aims with you."),
         F4OPT("F4RHI_LOWSUN", "Long shadows", "Ray tracing", CHOICE, LIVE, 0, 0, 0, "0|12|8", "Off|Long|Longest", "0", "Lets the sun and the moon stand low in the morning, the evening and at night, so that people, trees and buildings cast long shadows. The game itself never lets its light sink below 30 degrees."),
         F4OPT("F4RHI_PIPBOYLIGHT_MODE", "Pip-Boy light", "Ray tracing", CHOICE, LIVE, 0, 0, 0, "0|1|2", "Game's own|Shadows|Flashlight", "0", "The Pip-Boy light (and a helmet's lamp) casts ray-traced shadows, or shines ahead as a flashlight. Needs lamp shadows."),
-        F4OPT("F4RHI_FG", "Frame generation", "Upscaling", CHOICE, LIVE, 0, 0, 0, "0|2|3|4|auto", "Off|2x|3x|4x|Automatic", "0", "Made-up pictures between the rendered ones: smoother motion, a little more input delay. NVIDIA DLSS on RTX 40 and newer, AMD FSR on every other card. Best with low latency on. On displays below 134 Hz only when the game cannot fill the display itself."),
+        F4OPT("F4RHI_FG", "Frame generation", "Upscaling", CHOICE, LIVE, 0, 0, 0, "0|2|3|4|auto", "Off|2x|3x|4x|Automatic", "0", "Made-up pictures between the rendered ones: smoother motion, a little more input delay. NVIDIA DLSS on RTX 40 and newer, AMD FSR on every other card. Best with low latency on. On displays of 90 to 130 Hz 2x is used while the game alone reaches less than some 85 % of the display's rate; it then renders half as many real frames as the display shows. On 60 and 75 Hz only when the game is slower than half of that."),
         F4OPT("F4RHI_LOWLATENCY", "Low latency", "Latency", CHOICE, LIVE, 0, 0, 0, "0|auto|1|2", "Off|On|Own method|AMD Anti-Lag 2", "0", "Less delay between mouse and picture: AMD Anti-Lag 2, NVIDIA Reflex or Intel XeLL, whichever the card has."),
         F4OPT("F4RHI_REFLEX", "Reflex", "Latency", CHOICE, RESTART, 0, 0, 0, "0|1|2", "Off|On|On + boost", "0", "NVIDIA Reflex low latency."),
         F4OPT("F4RHI_REFLEXFPS", "Reflex frame cap (0 = none)", "Latency", SLIDER, RESTART, 0, 1000, 1, "", "", "", "Frames a second held by Reflex. Not set: just under the display's refresh rate with frame generation on, otherwise no limit."),
