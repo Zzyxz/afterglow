@@ -39,6 +39,26 @@ static bool LampAirObjects()
     Log("lamps in the air: made -> 0x%08lx (step %d) %s, %.1f ms", hr, step, err ? (const char*)err->GetBufferPointer() : "", NowMs() - t0); return la.ok;
 }
 static struct LampAirDue { bool due = false; RayViewArgs ray; float c[32]; UINT64 address = 0; bool room = false; float amb[3], reach = 0; double t0 = 0; } lad;
+// Where a lamp's glow in the air sits, and how much of it there is. The game often hangs the light well below the lamp (WorkshopStreetLamp03: the bulb
+// 303 units up, the light some 80 lower), so that the ground is lit: a ball of light in empty air. The glow goes to the glowing shape nearest the light,
+// within the reach that makes a light a fixture; found once, it stays (the shape may leave the scene). A designer's fill light has no lamp and no
+// glow; one without a glowing shape has no bright middle. The player's own light: only its beam in first person, or it is a fog around the player.
+enum : UINT { LAMPAIR_PLAIN = 1u << 30 };   // air.hlsl: no bright middle
+static long g_airMoved = 0, g_airLeft = 0;
+static float LampAirPlace(rtp::Light& l, const float* posAdjust, UINT64 frame)
+{
+    float w[3]; for (int i = 0; i < 3; ++i) w[i] = l.pos[i] + posAdjust[i];
+    if (pip.light && frame - pip.takenAt < 4) for (const float* p : { pip.placed, pip.world }) { const float dx = p[0] - w[0], dy = p[1] - w[1], dz = p[2] - w[2]; if (dx * dx + dy * dy + dz * dz < 64 * 64) { l.flags |= LAMPAIR_PLAIN; return pip.third || !pip.torch ? 0.0f : 0.5f; } }
+    const UINT cls = (l.flags & rtp::LIGHT_CLASS_MASK) >> rtp::LIGHT_CLASS_SHIFT; if (cls == rtp::LC_FILL) { ++g_airLeft; return 0; }
+    struct Bulb { float off[3], radius; bool found; UINT64 seen; }; static std::unordered_map<UINT64, Bulb> bulbs; const UINT64 key = ((UINT64)(UINT)(int)floorf(w[0] / 4) * 73856093ull) ^ ((UINT64)(UINT)(int)floorf(w[1] / 4) * 19349663ull << 7) ^ ((UINT64)(UINT)(int)floorf(w[2] / 4) * 83492791ull << 13);
+    if (bulbs.size() > 2048) for (auto it = bulbs.begin(); it != bulbs.end();) it = frame - it->second.seen > 600 ? bulbs.erase(it) : std::next(it);
+    Bulb& b = bulbs[key]; const bool fresh = !b.seen || (!b.found && (frame & 15) == (key & 15)); b.seen = frame;
+    if (fresh) { float best = rtp::LightEmissiveReach(l.radius, lcls.rules); if (l.flags & LAMPAIR_OWN) best = (std::max)(best, (std::min)(0.6f * l.radius, 320.0f));   // (a lamp's own bulb: up to 270 units off in the workshop's street lamps)
+        for (const EmissiveShape& s : lcls.glow) { if (!(s.radius < 96)) continue; const float o[3] = { s.pos[0] - w[0], s.pos[1] - w[1], s.pos[2] - w[2] }, d = sqrtf(o[0] * o[0] + o[1] * o[1] + o[2] * o[2]); if (d < best) { best = d; memcpy(b.off, o, 12); b.radius = s.radius; b.found = true; } } }
+    if (!b.found) { l.flags |= LAMPAIR_PLAIN; return cls == rtp::LC_UNKNOWN ? 0.5f : 1.0f; }
+    for (int i = 0; i < 3; ++i) l.pos[i] += b.off[i]; ++g_airMoved;
+    const UINT stop = (UINT)(std::min)(63.0f, ceilf((b.radius + 8) / 4)); l.flags = (l.flags & ~(63u << rtp::LIGHT_SKIP_SHIFT)) | (stop << rtp::LIGHT_SKIP_SHIFT); return 1;   // its shadow rays end outside the bulb
+}
 static void LampAirPrepare(void* a, void* b, float ground, const float* drift, float base, float height)   // ground: how much the ground fog adds to the dust (0: none)
 {
     lad.due = false; g_traceAlso.due = false; if (!la.readAt || g_presentIndex + 1 - la.readAt >= 30) { la.readAt = g_presentIndex + 1; char e[16]; const float v = f4opt::Env("F4RHI_LAMPAIR", e, sizeof e) ? (float)atof(e) : 0, on = v > 0 && v <= 10 ? v : 0; if (on != la.on) { la.on = on; Log("lamps in the air (F4RHI_LAMPAIR): %.2f", on); } }
@@ -47,11 +67,12 @@ static void LampAirPrepare(void* a, void* b, float ground, const float* drift, f
     if (!ReadCameraCache(&cam, &pick) || !ClipToWorld(cam.viewProj, cam.viewDir, ray.clipToWorld, nullptr)) return; memcpy(ray.posAdjust, cam.posAdjust, sizeof ray.posAdjust); if (!ReadSun(ray.toSun)) { ray.toSun[0] = ray.toSun[1] = 0; ray.toSun[2] = 1; }
     if (g_airLampsAt != frame) { static rtp::Light all[kRtMaxLights]; long boxes = 0; const int n = ReadLights(all, cam.posAdjust, 1, &boxes); if (n < 0) return; g_airLamps.assign(all, all + n); g_airLampsAt = frame; }
     double m44[16], inv[16]; for (int i = 0; i < 16; ++i) m44[i] = ray.clipToWorld[i]; if (!Invert4(m44, inv)) return; const float reach = lr.interior ? 5000.0f : 7000.0f; float eye[3]; for (int i = 0; i < 3; ++i) eye[i] = ray.clipToWorld[i * 4 + 3] / (ray.clipToWorld[15] ? ray.clipToWorld[15] : 1);
-    struct Pick { float w; const rtp::Light* l; }; static std::vector<Pick> list; list.clear(); const float day = CloudsLum(lr.sun) + 0.5f * CloudsLum(lr.amb[3]);
+    struct Pick { float w; rtp::Light l; }; static std::vector<Pick> list; list.clear(); const float day = CloudsLum(lr.sun) + 0.5f * CloudsLum(lr.amb[3]); const float shown = lr.interior ? 1.0f : (std::min)(1.0f, (std::max)(0.0f, 1.3f - 2 * day));   // outdoors by day a lamp lights no air one could see
     for (const rtp::Light& l : g_airLamps) {
-        if (!(l.radius > 8) || (l.flags & rtp::LIGHT_BOX)) continue; const float lum = CloudsLum(l.color); if (!(lum > 0.004f)) continue; const float o[3] = { l.pos[0], l.pos[1], l.pos[2] }; const float dist = sqrtf(o[0] * o[0] + o[1] * o[1] + o[2] * o[2]); if (dist - l.radius > reach) continue;
+        if (!(l.radius > 8) || (l.flags & rtp::LIGHT_BOX)) continue; const float lum = CloudsLum(l.color); if (!(lum * shown > 0.004f)) continue; const float o[3] = { l.pos[0], l.pos[1], l.pos[2] }; const float dist = sqrtf(o[0] * o[0] + o[1] * o[1] + o[2] * o[2]); if (dist - l.radius > reach) continue;
         double r[4] = {}; for (int y = 0; y < 4; ++y) r[y] = inv[y * 4] * o[0] + inv[y * 4 + 1] * o[1] + inv[y * 4 + 2] * o[2] + inv[y * 4 + 3]; if (dist > l.radius) { if (r[3] < -l.radius) continue; const double room = r[3] + l.radius * 2.2; if (fabs(r[0]) > room || fabs(r[1]) > room * 1.8) continue; }   // wholly out of view
-        list.push_back({ lum * l.radius / (dist + 200), &l });
+        rtp::Light at = l; const float dim = LampAirPlace(at, cam.posAdjust, frame); if (!(dim > 0.01f)) continue; for (int i = 0; i < 3; ++i) at.color[i] *= dim * shown;
+        list.push_back({ lum * l.radius / (dist + 200), at });
     }
     if (list.empty() && !lr.interior) return; if (list.size() > LampAir::kMax) { std::nth_element(list.begin(), list.begin() + LampAir::kMax, list.end(), [](const Pick& x, const Pick& y) { return x.w > y.w; }); list.resize(LampAir::kMax); }
     if (!LampAirObjects()) return; hitch::Scope hsPass(hitch::kRtPass); const double t0 = NowMs();
@@ -63,12 +84,12 @@ static void LampAirPrepare(void* a, void* b, float ground, const float* drift, f
         s.MiscFlags = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE; if (!ok || FAILED(hr = ShareAs(s, la.tex11, la.tex12)) || FAILED(hr = g.device11->CreateShaderResourceView(la.tex11.Get(), nullptr, &la.srv)) || FAILED(hr = g.device11->CreateShaderResourceView(dv.depth11.Get(), nullptr, &la.depthSrv))) { Log("lamps in the air: textures -> 0x%08lx", hr); la.ok = false; return; }
         g.device12->CreateRenderTargetView(la.tex12.Get(), nullptr, la.rtvHeap->GetCPUDescriptorHandleForHeapStart()); la.width = dv.width; la.height = dv.height;
     }
-    rtp::Light* to = (rtp::Light*)la.uploadAt + la.slot * LampAir::kMax; const UINT64 address = la.upload->GetGPUVirtualAddress() + (UINT64)la.slot * LampAir::kMax * sizeof(rtp::Light); la.slot = (la.slot + 1) % LampAir::kSlots; for (size_t i = 0; i < list.size(); ++i) to[i] = *list[i].l;
+    rtp::Light* to = (rtp::Light*)la.uploadAt + la.slot * LampAir::kMax; const UINT64 address = la.upload->GetGPUVirtualAddress() + (UINT64)la.slot * LampAir::kMax * sizeof(rtp::Light); la.slot = (la.slot + 1) % LampAir::kSlots; for (size_t i = 0; i < list.size(); ++i) to[i] = list[i].l;
     const float sigma = (lr.interior ? 0.95e-4f : 0.8e-4f) * la.on; float c[32] = {}; memcpy(c, ray.clipToWorld, 64); const UINT size = (RenderW() & 0xffff) | (RenderH() << 16), count = (UINT)list.size(); memcpy(&c[16], &size, 4); memcpy(&c[17], &count, 4); c[18] = (float)(g_presentIndex % 64); c[19] = ray.depthMin; memcpy(&c[20], cam.posAdjust, 12); c[23] = sigma;
     c[24] = drift ? drift[0] : (float)fmod(NowMs() * 0.004, 43520.0); c[25] = drift ? drift[1] : 0; c[26] = base; c[27] = height > 1 ? height : 3000; c[28] = lr.interior ? 0 : ground; c[29] = reach; c[30] = 2;
     const D3D12_RECT run = { 0, 0, (LONG)((RenderW() + 3) / 4), (LONG)((RenderH() + 3) / 4) }; TraceAlso& t = g_traceAlso; t.due = lad.due = true; t.pso = la.pso.Get(); t.target = la.tex12.Get(); t.rtv = la.rtvHeap->GetCPUDescriptorHandleForHeapStart(); memcpy(t.c, c, sizeof c); t.extra = address; t.run = run; t.name = "lamps in the air";
     lad.ray = ray; lad.room = lr.interior; memcpy(lad.amb, lr.amb[3], 12); lad.reach = reach; memcpy(la.inv, inv, sizeof inv); la.ms += NowMs() - t0;
-    if (++la.frames && g_presentIndex - la.said > 1200) { la.said = g_presentIndex; Log("lamps in the air: %u of %zu lamps, %s, ground fog adds %.2f, daylight %.3f, %.2f ms a frame on the main thread", count, g_airLamps.size(), lr.interior ? "a room" : "outdoors", c[28], day, la.ms / la.frames); la.ms = 0; la.frames = 0; }
+    if (++la.frames && g_presentIndex - la.said > 1200) { la.said = g_presentIndex; Log("lamps in the air: %u of %zu lamps (%.1f a frame at their bulbs, %.1f fill lights left out), %s, ground fog adds %.2f, daylight %.3f, %.2f ms a frame on the main thread", count, g_airLamps.size(), (double)g_airMoved / la.frames, (double)g_airLeft / la.frames, lr.interior ? "a room" : "outdoors", c[28], day, la.ms / la.frames); la.ms = 0; la.frames = 0; g_airMoved = g_airLeft = 0; }
 }
 static void LampAirLay(void* a, void* b)   // after the shafts: averages, spreads and adds it. If no shafts were traced this frame it is traced here
 {

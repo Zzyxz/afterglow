@@ -5534,6 +5534,7 @@ static bool ReadCameraMore(int entry, CameraMore* o)   // the same cache entry R
 // translation) and whether the cell is an interior (byte 0x146721bc4). From the source; to be checked in the game.
 struct LightRead2 { float sun[3]; float amb[4][3]; bool interior; };
 static UINT FireLightsAppend(rtp::Light* lights, UINT n, UINT room, const float* posAdjust, const float* eyeWorld, std::vector<const void*>* keys);   // fire/firelight.inl
+enum : UINT { LAMPAIR_OWN = 1u << 29 };   // a flag of ReadLights for sky/air.inl alone: the light is part of an object with shapes of its own
 static std::vector<rtp::Light> g_airLamps; static UINT64 g_airLampsAt = 0;   // this frame's lamps, from where the indirect light reads them (sky/air.inl)
 struct SmokeLight { float sun[3], amb[4][3]; UINT64 at; }; static SmokeLight g_smokeLight = {};   // for the smoke (smoke/volume.inl), noted where the indirect light reads it
 static bool ReadSunAndAmbient(LightRead2* o)
@@ -5858,7 +5859,7 @@ static int ReadLights(rtp::Light* out, const float* posAdjust, int mode, long* b
                     if (pip.torch && !(l.flags & (rtp::LIGHT_SPOT | rtp::LIGHT_HEMI))) { l.flags |= rtp::LIGHT_SPOT; memcpy(l.axis, pip.axis, 12); l.cosOuter = pip.cosOuter; l.exponent = 1.5f; l.radius *= pip.reach; for (int k = 0; k < 3; ++k) l.color[k] *= pip.gain; }
                 }
                 if (LightClassWanted()) {   // the fills (rt_lightclass.h): out of the hits' lights too, or dimmed there, unless F4RHI_LIGHTFILL_GI=0
-                    const unsigned char cls = LightClassOf(bl, list == 1); l.flags |= (UINT)cls << rtp::LIGHT_CLASS_SHIFT;
+                    int rule = 0; const unsigned char cls = LightClassOf(bl, list == 1, nullptr, &rule); l.flags |= (UINT)cls << rtp::LIGHT_CLASS_SHIFT; if (rule == rtp::LR_FOREIGN_OWNER || rule == rtp::LR_OWN_EMISSIVE || rule == rtp::LR_MODEL) l.flags |= LAMPAIR_OWN;
                     if (cls == rtp::LC_FILL && lcls.fillGi) { if (lcls.fill == 3) continue; if (lcls.fill == 2 || lcls.fill == 4) for (int k = 0; k < 3; ++k) l.color[k] *= lcls.fillScale; }
                 }
                 out[n++] = l;
@@ -6218,7 +6219,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
             if (read >= 0) read = (int)armlight::Append(lights, (UINT)read, kRtMaxLights, cam.posAdjust, nullptr);   // classic/armlight.inl: the light the character carries indoors
             if (read >= 0) {
                 LightSetsTake(rn.lightSets, (UINT64)kRtMaxLights * sizeof(rtp::Light), (UINT64)kRtGridUints * 4, rn.lightBuf, rn.lightAt, rn.gridBuf, rn.gridAt);   // hitch-s1d: a set no list in flight reads
-                rn.lightCount = (UINT)read; rn.lightsBox = boxes; if (read) memcpy(rn.lightAt, lights, (size_t)read * sizeof(rtp::Light)); g_airLamps.assign(lights, lights + read); g_airLampsAt = g_presentIndex + 1;
+                rn.lightCount = (UINT)read; rn.lightsBox = boxes; g_airLamps.assign(lights, lights + read); g_airLampsAt = g_presentIndex + 1; for (int i = 0; i < read; ++i) lights[i].flags &= ~LAMPAIR_OWN; if (read) memcpy(rn.lightAt, lights, (size_t)read * sizeof(rtp::Light));
                 rtp::BuildLightGrid(lights, rn.lightCount, eye, 6000.0f, rn.gridC, rn.grid);
                 if (rn.grid.size() > kRtGridUints) { rn.grid.clear(); rn.gridC.gridDim[0] = rn.gridC.gridDim[1] = rn.gridC.gridDim[2] = 0; }   // (cannot happen with the builder's cap; then every light is a candidate everywhere)
                 if (!rn.grid.empty()) memcpy(rn.gridAt, rn.grid.data(), rn.grid.size() * 4);

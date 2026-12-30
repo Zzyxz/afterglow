@@ -27,9 +27,9 @@ float4 main(float4 pos : SV_Position) : SV_Target
         for (uint s = 0; s < 2; ++s) {
             float x = D * tan(lerp(a0, a1, (s + r1) * 0.5)), t = m + x, pdf = D / max((a1 - a0) * (D * D + x * x), 1e-9); float3 p = eye + dir * t, v = l.xyz - p; float d = length(v), fall = pow(1 - saturate(f.x + f.y * pow(saturate(d / l.w), f.z)), 2.2);
             if (flags & 3) { float4 ax = lamps[i * 4 + 2]; float co = dot(-v / max(d, 1e-3), ax.xyz); if (flags & 1) fall *= min(1, pow(saturate(1 - (1 - co) / max(1 - ax.w, 1e-4)), f.w)); else if (co < 0) fall = 0; }
-            if (fall <= 0) continue; fall *= 1 + peak * 3600 / (d * d + 900);   // thicker near the lamp: a halo
+            if (fall <= 0) continue; if (!(flags & 0x40000000)) fall *= 1 + peak * 3600 / (d * d + 900);   // thicker near the lamp: a halo
             float g = GodRayHg(0.35, dot(dir, v / max(d, 1e-3))) * 12.5663706; float3 w = k.rgb * (fall * sigma * Thick(p) * exp(-sigma * t * 0.5) * g / pdf * 0.5); float lum = dot(w, float3(0.3, 0.55, 0.15)); if (!(lum > 0)) continue;
-            sum += lum; float pick = lum / sum; if (r2 < pick) { hue = w / lum; from = p; to = v / max(d, 1e-3); dist = d; skip = (flags & 8) ? 1e9 : float((flags >> 10) & 0xff); r2 = r2 / pick; } else r2 = (r2 - pick) / max(1 - pick, 1e-6);
+            sum += lum; float pick = lum / sum; if (r2 < pick) { hue = w / lum; from = p; to = v / max(d, 1e-3); dist = d; skip = (flags & 8) ? 1e9 : float((flags >> 10) & 63) * 4; r2 = r2 / pick; } else r2 = (r2 - pick) / max(1 - pick, 1e-6);
         }
     }
     if (sum <= 0) return float4(0, 0, 0, len); float seen = 1, far_ = dist - skip - min(16, 0.25 * dist);
