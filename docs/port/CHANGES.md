@@ -819,11 +819,18 @@ See [3.12](#312-performance-hitches-and-loading): these are hitch fixes to the s
   that path bypassed the traced indirect light and lamp shadows.
 - **Fix:** the game's setting is held at 0. Every earlier picture with many lights in view is void.
 
-#### First-person body shadow (abandoned)
+#### Your own shadow, and long shadows
 
-`F4RHI_PLAYERSHADOW` made the hidden third-person body cast a traced shadow in first person. In play it did
-not show the right animation in first person, and it was undone. It is off by default, has
-no menu row, and the code is kept in `rhi/sun/casters.inl`.
+`F4RHI_PLAYERSHADOW` (on in play) lets the hidden third-person body cast a traced shadow in first person. The game stops
+animating that body in first person (`BSAnimationGraphManager::SetActiveGraph`), so `rhi/sun/gait.inl` moves our traced
+copy of it: strides from the distance covered, swinging arms, a relaxed stance with breathing. The game's skeleton is only
+read. Aiming and crouching poses are the game's own. Parts with a node of their own (hands, Pip-Boy, weapon) follow the bone
+they hang on. In a chair, at a bench: the game's pose. Not checked: power armour.
+
+`F4RHI_LOWSUN` (12 degrees in play): the game's `Sun::Update` never lets the light of sun and moon sink below
+`fSunShadowMinAngle` (30), so no shadow was longer than twice its caster. The setting is lowered while it holds the game's own
+value; a value set by another mod is left alone. Cost: neither can be told from the noise of the measurement (8.47 ms
+without, 8.37 ms with the body, Sanctuary, RX 7900 XTX, 1440p Quality).
 
 ### 3.5 Indirect light (GI)
 

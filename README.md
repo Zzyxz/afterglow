@@ -92,6 +92,7 @@ What Afterglow adds so far:
 | **Upscale before effects** | FSR or DLSS can work on the scene's own light, before bloom and tone map. Off at first. From Fallout4-RT 1.3. |
 | **Upscaling** | NVIDIA DLSS with Ray Reconstruction on RTX cards, AMD FSR on every other card. The files of both are in the download. |
 | **Frame generation** | AMD FSR, or NVIDIA DLSS on RTX 40 and newer. Output is held just under the display's refresh rate. |
+| **Shadows** | You cast a shadow in first person that walks, runs and aims with you, and sun and moon stand low enough for long shadows (from 0.6.0 on). |
 | **Low latency** | AMD Anti-Lag 2, NVIDIA Reflex (from 0.6.0 on) or Intel XeLL, by graphics card. |
 | **HDR** | HDR10 output (from 0.6.0 on): lamps, fire and the sun go beyond white, up to what the display can show; the rest of the picture and the menus look as before. Switched on in the settings; HDR must be on for the display. [How it works](docs/port/hdr_output.md) |
 | **Skin and hair** | Light spreads under the skin, ears and fingers glow with the light behind them, and hair shines strand by strand. [How it works](docs/port/skin_hair.md). |

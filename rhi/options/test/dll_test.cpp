@@ -17,7 +17,7 @@ int main()
     auto get = reinterpret_cast<int (__cdecl*)(int, char*, int)>(GetProcAddress(dll, "F4RHI_OptionGet"));
     auto set = reinterpret_cast<int (__cdecl*)(int, const char*)>(GetProcAddress(dll, "F4RHI_OptionSet"));
     if (!count || !find || !info || !get || !set) { printf("FAIL: an F4RHI_Option export is missing\n"); return 1; }
-    const int n = count(); CHECK(n == 83); char v[64];
+    const int n = count(); CHECK(n == 84); char v[64];
     for (int i = 0; i < n; ++i) {
         F4RhiOptionInfo in = {}; in.size = sizeof in; CHECK(info(i, &in) == 1); CHECK(get(i, v, sizeof v) >= 0); CHECK(find(in.name) == i);
         printf("%2d %-26s %-7s %-8s %-12s %s\n", i, in.name, in.type == 0 ? "toggle" : in.type == 1 ? "choice" : "slider", in.cls == 0 ? "live" : "restart", v[0] ? v : "(unset)", in.label);
@@ -43,7 +43,7 @@ int main()
             printf("row %2d id %08x type %d value %.3f %s", rows, r.id, r.movieType, r.value, r.text); for (int c = 0; c < r.choiceCount; ++c) printf(" [%s]", r.choices[c]); printf("\n");
             CHECK(r.id >= 0xFF400000u && r.id < 0xFF400100u); CHECK(r.movieType >= 0 && r.movieType <= 2); CHECK((r.movieType == 1) == (r.choiceCount > 0)); CHECK(r.value >= 0 && (r.movieType == 1 || r.value <= 1));
         }
-        CHECK(rows == 62);   // the 26 live options that menus offer and 14 restart ones
+        CHECK(rows == 64);   // the 26 live options that menus offer and 14 restart ones
         {   // the order (options.h MenuOrder): every offered live option once, the list followed exactly, an option below the one it needs
             int places = 0; f4opt::MenuPlace k[64] = {}; { int all = 0; const f4opt::MenuPlace* o = f4opt::MenuOrder(&all); for (int i = 0; i < all; ++i) { const int at = find(o[i].name); F4RhiOptionInfo oi = {}; oi.size = sizeof oi; if (at >= 0 && info(at, &oi) && (!oi.offered || oi.offered[0]) && places < 64) k[places++] = o[i]; } }   // (rows a build leaves out, HDR in the plugin, are not looked for)
             int at[64], live = 0, liveRows = 0; CHECK(places == rows);
@@ -55,11 +55,11 @@ int main()
                 for (int j = p + 1; j < i; ++j) { bool within = false; for (int q = j; q >= 0 && k[q].under[0]; q = rowNamed(k[q].under)) if (!strcmp(k[q].under, k[i].under)) { within = true; break; } if (!within) { printf("FAIL: %s stands between %s and %s\n", k[j].name, k[i].under, k[i].name); ++g_fail; } } }
         }
         {   // no row writes over another: what each row handed out is still there when all have been asked for
-            static Row all[64]; static char texts[64][96], names[64][8][40];
+            static Row all[96]; static char texts[96][96], names[96][8][40];
             for (int i = 0; i < rows; ++i) { all[i].size = sizeof(Row); rowOf(i, &all[i]); strcpy_s(texts[i], all[i].text); for (int c = 0; c < all[i].choiceCount; ++c) strcpy_s(names[i][c], all[i].choices[c]); }
             for (int i = 0; i < rows; ++i) { CHECK(!strcmp(texts[i], all[i].text)); for (int c = 0; c < all[i].choiceCount; ++c) CHECK(!strcmp(names[i][c], all[i].choices[c])); for (int j = 0; j < i; ++j) CHECK(all[i].text - all[j].text >= 96 || all[j].text - all[i].text >= 96); }
         }
-        for (int i = 0; i < rows; ++i) { r.size = sizeof r; rowOf(i, &r); F4RhiOptionInfo oi = {}; oi.size = sizeof oi; CHECK(info((int)(r.id - 0xFF400000u), &oi)); CHECK(strcmp(oi.name, "F4RHI_REFLEX") != 0); CHECK(!oi.offered || oi.offered[0]); CHECK(strcmp(oi.name, "F4RHI_PLAYERSHADOW") != 0); if (!strcmp(oi.name, "F4RHI_GI")) CHECK(r.movieType == 1 && r.choiceCount == 3 && r.value == 1.0); CHECK((strstr(r.text, "(restart)") != nullptr) == (oi.cls == 1)); }
+        for (int i = 0; i < rows; ++i) { r.size = sizeof r; rowOf(i, &r); F4RhiOptionInfo oi = {}; oi.size = sizeof oi; CHECK(info((int)(r.id - 0xFF400000u), &oi)); CHECK(strcmp(oi.name, "F4RHI_REFLEX") != 0); CHECK(!oi.offered || oi.offered[0]); if (!strcmp(oi.name, "F4RHI_GI")) CHECK(r.movieType == 1 && r.choiceCount == 3 && r.value == 1.0); CHECK((strstr(r.text, "(restart)") != nullptr) == (oi.cls == 1)); }
         const unsigned base = 0xFF400000u; const int dlssAt = find("F4RHI_DLSS"), raysAt = find("F4RHI_GODRAYS_SCALE"), softAt = find("F4RHI_SOFTSHADOWS"), capAt = find("F4RHI_FPSCAP"), reachAt = find("F4RHI_CASTER_RANGE"), shadeAt = find("F4RHI_LIGHTSHADOWS_SHADE");
         auto flush = reinterpret_cast<int (__cdecl*)()>(GetProcAddress(dll, "F4RHI_OptionsFlush")); CHECK(flush != nullptr);
         auto inFile = [&](const char* line) { char ini[MAX_PATH]; strcpy_s(ini, path); strcpy_s(strrchr(ini, '\\') + 1, 16, "f4rhi.ini"); FILE* f = nullptr; static char text[8192]; size_t n = 0; if (!fopen_s(&f, ini, "rb") && f) { n = fread(text, 1, sizeof text - 1, f); fclose(f); } text[n] = 0; return strstr(text, line) != nullptr; };
@@ -77,9 +77,9 @@ int main()
         { const int fgAt = find("F4RHI_FG"), lowAt = find("F4RHI_LOWLATENCY"); set(fgAt, "0"); set(lowAt, "0");   // checkboxes whose "on" is a value of its own
           CHECK(change(base + fgAt, 1.0) == 2 && get(fgAt, v, sizeof v) > 0 && !strcmp(v, "2")); CHECK(change(base + lowAt, 1.0) == 2 && get(lowAt, v, sizeof v) > 0 && !strcmp(v, "auto"));
           CHECK(change(base + fgAt, 0.0) == 2 && get(fgAt, v, sizeof v) > 0 && !strcmp(v, "0")); CHECK(set(fgAt, "auto") == 2 && change(base + fgAt, 1.0) == 1 && get(fgAt, v, sizeof v) > 0 && !strcmp(v, "auto")); }
-        { const int giAt = find("F4RHI_GI"), bodyAt = find("F4RHI_PLAYERSHADOW");   // not offered in menus, still in the store
+        { const int giAt = find("F4RHI_GI"), bodyAt = find("F4RHI_PLAYERSHADOW");
           CHECK(change(base + giAt, 0.0) == 2 && get(giAt, v, sizeof v) > 0 && !strcmp(v, "0")); CHECK(change(base + giAt, 2.0) == 2 && get(giAt, v, sizeof v) > 0 && !strcmp(v, "restir"));   // off, on, ReSTIR
-          CHECK(change(base + bodyAt, 1.0) == 0); CHECK(set(bodyAt, "0") == 1 && set(bodyAt, "1") == 1); }
+          CHECK(set(bodyAt, "0") == 1 && set(bodyAt, "1") == 1); }
         for (int i = 0; i < rows; ++i) { r.size = sizeof r; rowOf(i, &r); if (r.id == base + dlssAt) CHECK(r.value == 2.0); if (r.id == base + capAt) CHECK(r.value == 4.0 && r.movieType == 1 && r.choiceCount == 6); if (r.id == base + raysAt) CHECK(r.value == 0.5); }
     }
     // every live option is applied at once, also from the menu: an option the owner (OptionApply) does not know would wait for a restart

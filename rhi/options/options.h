@@ -74,7 +74,7 @@ inline const PlayValue* PlayOptions(int* count)
 {
     static const PlayValue k[] = {
         { "F4RHI_DLSS", "quality" }, { "F4RHI_DLSS_RR", "1" }, { "F4RHI_HDR", "1" },
-        { "F4RHI_SHADOWS", "1" }, { "F4RHI_SOFTSHADOWS", "1" }, { "F4RHI_SUNCASCADES", "95" }, { "F4RHI_CASTERS", "1" }, { "F4RHI_CONTACTSHADOWS", "1" },   // (F4RHI_CASTER_RANGE stays at the code's 10000: a longer range is a choice for f4rhi.ini)
+        { "F4RHI_SHADOWS", "1" }, { "F4RHI_SOFTSHADOWS", "1" }, { "F4RHI_SUNCASCADES", "95" }, { "F4RHI_CASTERS", "1" }, { "F4RHI_PLAYERSHADOW", "1" }, { "F4RHI_LOWSUN", "12" }, { "F4RHI_CONTACTSHADOWS", "1" },   // (F4RHI_CASTER_RANGE stays at the code's 10000: a longer range is a choice for f4rhi.ini)
         { "F4RHI_GI", "1" }, { "F4RHI_GODRAYS", "1" }, { "F4RHI_GODRAYS_SCALE", "20" }, { "F4RHI_GGX", "1" },   // (F4RHI_RTREFLECT stays at the code's 0: reflections are a choice in the Display menu, Off / On / Lite)
         { "F4RHI_LIGHTSHADOWS", "1" }, { "F4RHI_LIGHTFILL", "2" }, { "F4RHI_LIGHTFILL_SCALE", "0.5" }, { "F4RHI_LIGHTSHADOWS_SHADE", "40" },
         { "F4RHI_RTREFLECT_WATER", "1" },   // water mirrors the shore, the far land and the sky; nothing where no water is in view
@@ -121,7 +121,7 @@ inline const MenuPlace* MenuOrder(int* count)
     static const MenuPlace k[] = {
         { "F4RHI_DLSS", "" }, { "F4RHI_UPSCALER", "F4RHI_DLSS" }, { "F4RHI_DLSS_RR", "F4RHI_DLSS" }, { "F4RHI_DLSS_RR_HUE", "F4RHI_DLSS_RR" }, { "F4RHI_DLSS_HDR", "F4RHI_DLSS" },
         { "F4RHI_FG", "" }, { "F4RHI_LOWLATENCY", "" }, { "F4RHI_FPSCAP", "" }, { "F4RHI_SPEEDFIX", "" }, { "F4RHI_COUNTER", "" }, { "F4RHI_OPTIONS_KEY", "" },
-        { "F4RHI_SHADOWS", "" }, { "F4RHI_SOFTSHADOWS", "F4RHI_SHADOWS" }, { "F4RHI_CASTER_RANGE", "F4RHI_SHADOWS" },
+        { "F4RHI_SHADOWS", "" }, { "F4RHI_SOFTSHADOWS", "F4RHI_SHADOWS" }, { "F4RHI_CASTER_RANGE", "F4RHI_SHADOWS" }, { "F4RHI_PLAYERSHADOW", "F4RHI_SHADOWS" }, { "F4RHI_LOWSUN", "F4RHI_SHADOWS" },
         { "F4RHI_GI", "" }, { "F4RHI_GI_SUNSCALE", "F4RHI_GI" }, { "F4RHI_GI_SHADE", "F4RHI_GI" }, { "F4RHI_GI_SKY", "F4RHI_GI" }, { "F4RHI_GLASS_LIGHT", "F4RHI_GI" }, { "F4RHI_GI_INDOORS", "F4RHI_GI" }, { "F4RHI_GI_COLOUR", "F4RHI_GI" },
         { "F4RHI_LIGHTSHADOWS", "" }, { "F4RHI_LIGHTFILL_SCALE", "F4RHI_LIGHTSHADOWS" }, { "F4RHI_PIPBOYLIGHT_MODE", "F4RHI_LIGHTSHADOWS" }, { "F4RHI_LIGHTSHADOWS_SHADE", "F4RHI_LIGHTSHADOWS" },
         { "F4RHI_AO", "" },
@@ -178,7 +178,8 @@ struct Table
         F4OPT("F4RHI_GGX", "GGX lighting", "Ray tracing", CHOICE, RESTART, 0, 0, 0, "0|1|2", "Off|On|Comparison (numpad + steps through the sets)", "0", "Replacement light shaders with GGX highlights. 2 is a developer comparison mode and is not offered in menus."),
         F4OPT("F4RHI_CASTERS", "Shadow caster feed", "Ray tracing", TOGGLE, RESTART, 0, 1, 1, "", "", "0", "Objects outside the view still cast ray-traced shadows."),
         F4OPT("F4RHI_CASTER_RANGE", "Caster range (units)", "Ray tracing", SLIDER, LIVE, 1000, 40000, 500, "", "", "10000", "How far away things outside the picture still cast shadows into it. 70 units are about a metre."),
-        F4OPT("F4RHI_PLAYERSHADOW", "First-person body shadow", "Ray tracing", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "The player's body casts a shadow in first person."),
+        F4OPT("F4RHI_PLAYERSHADOW", "Your own shadow", "Ray tracing", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "In first person your body casts a shadow that walks, runs and aims with you."),
+        F4OPT("F4RHI_LOWSUN", "Long shadows", "Ray tracing", CHOICE, LIVE, 0, 0, 0, "0|12|8", "Off|Long|Longest", "0", "Lets the sun and the moon stand low in the morning, the evening and at night, so that people, trees and buildings cast long shadows. The game itself never lets its light sink below 30 degrees."),
         F4OPT("F4RHI_PIPBOYLIGHT_MODE", "Pip-Boy light", "Ray tracing", CHOICE, LIVE, 0, 0, 0, "0|1|2", "Game's own|Shadows|Flashlight", "0", "The Pip-Boy light (and a helmet's lamp) casts ray-traced shadows, or shines ahead as a flashlight. Needs lamp shadows."),
         F4OPT("F4RHI_FG", "Frame generation", "Upscaling", CHOICE, LIVE, 0, 0, 0, "0|2|3|4|auto", "Off|2x|3x|4x|Automatic", "0", "Made-up pictures between the rendered ones: smoother motion, a little more input delay. NVIDIA DLSS on RTX 40 and newer, AMD FSR on every other card. Best with low latency on."),
         F4OPT("F4RHI_LOWLATENCY", "Low latency", "Latency", CHOICE, LIVE, 0, 0, 0, "0|auto|1|2", "Off|On|Own method|AMD Anti-Lag 2", "0", "Less delay between mouse and picture: AMD Anti-Lag 2, NVIDIA Reflex or Intel XeLL, whichever the card has."),
@@ -226,7 +227,6 @@ struct Table
     {
         while (count < MAX && o[count].name) ++count;
         // Not offered in menus (decided 2026-12-25); still in the store, the file and the environment, for tests:
-        if (Option* p = Find("F4RHI_PLAYERSHADOW")) p->offer = "";   // the body shadow in first person: withdrawn after play
         if (Option* p = Find("F4RHI_PIPBOYSCALE")) p->offer = "";    // with it the middle of the Pip-Boy's screen is black under an upscaler (seen 2026-12-28): withdrawn
         if (Option* p = Find("F4RHI_LOWLATENCY")) p->offer = "0|auto";
         if (Option* p = Find("F4RHI_REFLEX")) p->offer = "";         // "Low latency" switches Reflex on NVIDIA cards; the switch stays for tests (2: boost)

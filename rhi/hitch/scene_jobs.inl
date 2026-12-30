@@ -405,6 +405,7 @@ static void FillChunk(int c, void* p)
         }
         if (blink) BlinkAdd(o.see, geometry, i, 0);
         d.InstanceMask = !g_playerGeoms.empty() && g_playerGeoms.count(geometry) ? rtp::MASK_PLAYERBODY : g_pipTagNow && !life.Dead(geometry) && PipboyOwn(geometry, &i.xf[12]) ? rtp::MASK_PLAYER /* F4RHI_PIPBOYSHADOW, as RayViewBuild */ : !g_lodGeoms.empty() && g_lodGeoms.count(geometry) ? rtp::MASK_LOD : 0xff; d.InstanceID = i.id & 0xffffff; d.AccelerationStructure = it->second.address;   // (as RayViewBuild: the player's own body in first person)
+        if (d.InstanceMask == rtp::MASK_PLAYERBODY) GaitRigid(geometry, d.Transform, j.a && scene.usePosAdjust ? j.a->posAdjust : nullptr);
         const bool lodCut = d.InstanceMask == rtp::MASK_LOD && i.alphaRef > 0;   // F4RHI_LODCASTERS_TREES=1 (as RayViewBuild): cut out by the LOD atlas copy, or not in the scene
         if (lodCut) { if (!j.records || !g_lodAlpha.ready.load(std::memory_order_relaxed) || it->second.attrBase == ~0u || !it->second.attrUv) { ++g_lodCutSkipped; continue; } d.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE; }
         const UINT tile = i.tile; UINT info[4] = {};
