@@ -2,13 +2,13 @@
 #
 #   .\afterglow-test.ps1 check     -Game "D:\GOG\Fallout 4"                     versions, F4SE, graphics card; changes nothing
 #   .\afterglow-test.ps1 install   -Game ... -Zip "<archive>.zip"              backs up what it replaces, then installs
-#   .\afterglow-test.ps1 run       -Game ... -Test quick|fire|missile|nuke|boston|framegen|plain
+#   .\afterglow-test.ps1 run       -Game ... -Test quick|fresh|rain|sky|shadow|lake|loads|hdr|framegen|fgsync|boston|fire|missile|nuke|plain
 #   .\afterglow-test.ps1 uninstall -Game ...                                    takes Afterglow out and puts back what was there
 #
 # Results: .\results\<version>-<test>-<time>\ with summary.txt, Afterglow.log and the pictures. It closes only the game it started.
 param([Parameter(Mandatory = $true, Position = 0)][ValidateSet('check', 'install', 'run', 'uninstall')][string]$Do,
       [Parameter(Mandatory = $true)][string]$Game, [string]$Zip = '',
-      [ValidateSet('quick', 'fire', 'missile', 'nuke', 'boston', 'framegen', 'plain')][string]$Test = 'quick',
+      [ValidateSet('quick', 'fresh', 'rain', 'sky', 'shadow', 'lake', 'loads', 'hdr', 'framegen', 'fgsync', 'boston', 'fire', 'missile', 'nuke', 'plain')][string]$Test = 'quick',
       [string[]]$Set = @(),          # more switches, for example -Set F4RHI_GI=1,F4RHI_SMOKE=0
       [int]$Seconds = 300)           # the longest a run may take, loading included
 $ErrorActionPreference = 'Stop'
@@ -66,7 +66,17 @@ $arm = 'tm|player.additem caba3 40|player.additem e6b2e 20|player.additem {0} 1|
 switch ($Test) {
     'quick'    { $list = 'shot noon|measure noon 10|set gamehour to 22|wait 3|shot night|measure night 10|particles' }
     'plain'    { $list = 'shot noon|measure noon 10|set gamehour to 22|wait 3|shot night|measure night 10' }
-    'framegen' { $list = 'shot noon|measure noon 15' }
+    'fresh'    { $list = 'shot noon|measure noon 10|set gamehour to 22|wait 3|shot night|measure night 10' }          # nothing chosen: what a new player gets
+    'hdr'      { $list = 'shot noon|measure noon 10|set gamehour to 22|wait 3|shot night' }
+    { $_ -in 'framegen', 'fgsync' } { $list = 'shot noon|measure noon 25' }
+    'rain'     { # puddles fill 18 times as fast as in play; "off" is the same street without them, "dry" is five minutes of play after the rain
+        $cell = 'BostonCommonExt'; $start = 'tm|wait 6|player.setangle z 90|player.setangle x 9'
+        $list = 'set gamehour to 16|fw 1ca7e4|wait 3|shot rain1|wait 12|shot rain2|measure rain 8|env F4RHI_WETGROUND=0|wait 1|shot rain_off|measure rain_off 8|env F4RHI_WETGROUND=1|wait 1|fw 2b52a|wait 2|shot after|wait 18|shot dry' }
+    'sky'      { $list = 'player.setangle x -20|set gamehour to 10|fw 2b52a|wait 5|shot clear|measure clear 6|env F4RHI_CLOUDS=0|wait 2|shot clear_off|measure clear_off 6|env F4RHI_CLOUDS=1|fw 1c8556|wait 5|shot overcast|player.setangle x -2|fw 1c3473|wait 5|shot foggy|fw 2b52a|set gamehour to 18.5|wait 5|shot evening|set gamehour to 23|wait 5|shot night' }
+    'shadow'   { $list = 'set gamehour to 17|wait 3|player.setangle x 35|player.setangle z 45|wait 2|shot look1|player.setangle z 225|wait 2|shot look2|measure shadow 6' }
+    'lake'     { $start = 'player.setpos x -70352|player.setpos y 90100|player.setpos z 7600|player.setangle x 2|player.setangle z 80|wait 5'; $list = 'shot lake|measure lake 8' }
+    'loads'    { # ten loads: 0.5.0 could wait for ever on one (a player's report)
+        $list = 'wait 1'; foreach ($round in 1, 2) { foreach ($c in 'BostonCommonExt', 'SanctuaryExt', 'GoodneighborExt', 'FaneuilHallExt', 'TrinityPlazaExt') { $list += "|coc $c|wait 3" } }; $list += '|measure end 3' }
     'boston'   { $cell = 'BostonCommonExt'; $start = 'wait 5'; $list = 'shot noon|measure noon 15|set gamehour to 22|wait 3|shot night|measure night 10' }
     'fire'     { # four fires on the road in front of the player, by night and by day; "off" is the game's own fire
         $list = 'tm|tcl|set gamehour to 22'
@@ -78,8 +88,14 @@ switch ($Test) {
     'nuke'     { $list = 'set gamehour to 22|' + ($place -f 1) + '|' + ($arm -f 'bd56f') + '|wait 2|shot t08|wait 0.45|shot t10|wait 0.7|shot t13|wait 1.2|shot t18|wait 2|shot t26|wait 8|shot t60|sgtm 1' }
 }
 $switches = [ordered]@{ F4RHI_BACKGROUND = '3'; F4RHI_ALWAYSACTIVE = '1'; F4RHI_SYNC = '0'; F4RHI_SHOTSCALE = '1'; F4RHI_CAMERASHAKE = '0'; F4RHI_DLSS = 'quality'; F4RHI_GI = 'restir'; F4RHI_FG = '0'; F4RHI_LOWLATENCY = '0' }
-if ($Test -eq 'framegen') { $switches.F4RHI_FG = '2'; $switches.F4RHI_LOWLATENCY = 'auto' }
-if ($Test -eq 'plain') { foreach ($n in 'GI', 'SHADOWS', 'SOFTSHADOWS', 'LIGHTSHADOWS', 'GODRAYS', 'RTREFLECT_WATER', 'SMOKE', 'FIRE', 'FIRE_LIGHT') { $switches["F4RHI_$n"] = '0' } }
+if ($Test -in 'framegen', 'fgsync') { $switches.F4RHI_FG = '2'; $switches.F4RHI_LOWLATENCY = 'auto' }
+if ($Test -eq 'fgsync') { $switches.F4RHI_SYNC = '1' }     # vertical sync asked for, as High FPS Physics Fix does
+if ($Test -eq 'fresh') { foreach ($n in 'SYNC', 'DLSS', 'GI', 'FG', 'LOWLATENCY', 'CAMERASHAKE') { $switches.Remove("F4RHI_$n") } }
+if ($Test -eq 'hdr') { $switches.F4RHI_HDR = '1' }
+if ($Test -eq 'rain') { $switches.F4RHI_WETGROUND = '1'; $switches.F4RHI_WETGROUND_SPEED = '18' }
+if ($Test -eq 'sky') { $switches.F4RHI_CLOUDS = '1' }
+if ($Test -eq 'loads' -and -not $PSBoundParameters.ContainsKey('Seconds')) { $Seconds = 600 }
+if ($Test -eq 'plain') { foreach ($n in 'GI', 'SHADOWS', 'SOFTSHADOWS', 'LIGHTSHADOWS', 'GODRAYS', 'RTREFLECT_WATER', 'SMOKE', 'FIRE', 'FIRE_LIGHT', 'WETGROUND', 'CLOUDS', 'CLOUDSHADOWS', 'LAMPAIR', 'PLAYERSHADOW', 'SKIN', 'HAIR') { $switches["F4RHI_$n"] = '0' } }
 foreach ($s in ($Set -split ',' | Where-Object { $_ })) { $k, $x = $s -split '=', 2; $switches[$k] = $x }
 $switches.F4RHI_CONSOLE_MENU = "coc $cell"
 $switches.F4RHI_CONSOLE = "tgm|tai|tcai|set timescale to 0|set gamehour to 12|fw 0002b52a|settle|$start|$list|shot zzend"
@@ -103,8 +119,8 @@ if ($mine -and -not $mine.HasExited) { Stop-Process -Id $mine.Id; $null = $mine.
 $sum = @("$version  $Test  $end after $([int]$clock.Elapsed.TotalSeconds) s", "switches: $($Set -join ' ')")
 if (Test-Path -LiteralPath $log) {
     Copy-Item -LiteralPath $log -Destination $out; $text = Get-Content -LiteralPath $log
-    foreach ($p in 'plugin: ', 'compatibility: all plugins', 'adapter \(', 'raytracing tier', 'DLSS', 'upscaler: ', 'frame generation', 'low latency: ', 'options window', 'measure \w+: \d+ frames, average', 'fire: a blast', 'gpu time: our') {
-        $hit = @($text | Where-Object { $_ -cmatch $p }); if ($hit.Count -eq 0) { $sum += "(no line)   $p" } else { $sum += $hit | Select-Object -Last 12 | ForEach-Object { $_.Substring(0, [Math]::Min(300, $_.Length)) } } }
+    foreach ($p in 'plugin: ', 'compatibility: all plugins', 'adapter \(', 'raytracing tier', 'DLSS', 'upscaler: ', 'frame generation', 'low latency: ', '[Rr]eflex', 'HDR output', 'fg: ', 'whole frame', 'where the presenting thread', 'game speed fix', 'clouds: ', 'wet ground: ', 'load hold', 'options window', 'measure \w+: \d+ frames, average', 'fire: a blast', 'gpu time: our') {
+        $hit = @($text | Where-Object { $_ -cmatch $p }); if ($hit.Count -eq 0) { $sum += "(no line)   $p" } else { $sum += $hit | Select-Object -Last 6 | ForEach-Object { $_.Substring(0, [Math]::Min(300, $_.Length)) } } }
     $bad = @($text | Where-Object { $_ -cmatch 'access violation|device removed|DEVICE_REMOVED|DEVICE_HUNG|left alone|does not match|0x887a' }); $sum += "suspicious lines: $($bad.Count)"; $sum += $bad | Select-Object -First 20
 } else { $sum += 'No Afterglow.log: F4SE did not load the plugin. Look in Documents\My Games\Fallout4\F4SE\f4se.log' }
 $shots = Join-Path $own 'f4rhi_shots'
