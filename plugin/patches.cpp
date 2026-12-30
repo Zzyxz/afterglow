@@ -44,7 +44,7 @@ static void KeepTaa()
     if (G<bool>(AT(0x145aa467c)) || (state == 1 && !(fxaa && fxaa[8])) || !F4RHI_TaaWanted(state, fxaa ? fxaa[8] : 0)) return;
     state = 1; if (fxaa) fxaa[8] = 0;
 }
-WRAP(DrawWorldAndUi, void, (bool background)) { s_background = background; KeepTaa(); o_DrawWorldAndUi(background); }
+WRAP(DrawWorldAndUi, void, (void* self, bool background)) { s_background = background; KeepTaa(); o_DrawWorldAndUi(self, background); }
 CALL(DrawUi, void*, (void* a, void* b, void* c, void* d)) { F4RHI_FgHudless(s_background ? 1 : 0); return o_DrawUi(a, b, c, d); }
 
 // Menus at full size over a world at the render scale
