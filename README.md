@@ -7,7 +7,7 @@ An ongoing modernisation of Fallout 4 (PC): ray-traced lighting, frame generatio
 </p>
 
 <p align="center">
-<a href="#roadmap"><img alt="status: work in progress" src="https://img.shields.io/badge/status-work%20in%20progress-E8A33D?style=flat-square"></a>
+<a href="https://github.com/local-ai-demon/afterglow/releases/latest"><img alt="version: 0.6.0" src="https://img.shields.io/badge/version-0.6.0-E8A33D?style=flat-square"></a>
 <a href="#requirements"><img alt="game: Fallout 4 1.10.163 and 1.11.240" src="https://img.shields.io/badge/game-Fallout%204%201.10.163%20%7C%201.11.240-3B6EA5?style=flat-square"></a>
 <a href="#how-it-works"><img alt="renderer: Direct3D 12 + DXR 1.1" src="https://img.shields.io/badge/renderer-Direct3D%2012%20+%20DXR%201.1-3B6EA5?style=flat-square"></a>
 <a href="#licence"><img alt="licence: MIT and CC0" src="https://img.shields.io/badge/licence-MIT%20and%20CC0-4C9A5B?style=flat-square"></a>
@@ -17,18 +17,18 @@ An ongoing modernisation of Fallout 4 (PC): ray-traced lighting, frame generatio
 <a href="https://www.nexusmods.com/fallout4/mods/113483"><img alt="Download on Nexus Mods" height="48" src="https://img.shields.io/badge/Download%20on-Nexus%20Mods-E6832B?style=for-the-badge&labelColor=1D1D21"></a>
 </p>
 
-<p align="center"><b>Beta 0.5.0</b>: choose the download for your game version</p>
+<p align="center"><b>Version 0.6.0</b>: choose the download for your game version</p>
 
 <div align="center">
 
 | Fallout 4 | F4SE | Download |
 |---|---|---|
-| **1.10.163** | 0.6.23 | [Afterglow v0.5.0 - 1.10.163.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.5.0/Afterglow.v0.5.0.-.1.10.163.zip) |
-| **1.11.240** | 0.7.9 | [Afterglow v0.5.0 - 1.11.240.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.5.0/Afterglow.v0.5.0.-.1.11.240.zip) |
+| **1.10.163** | 0.6.23 | [Afterglow v0.6.0 - 1.10.163.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.6.0/Afterglow.v0.6.0.-.1.10.163.zip) |
+| **1.11.240** | 0.7.9 | [Afterglow v0.6.0 - 1.11.240.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.6.0/Afterglow.v0.6.0.-.1.11.240.zip) |
 
 </div>
 
-<p align="center"><a href="https://github.com/local-ai-demon/afterglow/releases/tag/v0.5.0">What is new in 0.5.0</a> &nbsp;·&nbsp; <a href="https://www.nexusmods.com/fallout4/mods/113483">Nexus Mods</a><br><sub>Tested on a Linux PC with an AMD card and a Windows laptop with an NVIDIA card. DLSS works (RTX 3070 Ti).</sub></p>
+<p align="center"><a href="https://github.com/local-ai-demon/afterglow/releases/tag/v0.6.0">What is new in 0.6.0</a> &nbsp;·&nbsp; <a href="https://www.nexusmods.com/fallout4/mods/113483">Nexus Mods</a><br><sub>0.6.0 was tested on a Linux PC with an AMD card. DLSS was tested with 0.4.0 on Windows (RTX 3070 Ti).</sub></p>
 
 <p align="center">
 <a href="#side-by-side"><b>Comparison</b></a> &nbsp;·&nbsp;
@@ -43,7 +43,7 @@ An ongoing modernisation of Fallout 4 (PC): ray-traced lighting, frame generatio
 > **An F4SE plugin.** Afterglow no longer replaces `Fallout4.exe`: it is one plugin for the
 > [Fallout 4 Script Extender](https://f4se.silverlock.org), next to your other mods. [How that works](plugin/README.md)
 >
-> **Work in progress:** the download is a beta. There are no game files here, and you need your own copy of the game.
+> There are no game files here, and you need your own copy of the game.
 
 > [!NOTE]
 > **Built on the work of others.** Afterglow continues
@@ -88,24 +88,28 @@ What Afterglow adds so far:
 | **Shade sliders** | "Bounced light strength" and "Shade brightness" set how dark shaded streets are, while playing. |
 | **Smoother frames** | Scene building off the main thread, steadier shadows and a video memory limit, from Fallout4-RT 1.2. |
 | **Water** | Lakes, rivers and the sea mirror the shore, bridges, trees and the sky, ray-traced. Rolling waves, foam along shores and around posts and rocks, and a depth you can see. 0.5 to 0.7 ms where water is in view, free elsewhere. [How it works](docs/port/water.md#0-the-plugins-water) |
-| **Wet streets and puddles** | In the rain asphalt, tiles and flat ground get wet and mirror the sky, buildings and lights. Puddles fill over about four minutes, ripple under the drops, and dry within about five when the rain is over (from 0.6.0 on). |
-| **Clouds** | Clouds with volume in three layers that follow the weather, and their shadows on the land. [How it works](docs/port/clouds.md) (from 0.6.0 on). |
-| **Fog, light and rainbows** | Ground fog by weather, shafts from sun and moon, light in the air around lamps, a rainbow when the sun meets the rain (from 0.6.0 on). |
+| **Wet streets and puddles** | In the rain asphalt, tiles and flat ground get wet and mirror the sky, buildings and lights. Puddles fill over about four minutes, ripple under the drops, and dry within about five when the rain is over. |
+| **Clouds** | Clouds with volume in three layers that follow the weather, and their shadows on the land. [How it works](docs/port/clouds.md). |
+| **Fog, light and rainbows** | Ground fog by weather, shafts from sun and moon, light in the air around lamps, a rainbow when the sun meets the rain. |
 | **Metal** | Bare metal can reflect like metal, told apart from paint, rust and wood by the game's own material files. Off at first. From Fallout4-RT 1.3. [How it works](docs/port/materials.md) |
 | **Upscale before effects** | FSR or DLSS can work on the scene's own light, before bloom and tone map. Off at first. From Fallout4-RT 1.3. |
 | **Upscaling** | NVIDIA DLSS with Ray Reconstruction on RTX cards, AMD FSR on every other card. The files of both are in the download. |
-| **Frame generation** | AMD FSR, or NVIDIA DLSS on RTX 40 and newer. Output is held just under the display's refresh rate. On displays below 134 Hz pictures are only made when the game cannot fill the display itself (from 0.6.0 on). |
-| **Shadows** | You cast a shadow in first person that walks, runs and aims with you, and sun and moon stand low enough for long shadows (from 0.6.0 on). |
-| **Low latency** | AMD Anti-Lag 2, NVIDIA Reflex (from 0.6.0 on) or Intel XeLL, by graphics card. |
-| **HDR** | HDR10 output (from 0.6.0 on): lamps, fire and the sun go beyond white, up to what the display can show; the rest of the picture and the menus look as before. Switched on in the settings; HDR must be on for the display. [How it works](docs/port/hdr_output.md) |
+| **Frame generation** | AMD FSR, or NVIDIA DLSS on RTX 40 and newer. Output is held just under the display's refresh rate. On displays below 134 Hz pictures are only made when the game cannot fill the display itself. |
+| **Shadows** | You cast a shadow in first person that walks, runs and aims with you, and sun and moon stand low enough for long shadows. |
+| **Low latency** | AMD Anti-Lag 2, NVIDIA Reflex or Intel XeLL, by graphics card. |
+| **HDR** | HDR10 output: lamps, fire and the sun go beyond white, up to what the display can show; the rest of the picture and the menus look as before. Switched on in the settings; HDR must be on for the display. [How it works](docs/port/hdr_output.md) |
 | **Skin and hair** | Light spreads under the skin, ears and fingers glow with the light behind them, and hair shines strand by strand. [How it works](docs/port/skin_hair.md). |
 | **Settings** | A window of its own with six pages: Settings > Display > Afterglow options, or F10 while playing (the key can be changed there). It says what each setting does and costs. |
-| **High frame rates** | Game speed and jump height no longer change with the frame rate. With High FPS Physics Fix installed, Afterglow leaves this to that mod (from 0.6.0 on). |
+| **High frame rates** | Game speed and jump height no longer change with the frame rate. With High FPS Physics Fix installed, Afterglow leaves this to that mod. |
 | **Script extender** | An F4SE plugin: the game's program file stays as it is, and other F4SE plugins load beside it. [With other mods](plugin/README.md#with-other-mods) |
 | **Card setup** | [`tools/get-gpu-files.sh`](tools/get-gpu-files.sh) finds the graphics card (Linux) and fetches the files its maker publishes for it. |
 
 ![The same fires with the game's own flames (left) and Afterglow's (right)](docs/images/fire.jpg)
 <sub>The game's own flames on the left, Afterglow's on the right. The light they throw on the street is Afterglow's in both.</sub>
+
+![A street after the rain: puddles mirror the sky and the houses](docs/images/0.6.0/puddles.jpg)
+
+![Sanctuary in the evening, with Afterglow's clouds](docs/images/0.6.0/evening.jpg)
 
 ![The same river: the game's own water (left) and Afterglow's (right)](docs/images/water.jpg)
 
@@ -121,7 +125,10 @@ What Afterglow adds so far:
 - [x] Fallout 4 1.11.240 beside 1.10.163
 - [x] Ray-traced water reflections
 - [x] Better water: waves, foam and depth
-- [x] Works beside Fallout 4 Community Shaders (in the source; in the next download)
+- [x] Works beside Fallout 4 Community Shaders
+- [x] Clouds, fog, long shadows and your own shadow
+- [x] Wet streets and puddles that mirror, rainbows
+- [x] HDR10 and NVIDIA Reflex
 - [ ] Fewer loading screens
 - [x] Skin and hair
 - [ ] 4K textures
@@ -223,7 +230,7 @@ unchanged game by hooking the game's own functions in memory. On top of that:
 
 - ray-traced sun shadows, lamp shadows, one bounce of indirect light and sun shafts (DXR 1.1 ray queries); metal
   reflections, which are off by default;
-- DLSS Super Resolution and Ray Reconstruction, or AMD FSR upscaling; NVIDIA Reflex; HDR10 output (from 0.6.0 on);
+- DLSS Super Resolution and Ray Reconstruction, or AMD FSR upscaling; NVIDIA Reflex; HDR10 output;
 - GGX highlights in the deferred lights;
 - work against hitches: pooled video memory and acceleration structures, scene work off the main thread, a pipeline
   cache, shorter loads;
@@ -294,7 +301,7 @@ AMD's FSR SDK, NVIDIA's DLSS SDK if you want DLSS, each from its owner, and no g
 | `Afterglow.dll` | `Data\F4SE\Plugins\` |
 | `amd_fidelityfx_*.dll` or the other files of your card's maker | `Data\F4SE\Plugins\Afterglow\` |
 
-Or install the archive for your game version from the [0.5.0 release](https://github.com/local-ai-demon/afterglow/releases/tag/v0.5.0) with your mod manager; `plugin/package.sh` makes the same archives from your own build. To go back, remove the mod: nothing else was changed. Coming from an
+Or install the archive for your game version from the [0.6.0 release](https://github.com/local-ai-demon/afterglow/releases/tag/v0.6.0) with your mod manager; `plugin/package.sh` makes the same archives from your own build. To go back, remove the mod: nothing else was changed. Coming from an
 earlier Afterglow: put your original `Fallout4.exe` back and delete `f4rhi.dll`.
 
 <details>
@@ -339,7 +346,7 @@ are in effect, and every fallback says why in a sentence:
 | No DLSS (not an NVIDIA card, or the DLL missing) | FSR upscaling, `FSR ...` |
 | Neither DLSS nor FSR | full resolution with the game's own anti-aliasing; `DLSS: ...` |
 | No Ray Reconstruction DLL | DLSS Super Resolution with our own denoisers |
-| An HDR display | HDR10 output, when HDR is on in the system's display settings and *HDR output* is on in Afterglow's settings (from 0.6.0 on) |
+| An HDR display | HDR10 output, when HDR is on in the system's display settings and *HDR output* is on in Afterglow's settings |
 
 Only a person can check the Pip-Boy, VATS, the pause menu, scopes and workbenches; no test of ours sends input to the
 game. Section 5 of [`docs\port\CHANGES.md`](docs/port/CHANGES.md) lists what is known and open.
