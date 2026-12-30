@@ -35,6 +35,9 @@ Mods made of game files (textures, meshes, `.esp`, `.esl`, `.esm`) are not touch
 - To find out whether Afterglow is at fault, single groups can be left out: the environment variable `AFTERGLOW_HOOKS_OFF=lights,packets`.
 - **[Fallout 4 Community Shaders](https://www.nexusmods.com/fallout4/mods/109442) (0.6.0) works beside Afterglow, from 0.5.0 on.** Where both do the same
   thing, Community Shaders wins: see [below](#fallout-4-community-shaders).
+- **High FPS Physics Fix** does the same as Afterglow's game speed fix. When its `HighFPSPhysicsFix.dll` is installed, Afterglow leaves the game's
+  timing to it by itself (from 0.6.0 on). *Settings > Display > Game speed fix* (Auto, On, Off; after a restart) changes that. Choose Off only
+  with that mod installed: without either, speed and physics go wrong at high frame rates.
 - ENB and ReShade replace the game's Direct3D 11, which Afterglow draws through Direct3D 12. They are untested and are not expected to work.
   Other mods that change the renderer (upscalers, frame generation, ray tracing) do the same job: use one of them.
 

@@ -67,6 +67,7 @@ static const Place kPlaces[] = {
     { "F4RHI_DLSS_HDR",           4, "Upscaling", "F4RHI_DLSS", "0.1 to 0.4 ms a frame." },
     { "F4RHI_FG",                 4, "Frame rate", "", "About 10 ms more delay. Worth it below some 80 frames a second; above that the display's own limit takes the gain away." },
     { "F4RHI_FPSCAP",             4, "Frame rate", "", "Free." },
+    { "F4RHI_SPEEDFIX",           4, "Frame rate", "", "Free. Off only with High FPS Physics Fix installed." },
     { "F4RHI_LOWLATENCY",         4, "Frame rate", "", "Free. The mouse feels more direct." },
     { "F4RHI_REFLEX",             4, "Frame rate", "", "Free. The mouse feels more direct." },
     { "F4RHI_COUNTER",            4, "Frame rate", "", "Too little to measure." },

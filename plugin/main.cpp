@@ -18,6 +18,7 @@ struct F4SEMessaging { uint32_t interfaceVersion; bool (*RegisterListener)(uint3
 enum { kRuntime = 0x010A0A30, kRuntime240 = 0x010B0F00, kMessaging = 1, kPostPostLoad = 1, kGameLoaded = 9 };
 
 #include "../rhi/options/community.h"
+#include "../rhi/options/speedfix.h"
 #include "hooks.h"
 bool PatchesInstall();   // patches.cpp
 void PluginLog(const char* format, ...);   // rhi/f4rhi.cpp
@@ -27,6 +28,7 @@ void F4Rhi_Start();
 static void OnMessage(F4SEMessage* m)
 {
     if (m->type == kPostPostLoad && community::S().installed && !GetModuleHandleA("FO4CommunityShaders.dll")) Log("community shaders: its file is there, but the script extender did not load it (see f4se.log); what it was given stays off until it is removed or works");
+    if (const speedfix::State& sf = speedfix::S(); m->type == kPostPostLoad && !sf.on && sf.other && !GetModuleHandleA("HighFPSPhysicsFix.dll")) Log("game speed fix: the file of High FPS Physics Fix is there, but the script extender did not load it (see f4se.log): nothing keeps the game's speed right now. Remove or update that mod, or set the game speed fix to On");
     const char* when = m->type == kPostPostLoad ? "all plugins loaded" : m->type == kGameLoaded ? "game loaded" : nullptr; if (when) HooksLookForOthers(when);
 }
 
@@ -49,6 +51,7 @@ extern "C" __declspec(dllexport) bool F4SEPlugin_Load(const F4SEInterface* f4se)
     F4Rhi_Start();
     Log("plugin: F4SE %u.%u.%u, game at %p", f4se->f4seVersion >> 24, f4se->f4seVersion >> 16 & 255, f4se->f4seVersion >> 4 & 0xfff, g_exe);
     if (community::S().device) HooksOnly(",frametime,");   // the device, and all that draws, belongs to Community Shaders
+    if (!speedfix::S().on) HooksLeaveOut("frametime");   // High FPS Physics Fix does it, or the player switched it off
     if (!PatchesInstall()) return false;
     auto* messages = (F4SEMessaging*)f4se->QueryInterface(kMessaging);
     if (!messages || !messages->RegisterListener(f4se->GetPluginHandle(), "F4SE", OnMessage)) Log("plugin: no messages from F4SE; changes by other plugins are not looked for");

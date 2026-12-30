@@ -94,6 +94,7 @@ extern "C" void N11_Trace(int on);
 #include "rt/rt_passes.h"       // soft sun shadows and one-bounce indirect light with their denoiser (F4RHI_SOFTSHADOWS, F4RHI_GI; docs/port/rt_next.md)
 #include "rt/rt_pipboy.h"       // the player's own light in the lamp pass, and as a flashlight (F4RHI_PIPBOYSHADOW, F4RHI_PIPBOYLIGHT_MODE; docs/port/rt_pipboy.md)
 #include "options/community.h"
+#include "options/speedfix.h"
 #include "options/options.h"    // the settings store: f4rhi.ini under the environment for the user-facing switches (docs/port/options_menu.md)
 #include "submit_thread.h"      // command lists handed to the queue on a thread of its own (F4RHI_SUBMITTHREAD)
 #include "classic/goways.h"
@@ -8472,9 +8473,10 @@ void F4Rhi_Start()
     // Release defaults (options\options.h, docs/port/release_defaults.md): with nothing set, the play configuration.
     // Before anything else reads a switch. g_frameTimeFlags was initialised from the environment before DllMain ran:
     // read again now that F4RHI_FRAMETIME may have been given its play value.
-    { char folder[MAX_PATH]; const DWORD got = GetModuleFileNameA(F4Self(), folder, MAX_PATH); if (char* slash = got && got < MAX_PATH ? strrchr(folder, '\\') : nullptr) { slash[1] = 0; if (F4IsPlugin()) community::Start(folder); } }
+    char folder[MAX_PATH] = ""; { const DWORD got = GetModuleFileNameA(F4Self(), folder, MAX_PATH); char* slash = got && got < MAX_PATH ? strrchr(folder, '\\') : nullptr; if (slash) slash[1] = 0; else folder[0] = 0; }
+    const bool plugin = F4IsPlugin() && folder[0], speedGiven = GetEnvironmentVariableA("F4RHI_FRAMETIME", nullptr, 0) != 0; if (plugin) community::Start(folder);
     if (community::S().device) SetEnvironmentVariableA("F4RHI_FRAMETIME", "0x8bf");   // the repairs of the game's speed need no renderer (as in f4opt::PlaySwitches)
-    const bool defaults = f4opt::StartDefaults(); g_frameTimeFlags.store(FrameTimeEnv());
+    const bool defaults = f4opt::StartDefaults(); if (plugin) speedfix::Start(folder, speedGiven); g_frameTimeFlags.store(FrameTimeEnv());
     hangwatch::Start(); Log("f4rhi loaded"); Log(defaults ? "defaults: the play configuration is built in (a switch set in the environment or in f4rhi.ini wins; F4RHI_DEFAULTS=0: everything off unless set)"
                                       : "defaults: none (F4RHI_DEFAULTS=0, or F4RHI_MODE names a mode other than native): only what is set is on");
     if (const community::State& cs = community::S(); cs.installed) {
@@ -8482,7 +8484,9 @@ void F4Rhi_Start()
         if (cs.device) Log("community shaders: one of them needs the graphics device to itself. Afterglow's renderer stays off (no ray tracing, upscaling or frame generation of ours); the repairs of the game's speed stay on");
         else if (cs.held[0]) Log("community shaders: it takes over from Afterglow: %s", cs.held);
     }
-    AddVectoredExceptionHandler(1, LogFault); BackgroundHooks(); JumpHook(); if (!community::S().device) ParticlesHook(); IntroSkip("at the DLL's load"); joblog::Install();
+    if (const speedfix::State& sf = speedfix::S(); plugin && (sf.other || sf.asked)) Log("game speed fix: %s (%s; High FPS Physics Fix is %s)%s", sf.on ? "on" : "off", speedGiven ? "F4RHI_FRAMETIME is set" : sf.asked ? "chosen in the settings" : "automatic", sf.other ? "installed" : "not installed",
+        sf.on && sf.other ? ": both change the game's timing; choose Auto or Off if the speed is wrong" : !sf.on && !sf.other ? ": nothing keeps the game's speed right at high frame rates; choose Auto or On" : "");
+    AddVectoredExceptionHandler(1, LogFault); BackgroundHooks(); if (speedfix::S().on) JumpHook(); if (!community::S().device) ParticlesHook(); IntroSkip("at the DLL's load"); joblog::Install();
 }
 void PluginLog(const char* fmt, ...) { char t[1024]; va_list a; va_start(a, fmt); vsnprintf(t, sizeof t, fmt, a); va_end(a); Log("%s", t); }   // for plugin/main.cpp
 

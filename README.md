@@ -95,7 +95,7 @@ What Afterglow adds so far:
 | **Low latency** | AMD Anti-Lag 2, NVIDIA Reflex (not in the downloads yet) or Intel XeLL, by graphics card. |
 | **Skin and hair** | Light spreads under the skin, ears and fingers glow with the light behind them, and hair shines strand by strand. [How it works](docs/port/skin_hair.md). |
 | **Settings** | A window of its own with six pages: Settings > Display > Afterglow options, or F10 while playing (the key can be changed there). It says what each setting does and costs. |
-| **High frame rates** | Game speed and jump height no longer change with the frame rate. |
+| **High frame rates** | Game speed and jump height no longer change with the frame rate. With High FPS Physics Fix installed, Afterglow leaves this to that mod (from 0.6.0 on). |
 | **Script extender** | An F4SE plugin: the game's program file stays as it is, and other F4SE plugins load beside it. [With other mods](plugin/README.md#with-other-mods) |
 | **Card setup** | [`tools/get-gpu-files.sh`](tools/get-gpu-files.sh) finds the graphics card (Linux) and fetches the files its maker publishes for it. |
 

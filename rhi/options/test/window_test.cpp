@@ -31,7 +31,7 @@ int main()
     // a row whose need is not met does not move
     word("press 0 26"); word("press 0 d"); CHECK(is("F4RHI_SHADOWS", "0")); word("press 0 28"); word("press 0 25"); CHECK(is("F4RHI_SOFTSHADOWS", "1")); word("press 0 26"); word("press 0 d"); CHECK(is("F4RHI_SHADOWS", "1"));
     // the controller: page on, a choice, page back
-    word("page 4"); word("row 6"); word("press 2 8"); CHECK(is("F4RHI_FPSCAP", "60")); word("press 2 4"); CHECK(is("F4RHI_FPSCAP", "0")); word("press 2 100"); word("press 2 200");
+    word("page 4"); word("row 5");   /* (a build with HDR output has one row more above it) */ word("press 2 8"); CHECK(is("F4RHI_FPSCAP", "60")); word("press 2 4"); CHECK(is("F4RHI_FPSCAP", "0")); word("press 2 100"); word("press 2 200");
     // reset: asks once, then does it
     word("row 0"); word("press 0 27"); CHECK(is("F4RHI_DLSS", "balanced")); word("press 0 52"); CHECK(is("F4RHI_DLSS", "balanced")); word("press 0 52"); CHECK(is("F4RHI_DLSS", "quality"));
     // every page has room for its rows and can be drawn, at two sizes

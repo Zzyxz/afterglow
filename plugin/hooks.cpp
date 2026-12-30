@@ -81,6 +81,7 @@ static bool Fits(const HookSite& s)
 static const char* g_off[64]; static int g_offCount;
 static const char* g_only;   // the only groups placed, with commas around each; null: all
 void HooksOnly(const char* groups) { g_only = groups; }
+void HooksLeaveOut(const char* group) { if (g_offCount < 64) g_off[g_offCount++] = group; }
 bool HookGroupOn(const char* group) { if (g_only) { char w[40]; sprintf_s(w, ",%s,", group); if (!strstr(g_only, w)) return false; } for (int i = 0; i < g_offCount; ++i) if (!strcmp(g_off[i], group)) return false; return true; }
 
 bool HooksInstall(const HookSite* sites, int count)
@@ -91,7 +92,7 @@ bool HooksInstall(const HookSite* sites, int count)
     if (!g_near) { PluginLog("plugin: no memory near the game's program; nothing was changed"); return false; }
     char list[256]; char off[256] = {}; int n = GetEnvironmentVariableA("AFTERGLOW_HOOKS_OFF", list, sizeof list);     // groups to leave out, for finding a fault: a,b,c
     for (char* t = n > 0 && n < (int)sizeof list ? strtok(strcpy(off, list), ",") : nullptr; t && g_offCount < 64; t = strtok(nullptr, ",")) { g_off[g_offCount++] = _strdup(t); PluginLog("plugin: hooks '%s' left out (AFTERGLOW_HOOKS_OFF)", t); }
-    for (int i = 0; i < count; ++i) if (!Fits(sites[i])) {
+    for (int i = 0; i < count; ++i) if (HookGroupOn(sites[i].group) && !Fits(sites[i])) {
         const unsigned char* at = (const unsigned char*)g_exe + sites[i].rva;
         PluginLog("compatibility: %s (0x%llx) was changed by something else (%02x %02x %02x %02x %02x); Afterglow leaves out '%s'", sites[i].name, Name(sites[i]), at[0], at[1], at[2], at[3], at[4], sites[i].group);
         if (HookGroupOn(sites[i].group) && g_offCount < 64) g_off[g_offCount++] = sites[i].group;

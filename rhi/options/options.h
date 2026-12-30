@@ -120,7 +120,7 @@ inline const MenuPlace* MenuOrder(int* count)
 {
     static const MenuPlace k[] = {
         { "F4RHI_DLSS", "" }, { "F4RHI_UPSCALER", "F4RHI_DLSS" }, { "F4RHI_DLSS_RR", "F4RHI_DLSS" }, { "F4RHI_DLSS_RR_HUE", "F4RHI_DLSS_RR" }, { "F4RHI_DLSS_HDR", "F4RHI_DLSS" },
-        { "F4RHI_FG", "" }, { "F4RHI_LOWLATENCY", "" }, { "F4RHI_FPSCAP", "" }, { "F4RHI_COUNTER", "" }, { "F4RHI_OPTIONS_KEY", "" },
+        { "F4RHI_FG", "" }, { "F4RHI_LOWLATENCY", "" }, { "F4RHI_FPSCAP", "" }, { "F4RHI_SPEEDFIX", "" }, { "F4RHI_COUNTER", "" }, { "F4RHI_OPTIONS_KEY", "" },
         { "F4RHI_SHADOWS", "" }, { "F4RHI_SOFTSHADOWS", "F4RHI_SHADOWS" }, { "F4RHI_CASTER_RANGE", "F4RHI_SHADOWS" },
         { "F4RHI_GI", "" }, { "F4RHI_GI_SUNSCALE", "F4RHI_GI" }, { "F4RHI_GI_SHADE", "F4RHI_GI" }, { "F4RHI_GI_SKY", "F4RHI_GI" }, { "F4RHI_GLASS_LIGHT", "F4RHI_GI" }, { "F4RHI_GI_INDOORS", "F4RHI_GI" }, { "F4RHI_GI_COLOUR", "F4RHI_GI" },
         { "F4RHI_LIGHTSHADOWS", "" }, { "F4RHI_LIGHTFILL_SCALE", "F4RHI_LIGHTSHADOWS" }, { "F4RHI_PIPBOYLIGHT_MODE", "F4RHI_LIGHTSHADOWS" }, { "F4RHI_LIGHTSHADOWS_SHADE", "F4RHI_LIGHTSHADOWS" },
@@ -184,6 +184,7 @@ struct Table
         F4OPT("F4RHI_LOWLATENCY", "Low latency", "Latency", CHOICE, LIVE, 0, 0, 0, "0|auto|1|2", "Off|On|Own method|AMD Anti-Lag 2", "0", "Less delay between mouse and picture: AMD Anti-Lag 2, NVIDIA Reflex or Intel XeLL, whichever the card has."),
         F4OPT("F4RHI_REFLEX", "Reflex", "Latency", CHOICE, RESTART, 0, 0, 0, "0|1|2", "Off|On|On + boost", "0", "NVIDIA Reflex low latency."),
         F4OPT("F4RHI_REFLEXFPS", "Reflex frame cap (0 = none)", "Latency", SLIDER, RESTART, 0, 1000, 1, "", "", "", "Frames a second held by Reflex. Not set: just under the display's refresh rate."),
+        F4OPT("F4RHI_SPEEDFIX", "Game speed fix", "Latency", CHOICE, RESTART, 0, 0, 0, "auto|1|0", "Auto|On|Off", "auto", "Keeps the game's speed, physics and jumps right at high frame rates. Auto: on, but off by itself when the mod High FPS Physics Fix is installed, which does the same job. Choose Off only if you have that mod: without either, speed and physics go wrong at high frame rates."),
         F4OPT("F4RHI_FPSCAP", "Frame cap (0 = none)", "Latency", SLIDER, LIVE, 0, 1000, 1, "", "", "0", "The most frames a second the game may draw."),
         F4OPT("F4RHI_SMOOTH", "Smooth streaming", "Smoothness", TOGGLE, RESTART, 0, 1, 1, "", "", "0", "Scene and acceleration-structure work off the main thread or inside a time budget."),
         F4OPT("F4RHI_RELEASEMS", "Release budget (ms a frame)", "Smoothness", SLIDER, RESTART, 0, 20, 0.5, "", "", "0", "Freed resources are released a little each frame."),
