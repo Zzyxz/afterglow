@@ -191,14 +191,14 @@ static void Record(const f4dlss::Inputs& in, D3D12_RESOURCE_STATES read, UINT64 
     }
 }
 // At startup, while the shaders are prepared (N11_SetAlsoPrepare): the network for this window size is asked for with an
-// empty picture, so that it is there when the world comes. Called at every present until it returns 0. Also with
+// empty picture, so that it is there when the world comes. Called at every present. 0: nothing to do, 2: ready. Also with
 // Mochi switched off, so that it can be switched on in play without a wait; only where the companion is installed and FSR
 // is in use. 1: still being made. `skip`: the player does not want to wait; it goes on in the background.
 static int Prepare(UINT w, UINT h, int skip, long* done, long* total)
 {
-    static bool over = false; static ULONGLONG began = 0, asked = 0; static int skipped = 0;
+    static bool over = false, ready = false; static ULONGLONG began = 0, asked = 0; static int skipped = 0;
     static ComPtr<ID3D12Resource> motion, depth; static ComPtr<ID3D12CommandAllocator> alloc; static ComPtr<ID3D12GraphicsCommandList> list; static UINT64 last = 0;
-    if (over) return 0;
+    if (over) return ready ? 2 : 0;
     const auto end = [&](const char* how) { over = true; if (began) Log("Mochi: the network at startup: %s after %.1f s", how, (GetTickCount64() - began) / 1000.0); return 0; };
     if (g_upscaler != 2 || !g_dlss || HdrOutOn()) return end("");
     if (skip) return end("not waited for");
@@ -229,7 +229,7 @@ static int Prepare(UINT w, UINT h, int skip, long* done, long* total)
     const int result = opened.fn(&f, why, sizeof why); why[sizeof why - 1] = 0;
     turn(D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST); if (FAILED(list->Close())) return end("the list did not close");
     ID3D12CommandList* lists[] = { list.Get() }; subq::Execute(g.queue.Get(), 1, lists); last = ++g.fenceValue; subq::Signal(g.queue.Get(), g.fence12.Get(), last);
-    if (result == Recorded) return end("ready");
+    if (result == Recorded) { ready = true; end("ready"); return 2; }
     if (result == Warming) return 1;
     if (result == Skipped && ++skipped < 20) return 1;
     Log("Mochi: at startup: %s", why); return end("given up");

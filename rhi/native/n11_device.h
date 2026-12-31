@@ -636,7 +636,7 @@ inline HRESULT (*g_presentHook)(ID3D12Resource* picture, UINT sync) = nullptr;
 inline void (*g_presentBegin)() = nullptr;   // called first thing in every Present, on the presenting thread (N11_SetPresentBegin)
 inline void (*g_resizeHook)(int phase, UINT width, UINT height) = nullptr;
 // Something else to get ready at startup beside the pipelines (N11_SetAlsoPrepare; the neural network): asked at every
-// present with the window's size until it returns 0; 1 while it is being made, with how much of it is done.
+// present with the window's size. 0: nothing to do; 1: being made, with how much of it is done; 2: ready.
 inline int (*g_alsoPrepare)(UINT width, UINT height, int skip, long* done, long* total) = nullptr;
 // HDR output (n11_hdr.h; N11_SetHdr): what was asked for before the swap chain is made, and the caller's pass that turns
 // the float back buffer into the swap chain's encoding at the start of every Present.
@@ -773,8 +773,8 @@ struct SwapChain final : IDXGISwapChain {
     // has been looked at) and a number in seven-segment figures (per cent), drawn with
     // rectangle clears: no shader, no font, nothing that could itself need a pipeline. On the thread that owns the
     // window the message queue is looked at (not emptied), so that Windows does not call the window unresponsive.
-    bool planHolding = false; ULONGLONG planSaid = 0; long alsoDone = 0, alsoTotal = 0;
-    bool AlsoPrepare(bool skip) { return g_alsoPrepare && g_alsoPrepare((UINT)desc.BufferDesc.Width, (UINT)desc.BufferDesc.Height, skip, &alsoDone, &alsoTotal) != 0; }
+    bool planHolding = false; ULONGLONG planSaid = 0; long alsoDone = 0, alsoTotal = 0; int alsoState = 0;
+    bool AlsoPrepare(bool skip) { alsoState = g_alsoPrepare ? g_alsoPrepare((UINT)desc.BufferDesc.Width, (UINT)desc.BufferDesc.Height, skip, &alsoDone, &alsoTotal) : 0; return alsoState == 1; }
     void PlanBar(Context* c, RenderTargetView* v, long done, long total, bool network)
     {
         if (FAILED(c->Open())) return; c->Require(&v->core->r, v->range, v->core, D3D12_RESOURCE_STATE_RENDER_TARGET); ID3D12GraphicsCommandList* list = c->rec->list.Get();
@@ -801,11 +801,14 @@ struct SwapChain final : IDXGISwapChain {
             { 0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11 }, { 0x0e, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0e }, { 0x1e, 0x11, 0x11, 0x1e, 0x10, 0x10, 0x10 }, { 0x1e, 0x11, 0x11, 0x1e, 0x14, 0x12, 0x11 },
             { 0x0f, 0x10, 0x10, 0x0e, 0x01, 0x01, 0x1e }, { 0x1f, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04 }, { 0x11, 0x11, 0x0a, 0x04, 0x04, 0x04, 0x04 }, { 0x00, 0x00, 0x00, 0x1f, 0x00, 0x00, 0x00 },
             { 0x0e, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0e }, { 0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11 }, { 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0e }, { 0x11, 0x11, 0x11, 0x15, 0x15, 0x15, 0x0a } };
-        const char* const longest = "PREPARING SHADERS - FIRST START ONLY - ESC TO SKIP"; const char* const line = network ? "PREPARING THE NEURAL NETWORK - ESC TO SKIP" : longest; const LONG s = bh / 4 > 1 ? bh / 4 : 1, lx = x0, ly = y0 - e - bh * 3 - bh * 3 - 7 * s;   // (one rectangle to a call: about 400 in one ClearRenderTargetView overrun a buffer inside NVIDIA's driver 621.47 and end the process)
+        const char* const longest = "PREPARING SHADERS - FIRST START ONLY - ESC TO SKIP"; const char* const line = network ? "PREPARING THE NEURAL NETWORK - ESC TO SKIP" : longest; const LONG s = bh / 4 > 1 ? bh / 4 : 1, lx = x0, ly0 = y0 - e - bh * 3 - bh * 3 - 7 * s;   // (one rectangle to a call: about 400 in one ClearRenderTargetView overrun a buffer inside NVIDIA's driver 621.47 and end the process)
+        auto say = [&](const char* line, const char* longest, LONG ly) {
         box(lx - 2 * s, ly - 2 * s, lx + (LONG)strlen(longest) * 6 * s + s, ly + 9 * s, dark);
         for (int i = 0; line[i]; ++i) if (const char* at = line[i] == ' ' ? nullptr : strchr(letters, line[i])) for (int r = 0; r < 7; ++r) for (int q = 0; q < 5; ++q) {
             int n = 0; while (q + n < 5 && (points[at - letters][r] >> (4 - q - n) & 1)) ++n; if (!n) continue;   // a run of points side by side
-            box(lx + (i * 6 + q) * s, ly + r * s, lx + (i * 6 + q + n) * s, ly + (r + 1) * s, lit); q += n; }
+            box(lx + (i * 6 + q) * s, ly + r * s, lx + (i * 6 + q + n) * s, ly + (r + 1) * s, lit); q += n; } };
+        say(line, longest, ly0);
+        if (alsoState) say(alsoState == 2 ? "NEURAL NETWORK - READY" : "NEURAL NETWORK - PREPARING", "NEURAL NETWORK - PREPARING", y0 + bh + e + 6 * s);   // the other thing made meanwhile
     }
     // The banner (banner.jpg beside the plan) on black, once for each back buffer: a copy, which needs no pipeline either.
     ComPtr<ID3D12Resource> planPicture;
@@ -829,13 +832,13 @@ struct SwapChain final : IDXGISwapChain {
         PsoPlan& plan = device->core.psoPlan; Context* c = device->immediate; planHolding = true; const ULONGLONG t0 = GetTickCount64(); ULONGLONG said = t0; long shown = 0;
         const bool mine = GetWindowThreadProcessId(desc.OutputWindow, nullptr) == GetCurrentThreadId(); Texture2D* drawn = nullptr; ID3D11RenderTargetView* view = nullptr; bool painted = false;
         Log("native: pso plan: the picture is held while the plan's pipelines are compiled (%s; F4RHI_PSOPLAN_HOLD)", plan.capS > 0 ? "up to the limit set" : "no time limit");
-        for (bool also = AlsoPrepare(false); plan.Holding() || also; also = AlsoPrepare(false)) {
+        for (bool also = AlsoPrepare(false); plan.Holding() || also || (alsoState == 2 && GetTickCount64() - t0 < 1900); also = AlsoPrepare(false)) {   // (a second and a half at least, so that it can be read)
             const ULONGLONG now = GetTickCount64();
             if (plan.capS > 0 && (now - t0) > plan.capS * 1000) { plan.background = true; AlsoPrepare(true); break; }
             if (drawn != back) { if (view) { view->Release(); view = nullptr; } drawn = back; if (back) device->CreateRenderTargetView(back, nullptr, &view); painted = false; }
             if (view && !painted && now - t0 > 400) { painted = true; PlanPaint(c, static_cast<RenderTargetView*>(view), PsoPlan::ExeDir() + L"banner.jpg"); }
             if (now - t0 > 1000 && GetForegroundWindow() == desc.OutputWindow && (GetAsyncKeyState(VK_ESCAPE) & 0x8000)) { Log("native: pso plan: Esc: the rest goes on behind the game"); plan.background = true; AlsoPrepare(true); break; }
-            if (view && now - t0 > 400) PlanBar(c, static_cast<RenderTargetView*>(view), plan.Holding() ? plan.examined.load() : alsoDone, plan.Holding() ? plan.total.load() : alsoTotal, !plan.Holding());
+            if (view && now - t0 > 400) PlanBar(c, static_cast<RenderTargetView*>(view), plan.Holding() || !also ? plan.examined.load() : alsoDone, plan.Holding() || !also ? plan.total.load() : alsoTotal, !plan.Holding() && also);
             if (FAILED(Present(1, 0))) break; ++shown;
             if (mine) { MSG m; PeekMessageW(&m, nullptr, 0, 0, PM_NOREMOVE); }
             Sleep(25);
