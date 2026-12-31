@@ -30,7 +30,7 @@ The XeSS part is after Fallout4-RT's `rhi/upscale` (theSchizz92, CC0).
 | File | From | Size |
 |---|---|---|
 | `amd_fidelityfx_loader_dx12.dll`, `amd_fidelityfx_upscaler_dx12.dll` | FidelityFX SDK 2.4.0, `Kits/FidelityFX/signedbin` | 0.04 + 57.7 MB |
-| `libxess.dll`, `libxell.dll` | XeSS SDK 3.0.2, `bin` | 77.8 + 0.4 MB |
+| `libxess.dll`, `libxess_fg.dll`, `libxell.dll` | XeSS SDK 3.0.2, `bin` | 77.8 + 23.0 + 0.4 MB |
 
 Both licences allow passing these files on unchanged, with the maker's notice and terms beside them. They are not in this repository.
 
@@ -50,8 +50,7 @@ Even areas against the same view without an upscaler: pavement 2 % darker (FSR 4
 
 ## Not covered
 
-- No Intel card has run this. Intel's own path is therefore not seen here, nor XeLL.
-- XeSS Frame Generation: it is a swap chain of its own that also times the presents, and wants XeLL switched on. Ours makes and times pictures itself (`rhi/fg`),
-  so it would be a second way of presenting, not another maker behind the same one.
+- No Intel card has run this. Intel's own path is therefore not seen here.
+- Intel's frame generation has a page of its own: [xess_fg.md](xess_fg.md).
 - Neural rendering (Mochi) runs with FSR only.
 - No reactive mask is given to FSR 3.1 or XeSS: smoke, fire and leaves in the wind can leave a short trail.

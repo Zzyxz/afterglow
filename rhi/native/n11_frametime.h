@@ -3,7 +3,7 @@
 #pragma once
 namespace n11 {
 struct CardFrame {
-    enum { kRing = 8 }; ComPtr<ID3D12QueryHeap> heap; ComPtr<ID3D12Resource> back; const UINT64* at = nullptr; UINT64 rate = 0, done[kRing] = {}; UINT now = 0, seen = 0; UINT64 lastEnd = 0; bool open = false, off = false; double span = 0, idle = 0, worst = 0; int count = 0, idles = 0;
+    enum { kRing = 8 }; ComPtr<ID3D12QueryHeap> heap; ComPtr<ID3D12Resource> back; const UINT64* at = nullptr; UINT64 rate = 0, done[kRing] = {}; UINT now = 0, seen = 0; UINT64 lastEnd = 0; bool open = false, off = false; double span = 0, idle = 0, worst = 0, latest = 0; int count = 0, idles = 0;
     bool Ready(ID3D12Device* d, ID3D12CommandQueue* q)
     {
         if (at) return true; if (off) return false; D3D12_QUERY_HEAP_DESC h = {}; h.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP; h.Count = kRing * 2; D3D12_HEAP_PROPERTIES p = {}; p.Type = D3D12_HEAP_TYPE_READBACK;
@@ -15,7 +15,7 @@ struct CardFrame {
     void Sent(UINT64 fence) { done[now % kRing] = fence; ++now; open = false; }
     void Collect(UINT64 passed)
     {
-        for (; seen != now && done[seen % kRing] <= passed; ++seen) { const UINT64 a = at[seen % kRing * 2], b = at[seen % kRing * 2 + 1]; if (b < a) { lastEnd = 0; continue; } const double ms = (b - a) * 1000.0 / rate; span += ms; if (ms > worst) worst = ms; ++count; if (lastEnd && a >= lastEnd) { idle += (a - lastEnd) * 1000.0 / rate; ++idles; } lastEnd = b; }
+        for (; seen != now && done[seen % kRing] <= passed; ++seen) { const UINT64 a = at[seen % kRing * 2], b = at[seen % kRing * 2 + 1]; if (b < a) { lastEnd = 0; continue; } const double ms = (b - a) * 1000.0 / rate; span += ms; latest = latest > 0 ? latest * 0.9 + ms * 0.1 : ms; if (ms > worst) worst = ms; ++count; if (lastEnd && a >= lastEnd) { idle += (a - lastEnd) * 1000.0 / rate; ++idles; } lastEnd = b; }
     }
     bool Report(double* s, double* i, double* w) { if (!count) return false; *s = span / count; *i = idles ? idle / idles : 0; *w = worst; span = idle = worst = 0; count = idles = 0; return true; }
 };

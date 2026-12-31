@@ -133,6 +133,7 @@ static const Place kPlaces[] = {
     { "F4RHI_DLSS_RR_HUE",        6, "Upscaling", "F4RHI_DLSS&F4RHI_DLSS_RR", "Free." },
     { "F4RHI_DLSS_HDR",           6, "Upscaling", "F4RHI_DLSS", "0.1 to 0.4 ms a frame." },
     { "F4RHI_FG",                 6, "Frame rate", "", "About 10 ms more delay. On a 120 Hz display the game renders 58 real frames for 116 shown; it stays off while the game alone reaches about 100." },
+    { "F4RHI_FGMAKER",            6, "Frame rate", "F4RHI_FG", "FSR 198 pictures a second from 99 real ones, XeSS 181 from 90 (2560 x 1440, Quality, RX 7900 XTX)." },
     { "F4RHI_FPSCAP",             6, "Frame rate", "", "Free." },
     { "F4RHI_SPEEDFIX",           6, "Frame rate", "", "Free. Off only with High FPS Physics Fix installed." },
     { "F4RHI_LOWLATENCY",         6, "Frame rate", "", "Free. The mouse feels more direct." },

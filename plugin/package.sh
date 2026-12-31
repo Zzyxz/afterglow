@@ -2,7 +2,7 @@
 # package.sh VERSION [FSRSDK] [DLSSSDK] [MOCHI] [XESSSDK] (LISTS=folder with GAME.bin, the shader lists of devtools/psoscan; default ../toolchain/shader-lists): rhi/out/Afterglow.dll as archives a mod manager installs (the top folder is the game's Data), one for each
 # game version -> rhi/out/Afterglow vVERSION - GAME.zip. The DLL is the same in each (it finds out which game it is in); the README differs.
 # FSRSDK, DLSSSDK: the folders of AMD's FSR SDK and NVIDIA's DLSS SDK (rel/*.dll, LICENSE.txt); their files are then put in with their licences.
-# XESSSDK: the unpacked folder of Intel's XeSS SDK (bin/*.dll, LICENSE.txt, third-party-programs.txt): XeSS-SR and XeLL, unchanged and with their notices, as its licence asks.
+# XESSSDK: the unpacked folder of Intel's XeSS SDK (bin/*.dll, LICENSE.txt, third-party-programs.txt): XeSS-SR, XeSS-FG and XeLL, unchanged and with their notices, as its licence asks.
 # tools/get-gpu-files.sh stays out: Nexus Mods quarantines archives with a script that downloads files.
 # NVIDIA's go only into an archive whose DLL is built with that SDK: its licence does not allow them on their own.
 # MOCHI: the folder devtools/mochi/build.sh fills. Never with NVIDIA's network in it: the player's own nvngx_dlssnr.dll gives that (docs/neural_rendering.md).
@@ -21,7 +21,7 @@ for pair in 1.10.163/0.6.23 1.11.240/0.7.9; do game=${pair%/*} f4se=${pair#*/}
     cp "$K"/signedbin/amd_fidelityfx_{loader,upscaler,framegeneration,denoiser}_dx12.dll $P/Afterglow/ && cp "$K/docs/license.md" $P/Afterglow/LICENSE-AMD-FidelityFX.md || { echo "not AMD's FSR SDK: $2"; exit 1; }; fi
   if [ -n "$3" ]; then cp "$3"/rel/nvngx_dlss{,d,g}.dll $P/Afterglow/ && cp "$3/LICENSE.txt" $P/Afterglow/LICENSE-NVIDIA-DLSS.txt || { echo "not NVIDIA's DLSS SDK: $3"; exit 1; }; fi
   if [ -n "$5" ]; then grep -qa xessD3D12Execute rhi/out/Afterglow.dll || { echo "this Afterglow.dll is built without Intel's SDK"; exit 1; }
-    cp "$5"/bin/libxe{ss,ll}.dll $P/Afterglow/ && cp "$5/LICENSE.txt" $P/Afterglow/LICENSE-Intel-XeSS.txt && cp "$5/third-party-programs.txt" $P/Afterglow/LICENSE-Intel-XeSS-third-party.txt || { echo "not Intel's XeSS SDK: $5"; exit 1; }; fi
+    cp "$5"/bin/libxe{ss,ss_fg,ll}.dll $P/Afterglow/ && cp "$5/LICENSE.txt" $P/Afterglow/LICENSE-Intel-XeSS.txt && cp "$5/third-party-programs.txt" $P/Afterglow/LICENSE-Intel-XeSS-third-party.txt || { echo "not Intel's XeSS SDK: $5"; exit 1; }; fi
   if [ -n "$4" ]; then mkdir -p $P/Afterglow/Mochi
     for d in proton-rdna3 proton-rdna4 windows; do [ -f "$4/$d/AfterglowMochi.dll" ] || { echo "no Mochi companion: $4/$d"; exit 1; }
       mkdir -p $P/Afterglow/Mochi/$d/dlssnr-amd; cp "$4/$d/AfterglowMochi.dll" "$4/$d/Mochi-THIRD_PARTY.md" $P/Afterglow/Mochi/$d/; cp -r "$4/$d/dlssnr-amd/shaders" $P/Afterglow/Mochi/$d/dlssnr-amd/; done

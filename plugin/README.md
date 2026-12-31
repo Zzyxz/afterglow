@@ -14,10 +14,10 @@ edited: the changes are made in memory each time the game starts, and are gone w
 | File | Where |
 |---|---|
 | `Afterglow.dll` | `Data\F4SE\Plugins\` |
-| the graphics card maker's files: `amd_fidelityfx_*.dll` (AMD FSR, any card), `nvngx_dlss*.dll` (NVIDIA DLSS, RTX cards), `libxess.dll` (Intel XeSS, any card), `libxell.dll` (Intel low latency) | `Data\F4SE\Plugins\Afterglow\` |
+| the graphics card maker's files: `amd_fidelityfx_*.dll` (AMD FSR, any card), `nvngx_dlss*.dll` (NVIDIA DLSS, RTX cards), `libxess.dll`, `libxess_fg.dll`, `libxell.dll` (Intel XeSS upscaling, frame generation and low latency, any card) | `Data\F4SE\Plugins\Afterglow\` |
 
 `plugin/package.sh` makes an archive for a mod manager, one for each game version. An RTX card uses DLSS, an Intel card XeSS, every other card FSR.
-F10 > *Upscaler* picks another one: FSR and XeSS run on cards of every maker. XeSS needs Microsoft's Visual C++ runtime 14.40 or newer. If the runtime or Intel's file is missing, FSR is used. DLSS frame generation needs an RTX 40 or newer; other cards use FSR's.
+F10 > *Upscaler* picks another one: FSR and XeSS run on cards of every maker. XeSS needs Microsoft's Visual C++ runtime 14.40 or newer. If the runtime or Intel's file is missing, FSR is used. DLSS frame generation needs an RTX 40 or newer; Intel cards use XeSS's, all others FSR's. F10 > *Frame generation by* picks another one.
 NVIDIA Reflex needs no file of its own: it is part of the display driver (from Afterglow 0.6.0 on; *Low latency* in the settings). AMD's, NVIDIA's and Intel's files are in the download, so there is nothing else to fetch. Start the game with `f4se_loader.exe`. To remove Afterglow, delete the DLL and the folder.
 
 Everything the plugin writes is in `Data\F4SE\Plugins\Afterglow\`: `Afterglow.ini` (the settings, changed in the game under

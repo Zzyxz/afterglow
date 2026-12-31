@@ -95,6 +95,7 @@ extern "C" unsigned long long N11_Draws();
 extern "C" void N11_Trace(int on);
 #include "native/f4geo.h"
 #include "lighting/ggx_hook.h"   // GGX lighting: replacement light and composite shaders (F4RHI_GGX, docs/port/lighting_ggx.md)
+#include "fg/f4xefg.h"         // Intel's frame generation, a swap chain of its own (F4RHI_FGMAKER; docs/port/xess_fg.md)
 #include "fg/f4fg.h"            // frame generation (F4RHI_FG; docs/port/frame_generation.md)
 #include "fg/f4xell.h"          // latency on Intel Arc: XeLL (F4RHI_LOWLATENCY)
 #include "fg/f4reflex.h"        // latency: Reflex through NvAPI (F4RHI_REFLEX; docs/port/frame_generation.md section 11)
@@ -7581,6 +7582,8 @@ __declspec(dllexport) int __cdecl F4RHI_Dlss(const F4RHI_DlssArgs* a) { return g
 // the pause and loading fields, the depth format NGX is given, and everything that needs a picture on a display.
 // ---------------------------------------------------------------------------------------------------------------------
 extern "C" IDXGISwapChain3* N11_SwapChain12(IDXGISwapChain* layer); extern "C" int N11_Tearing(IDXGISwapChain* layer);
+extern "C" HRESULT N11_ReplaceSwapChain(IDXGISwapChain* layer, HRESULT (*make)(void*, IDXGIFactory2*, HWND, const DXGI_SWAP_CHAIN_DESC1*, IDXGISwapChain3**), void* user); extern "C" double N11_CardMs(IDXGISwapChain* layer);
+extern "C" HRESULT N11_SwapChainOn(IDXGISwapChain* layer, ID3D12CommandQueue* queue);
 extern "C" void N11_SetAlsoPrepare(int (*prepare)(UINT, UINT, int, long*, long*));
 extern "C" void N11_SetPresentHook(HRESULT (*present)(ID3D12Resource*, UINT), void (*resize)(int, UINT, UINT));
 static struct FgState {
@@ -7596,6 +7599,8 @@ static struct FgState {
     bool fill = false;   // 2x on a display of 90 to 130 pictures a second: f4fg decides (SetPresentCeiling's fill), and while it makes pictures the game is held to half of the rate
     double hold = 0, nextStart = 0; bool making = false;                       // with a fixed multiplier: pictures a second not to go over (0: no limit), the next frame's earliest start, generated pictures are being made
     IDXGISwapChain* lateChain = nullptr; HWND lateWindow = nullptr; std::atomic<bool> late{ false }; int lateAsked = 2;   // switched on in the menu after a start without it: set up at the next Present
+    bool xe = false; unsigned xeId = 0; UINT xeLimit = 0; double xeRate = 0, xeBuild = 0; int xeWait = 0; bool xeRoom = true;   // Intel's frame generation is what runs: the last frame's number, XeLL's limit (us a picture), the display's rate, the processor's time for a frame
+    float xeView[16] = {}; double xeOrigin[3] = {};                                                                             // the camera with its place, for it (row vectors)
     double startedAt = 0, buildSum = 0; int buildCount = 0;   // the host's frame start (after its waits), and the time from there to the hand-over
 } fg;
 static void FgLogLine(const char* line) { Log("%s", line); }
@@ -7688,6 +7693,11 @@ static void FgCamera(float offsetX, float offsetY, UINT renderW, UINT renderH)
     for (int r = 0; r < 4; ++r) for (int k = 0; k < 4; ++k) { const int to = r * 4 + k, from = plain ? r * 4 + k : k * 4 + r;
         o.viewToClip[to] = (float)p[from]; o.clipToView[to] = (float)pInv[from]; o.clipToPrevClip[to] = (float)toPrev[from]; o.prevClipToClip[to] = (float)fromPrev[from]; }
     memcpy(o.cameraPos, c.pos, 12); memcpy(o.cameraUp, c.up, 12); memcpy(o.cameraRight, c.right, 12); memcpy(o.cameraFwd, c.dir, 12);
+    if (fg.xe) {   // the view with the camera's place in it, measured from a point near by (the matrices of the game leave the place out)
+        if (fg.reset || fabs(c.pos[0] - fg.xeOrigin[0]) + fabs(c.pos[1] - fg.xeOrigin[1]) + fabs(c.pos[2] - fg.xeOrigin[2]) > 60000) { for (int k = 0; k < 3; ++k) fg.xeOrigin[k] = c.pos[k]; fg.reset = true; }
+        for (int r = 0; r < 4; ++r) for (int k = 0; k < 4; ++k) fg.xeView[r * 4 + k] = (float)v[k * 4 + r];
+        for (int k = 0; k < 3; ++k) { double t = v[k * 4 + 3]; for (int i = 0; i < 3; ++i) t -= (c.pos[i] - fg.xeOrigin[i]) * v[k * 4 + i]; fg.xeView[12 + k] = (float)t; }
+    }
     // field of view and aspect from the projection itself (the game's field-of-view setting is not the vertical angle)
     const double sx = sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]), sy = sqrt(p[4] * p[4] + p[5] * p[5] + p[6] * p[6]);
     o.cameraFov = sy > 1e-6 ? (float)(2.0 * atan(1.0 / sy)) : 1.0f; o.cameraAspect = sx > 1e-6 ? (float)(sy / sx) : (float)renderW / (float)(renderH ? renderH : 1);
@@ -7706,7 +7716,7 @@ static void FgTake(ID3D11Texture2D* depth, ID3D11Texture2D* motion, UINT renderW
     if (!FgCopyOf(fg.depthCopy, depth, "depth") || !FgCopyOf(fg.motionCopy, motion, "motion")) return;
     if (renderW != fg.renderW || renderH != fg.renderH) {   // the engine's dynamic resolution (F4RHI_RENDERSCALE) changed the used rectangle: a new feature
         Log("frame generation: render size %ux%u (was %ux%u)", renderW, renderH, fg.renderW, fg.renderH);
-        f4fg::BeforeResize(); if (!f4fg::Resize(fg.width, fg.height, renderW, renderH)) Log("frame generation: the feature was not made again; no frames are generated");
+        if (!fg.xe) f4fg::BeforeResize(); if (!fg.xe && !f4fg::Resize(fg.width, fg.height, renderW, renderH)) Log("frame generation: the feature was not made again; no frames are generated");
         fg.renderW = renderW; fg.renderH = renderH; fg.reset = true;
     }
     g.context11->CopyResource(fg.depthCopy.Get(), depth); g.context11->CopyResource(fg.motionCopy.Get(), motion);
@@ -7763,16 +7773,23 @@ static void FgShotAfter()
     if (FgShotCopy(1, gen, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)) FgShotSave(); else Log("frame generation: no generated picture to save");
     fgShot = FgShot();
 }
+// A frame of the world, with everything a picture between it and the last one is made from.
+static bool FgWorld()
+{
+    return fg.leftAt + 1 == g_presentIndex                        // the in-world anti-aliasing pass ran this frame and left depth, motion and the camera
+        && GetCurrentThreadId() == fg.takeThread                  // and this is the thread it ran on (loading screens present from another)
+        && FgPausedOrLoading() == 0;
+}
+static void FgOn(bool on);   // below: switched by the menu or the key
+static void FgKey() { const bool down = (KeyDownState(VK_DECIMAL) & 0x8000) != 0; if (down && !fg.keyWas && OnMainThread()) { FgOn(!fg.on); Log("frame generation: %s (numpad decimal point)", fg.on ? "on" : "off"); } fg.keyWas = down; }
 // The layer's Present, in place of its own copy and present (rhi\native\n11_device.h). F4RHI_Frame has run just before
 // (F4RHI_CallFrame precedes the game's Present), so a frame FgTake saw is one present index back.
 static HRESULT FgPresentHook(ID3D12Resource* picture, UINT sync)
 {
     if (!fg.most) return S_FALSE;   // not initialised (or shut down): the layer presents
-    { const bool down = (KeyDownState(VK_DECIMAL) & 0x8000) != 0; if (down && !fg.keyWas && OnMainThread()) { fg.on = !fg.on; f4fg::SetMultiplier(fg.on ? fg.asked : 1); Log("frame generation: %s (numpad decimal point)", fg.on ? "on" : "off"); } fg.keyWas = down; }
+    FgKey();
     f4fg::Frame f; f.final = { picture, D3D12_RESOURCE_STATE_COMMON };
-    const bool world = fg.leftAt + 1 == g_presentIndex            // the in-world anti-aliasing pass ran this frame and left depth, motion and the camera
-                    && GetCurrentThreadId() == fg.takeThread      // and this is the thread it ran on (loading screens present from another)
-                    && FgPausedOrLoading() == 0;
+    const bool world = FgWorld();
     f.gameFrame = world; f.reset = fg.reset || !world;
     if (world) {
         f.depth = { fg.depth, D3D12_RESOURCE_STATE_COMMON }; f.motion = { fg.motion, D3D12_RESOURCE_STATE_COMMON };
@@ -7847,6 +7864,7 @@ static double FgCeiling(HWND window)
 #endif
 static struct LowLatency {
     enum Kind { NONE, OWN, ANTILAG, REFLEX, XELL }; Kind kind = NONE; std::atomic<bool> on{ false }; std::atomic<bool> told{ false }, drop{ false };   // told: what the driver was last told; drop: its mode goes for the rest of the session (AntiLagStuck)
+    Kind base = NONE;   // what the card's maker offers, while Intel's frame generation has XeLL in its place
     bool Early() const { return kind == OWN && on; } bool Driver() const { return kind == ANTILAG; } bool Paced() const { return kind == ANTILAG || kind == XELL; }
 } lowLat;
 #ifdef F4_ANTILAG2
@@ -7876,6 +7894,7 @@ static void LowLatencyInit()
 #endif
     lowLat.kind = LowLatency::OWN; Log("low latency: frames start just in time for the card (works with frame generation on): %s", state);
 }
+static void XeIdle();   // fg/xess_fg.inl
 static void LowLatencyStart()
 {
 #ifdef F4_ANTILAG2
@@ -7883,24 +7902,36 @@ static void LowLatencyStart()
     if (lowLat.Driver() && lowLat.drop) { AMD::AntiLag2DX12::Update(&g_antiLag, false, 0); lowLat.told = false; lowLat.kind = LowLatency::OWN; Log("low latency: AMD Anti-Lag 2 is off until the game is started again: with it, presents were stuck; frames start just in time for the card instead"); }
     if (lowLat.Driver()) { const bool on = lowLat.on && g_presentIndex - g_worldLitAt.load() <= 2; if (on || lowLat.told) AMD::AntiLag2DX12::Update(&g_antiLag, on, 0); lowLat.told = on; }
 #endif
-    if (lowLat.kind == LowLatency::XELL) { const bool on = lowLat.on; if (on != lowLat.told) { f4xell::SetMode(on); lowLat.told = on; } f4xell::FrameStart(); }
+    if (lowLat.kind == LowLatency::XELL) { const bool make = fg.xe && fg.on, on = lowLat.on || make; const UINT limit = make ? fg.xeLimit : 0; static UINT limitTold = 0; if (on != lowLat.told || limit != limitTold) { if (fg.xe) XeIdle(); f4xell::SetMode(on, limit); lowLat.told = on; limitTold = limit; } f4xell::FrameStart(); }   // (its frame generation needs it on)
 }
+#include "fg/xess_fg.inl"
 static void FgInit(IDXGISwapChain* layerChain, HWND window, int late = 0)
 {
     LowLatencyInit(); fg.lateChain = layerChain; fg.lateWindow = window;
     const int asked = late ? late : FgAsked(); if (!asked) return;
     if (g.mode != 3 || !layerChain) { Log("frame generation: F4RHI_FG needs native mode (F4RHI_MODE=native); off"); return; }
     if (EnvIs("F4RHI_NOPRESENT", "1")) { Log("frame generation: off, since frames are not presented (F4RHI_NOPRESENT)"); return; }
+    // F4RHI_FGMAKER: whose. auto: NVIDIA's DLSS where the card has it, Intel's XeSS on Intel cards, else AMD's FSR. One that cannot run gives way to the next.
+    const bool fsrAsked = EnvIs("F4RHI_FGMAKER", "fsr"), dlssAsked = EnvIs("F4RHI_FGMAKER", "dlss"), xessAsked = EnvIs("F4RHI_FGMAKER", "xess");
+    if ((xessAsked || (!fsrAsked && !dlssAsked && AdapterVendor() == 0x8086)) && XeInit(layerChain, window, asked)) return;
     IDXGISwapChain3* real = N11_SwapChain12(layerChain); DXGI_SWAP_CHAIN_DESC1 sd = {};
     if (!real || FAILED(real->GetDesc1(&sd))) { Log("frame generation: no Direct3D 12 swap chain; off"); return; }
-    f4fg::InitDesc d; d.device = g.device12.Get(); d.queue = g.queue.Get(); d.swapChain = real; d.width = sd.Width; d.height = sd.Height; d.format = sd.Format;
-    d.ngxReady = g_ngx != nullptr; d.ngxMissing = !g_ngx;
+    // The presenting thread's own queue. On the game's queue a finished picture waited behind the work of the next frame, which is there already: sent out evenly,
+    // the pictures reached the screen in pairs, and of two that come together only the later one is seen (measured: of 100 a second 70). F4RHI_FG_QUEUE=0: as it was.
+    static ComPtr<ID3D12CommandQueue> own; bool ownOn = false;
+    if (!EnvIs("F4RHI_FG_QUEUE", "0")) {
+        D3D12_COMMAND_QUEUE_DESC q = {}; q.Type = D3D12_COMMAND_LIST_TYPE_DIRECT; q.Priority = D3D12_COMMAND_QUEUE_PRIORITY_HIGH; HRESULT hr = own ? S_OK : g.device12->CreateCommandQueue(&q, IID_PPV_ARGS(&own));
+        if (SUCCEEDED(hr)) { own->SetName(L"f4rhi present"); hr = N11_SwapChainOn(layerChain, own.Get()); } ownOn = SUCCEEDED(hr); real = N11_SwapChain12(layerChain);
+        if (!ownOn) Log("frame generation: no queue of its own for the presents (0x%08lx): they go through the game's", hr); if (!real) return;
+    }
+    f4fg::InitDesc d; d.device = g.device12.Get(); d.queue = g.queue.Get(); d.presentQueue = ownOn ? own.Get() : nullptr; d.swapChain = real; d.width = sd.Width; d.height = sd.Height; d.format = sd.Format;
+    d.ngxReady = g_ngx != nullptr && !fsrAsked; d.ngxMissing = !g_ngx || fsrAsked;
 #ifdef F4_ANTILAG2
     if (lowLat.Driver()) { d.presentMarker = AntiLagPresent; d.stuck = AntiLagStuck; }
 #endif
     d.tearing = N11_Tearing(layerChain) != 0; d.log = FgLogLine; d.hdr = HdrOutOn();
     const int most = f4fg::Init(d);
-    if (!most) { Log("frame generation: not available here (the lines above say why; beside the executable: nvngx_dlssg.dll, or amd_fidelityfx_framegeneration_dx12.dll and its loader); frames are presented as without F4RHI_FG"); f4fg::Shutdown(); return; }
+    if (!most) { Log("frame generation: not available here (the lines above say why; beside the executable: nvngx_dlssg.dll, or amd_fidelityfx_framegeneration_dx12.dll and its loader); frames are presented as without F4RHI_FG"); f4fg::Shutdown(); if (ownOn) N11_SwapChainOn(layerChain, nullptr); return; }
     fg.width = fg.renderW = sd.Width; fg.height = fg.renderH = sd.Height; fg.layerChain = layerChain; fg.useHud = !EnvIs("F4RHI_FGHUD", "0"); fg.plainMatrices = EnvIs("F4RHI_FGMATRIX", "1");
     fg.asked = asked > most ? most : asked; f4fg::SetMultiplier(fg.asked);
     // "auto": as many generated pictures as fit under the display's rate. A fixed number: always that many, and the game itself
@@ -7913,8 +7944,8 @@ static void FgInit(IDXGISwapChain* layerChain, HWND window, int late = 0)
     fg.ceiling = roomOnly ? rate : 0; fg.hold = roomOnly && !fg.fill ? 0 : rate; fg.on = true; f4fg::SetPresentCeiling(fg.ceiling, fg.fill ? 0.85 : 0); { char e[16]; f4fg::SetDisplayRate(EnvIs("F4RHI_FG_THROTTLE", "0") ? 0 : rate, GetEnvironmentVariableA("F4RHI_FG_BLOCKTEST", e, sizeof e) ? atof(e) : 0); }
     { char s[16]; const bool set = GetEnvironmentVariableA("F4RHI_FGSLACK", s, sizeof s) && atof(s) > 0; const double slack = set ? atof(s) : 0.2; f4fg::SetSlack(slack); Log("frame generation: slack %.2f of a slot%s, pictures held to %.0f a second (0: no limit)", slack, set ? " (F4RHI_FGSLACK)" : "", rate); }   // 0.2: 1.4 to 2 ms less delay than 0.5 at the same pacing (measured in the game)
     fg.most = most; N11_SetPresentHook(FgPresentHook, FgResizeHook);
-    Log("frame generation: on, up to %dx here, %dx in use (%s), ceiling %.0f presents a second (0: none), swap chain %ux%u format %d, tearing %d, picture without the HUD %s",
-        most, fg.asked, asked == 99 ? "F4RHI_FG=auto: the most the card offers, under the ceiling" : "fixed by F4RHI_FG", fg.ceiling, sd.Width, sd.Height, (int)sd.Format, d.tearing ? 1 : 0, fg.useHud ? "used when the game hands it over" : "ignored (F4RHI_FGHUD=0)");
+    Log("frame generation: on, presents %s, up to %dx here, %dx in use (%s), ceiling %.0f presents a second (0: none), swap chain %ux%u format %d, tearing %d, picture without the HUD %s",
+        ownOn ? "on a queue of their own" : "on the game's queue", most, fg.asked, asked == 99 ? "F4RHI_FG=auto: the most the card offers, under the ceiling" : "fixed by F4RHI_FG", fg.ceiling, sd.Width, sd.Height, (int)sd.Format, d.tearing ? 1 : 0, fg.useHud ? "used when the game hands it over" : "ignored (F4RHI_FGHUD=0)");
 }
 // ---------------------------------------------------------------------------------------------------------------------
 // Latency: NVIDIA Reflex through NvAPI (rhi\fg\f4reflex), stage 4 of docs\port\frame_generation.md (section 11).
@@ -7943,7 +7974,7 @@ static struct ReflexState {
 } rx;
 // "rtset NAME VALUE" in the F4RHI_CONSOLE list (test aid): a setting of the ray traced passes changed while the game runs,
 // so that one run compares many of them from the same spot.
-static void StatShown(unsigned long long* presents, double* after) { if (!fg.most) return; f4fg::Stats s = {}; f4fg::GetStats(&s); *presents = s.presents; *after = s.shownAfterMs; }
+static void StatShown(unsigned long long* presents, double* after) { if (!fg.most) return; if (fg.xe) { f4xefg::Stats x; f4xefg::GetStats(&x); *presents = fg.hostFrames + (x.shown - x.frames); return; } f4fg::Stats s = {}; f4fg::GetStats(&s); *presents = s.presents; *after = s.shownAfterMs; }
 static void RtSetConsole(const char* what)
 {
     char n[24] = ""; float v = 0; if (sscanf_s(what, "%23s %f", n, (unsigned)sizeof n, &v) != 2) { Log("console: rtset %s: a name and a number are needed", what); return; }
@@ -7977,7 +8008,7 @@ static void FgHold()
 // The start of a frame on the game's main thread: frame generation's wait for the card, then the driver's sleep point.
 static void ReflexFrameStart()
 {
-    if (fg.most) { FgHold(); f4fg::FrameStart(lowLat.Early() || (rx.on && rx.mode >= 1)); }
+    if (fg.most && !fg.xe) { FgHold(); f4fg::FrameStart(lowLat.Early() || (rx.on && rx.mode >= 1)); }
     LowLatencyStart(); fg.startedAt = NowMs(); g_stat.start = fg.startedAt;
     if (!rx.on) return;
     static int madeWas = 0; const int made = fg.fill ? f4fg::Chosen() : 0;   // (a change is told to the driver at once)
@@ -8016,7 +8047,7 @@ static void ReflexPresentEnd(bool marked)
     }
     if (untold) ReflexFrameStart();
 }
-static void ReflexGone() { if (f4xell::On()) { f4xell::Shutdown(); lowLat.kind = LowLatency::OWN; } if (rx.on) { rx.on = false; f4reflex::Shutdown(); Log("reflex: shut down with the swap chain"); } }
+static void ReflexGone() { if (f4xell::On() && !fg.xe /* Intel's frame generation goes first: XeResizeHook */) { f4xell::Shutdown(); lowLat.kind = LowLatency::OWN; } if (rx.on) { rx.on = false; f4reflex::Shutdown(); Log("reflex: shut down with the swap chain"); } }
 static void ReflexConsole(const char* c)
 {
     if (!rx.on) { Log("console: %s: F4RHI_REFLEX was not on at the start", c); return; }
@@ -8039,12 +8070,13 @@ static void ReflexInit(HWND window)
     Log("reflex: on, mode %d (0: sleep point and markers only, 1: low latency, 2: with boost), limit %.1f pictures a second from %s (0: none)%s%s", mode, shown, from, rx.given ? "" : ", kept only with frame generation on",
         f4opt::Env("F4RHI_FPSCAP", e, sizeof e) && atoi(e) > 0 ? "; F4RHI_FPSCAP is set as well: it waits before Present with the frame already drawn, which the figures will show as latency" : "");
 }
+static void FgOn(bool on) { fg.on = on; if (fg.xe) XeSwitch(on); else f4fg::SetMultiplier(on ? fg.asked : 1); }
 // The menu's two rows, live (OptionApply). False: only after a restart.
 static bool FgSwitch(const char* value)
 {
     const int want = !_stricmp(value, "auto") ? 99 : atoi(value) >= 2 ? atoi(value) : 0;
     if (!fg.most) { if (g.mode != 3) return false; fg.lateAsked = want ? want : 2; fg.late = want != 0; return true; }
-    fg.on = want != 0; f4fg::SetMultiplier(fg.on ? fg.asked : 1); Log("frame generation: %s from the menu", fg.on ? "on" : "off"); return true;
+    FgOn(want != 0); Log("frame generation: %s from the menu", fg.on ? "on" : "off"); return true;
 }
 static void FgLateStart() { if (!fg.late || !OnMainThread()) return; fg.late = false; if (!fg.most && fg.lateChain) FgInit(fg.lateChain, fg.lateWindow, fg.lateAsked); }   // from OptionsTick: between two frames
 static bool LowLatencySwitch(const char* value)
@@ -8055,7 +8087,7 @@ static bool LowLatencySwitch(const char* value)
 }
 // What the two rows are called on this card.
 static const char* LatencyRowName() { static const char* const n[] = { "Low latency", "Low latency", "Low latency (AMD Anti-Lag 2)", "Low latency (NVIDIA Reflex)", "Low latency (Intel XeLL)" }; return n[lowLat.kind]; }
-static const char* FgRowName() { return !fg.most ? "Frame generation" : f4fg::ByFsr() ? "Frame generation (AMD FSR)" : "Frame generation (NVIDIA DLSS)"; }
+static const char* FgRowName() { return !fg.most ? "Frame generation" : fg.xe ? "Frame generation (Intel XeSS)" : f4fg::ByFsr() ? "Frame generation (AMD FSR)" : "Frame generation (NVIDIA DLSS)"; }
 // Called by the game's main loop (Main::OnIdle, 0x140d38e60): 0 at the very start of a frame, 1 where input is about to
 // be read, 2 where the simulation is done and drawing begins. Nothing unless F4RHI_REFLEX or F4RHI_FG is on.
 extern "C" __declspec(dllexport) void __cdecl F4RHI_ReflexMark(int point)

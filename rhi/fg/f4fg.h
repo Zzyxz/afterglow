@@ -17,6 +17,7 @@ namespace f4fg {
 struct InitDesc {
     ID3D12Device* device = nullptr;
     ID3D12CommandQueue* queue = nullptr;          // the direct queue the swap chain was created on
+    ID3D12CommandQueue* presentQueue = nullptr;   // optional: a queue of its own (direct, high priority) the swap chain was created on, so that a picture does not wait behind the next frame's work; null: `queue`
     IDXGISwapChain3* swapChain = nullptr;         // flip model; this module becomes the only caller of its Present
     UINT width = 0, height = 0;                   // of the swap chain's buffers and of every "final" picture
     DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM;   // of the buffers (not an sRGB or FP16 format)

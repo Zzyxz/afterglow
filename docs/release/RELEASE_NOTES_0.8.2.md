@@ -17,6 +17,7 @@
 - **Faint square dots in dark rooms**, best seen in Vault 111 (also in 0.8.1). A single bright bounced ray could pass for a change of light and showed as a dot for a moment. In our test in Vault 111 the dots fell by 85%, to the level without bounced light. Real changes of light are followed as fast as before.
 - **The view no longer jumps at door sills** in first person.
 - **Invalid texture views are refused** as Direct3D 11 does, instead of reaching the graphics driver.
+- **Frame generation looked uneven, and many pictures never reached the screen.** They waited behind the next frame's work and arrived in pairs, so one of two was lost. In our test at 100 pictures a second only 70 were seen; now it is 97 to 98, evenly spaced. At full speed the monitor showed 157 different pictures a second instead of 95. Measured with FSR on a Radeon under Linux. NVIDIA's DLSS frame generation uses the same part, but we could not test it.
 
 ### Works together
 
@@ -29,9 +30,9 @@
 ### New: Intel XeSS
 
 - **XeSS upscaling (XeSS-SR)**, asked for by an Arc B580 player. F10, *Upscaler*: "Auto" now takes XeSS on Intel cards, and it can be picked on any card with shader model 6.4. It has the same modes as DLSS and FSR: Quality, Balanced, Performance and Native. Changing it needs a restart. On our Radeon it takes 0.8 ms a frame (FSR 4: 1.1 ms, FSR 3.1: 0.3 ms) and looks a little softer than FSR 4, with calmer branches and grass. If it cannot run, Afterglow uses FSR and says why in the log.
+- **XeSS frame generation (XeSS-FG)**, together with Intel's low latency (XeLL). F10, *Frame generation by*: "Auto" takes it on Intel cards, and it can be picked on any card with shader model 6.4. On our Radeon every real frame got a generated one: 90 real frames shown as 181 a second. FSR is faster there (99 shown as 198), so "Auto" stays with FSR on Radeon cards. While XeSS makes the pictures, XeLL replaces the low latency of your card's maker.
 - **Intel's low latency file (XeLL) is in the download now.** It was missing, so *Low latency* could not use it on Intel cards.
-- **Not tested on an Intel card.** We have none: XeSS was tested on a Radeon, XeLL not at all. If you play on Arc, please tell us how it runs.
-- Intel's own frame generation (XeSS-FG) is not in this version. Afterglow's frame generation uses AMD's FSR there, which is made for every card.
+- **Not tested on an Intel card.** We have none: everything of Intel's was tested on a Radeon. If you play on Arc, please tell us how it runs. If something is wrong, set *Upscaler* and *Frame generation by* to AMD FSR.
 
 ### New settings (F10)
 

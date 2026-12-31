@@ -650,7 +650,8 @@ inline HRESULT STDMETHODCALLTYPE DeviceCom::CreateDepthStencilView(ID3D11Resourc
 // answer stands in for Present's (a device loss seen by the presenting thread comes back here on a later frame and is
 // reported as any other). S_FALSE: not taken, the layer presents as before. The resize hook is called with phase 0
 // before the real buffers are let go of (it waits for its presents and lets go of its own references), with 1 and
-// the new size once there are buffers again, and with 2 when the swap chain is released (it stops its thread).
+// the new size once there are buffers again, with 2 when the swap chain is about to be released (it stops its thread)
+// and with 3 when it is gone.
 // F4RHI_NOPRESENT=1 and the hook exclude each other: with that switch the hook is not called.
 inline HRESULT (*g_presentHook)(ID3D12Resource* picture, UINT sync) = nullptr;
 inline void (*g_presentBegin)() = nullptr;   // called first thing in every Present, on the presenting thread (N11_SetPresentBegin)
@@ -696,10 +697,44 @@ struct SwapChain final : IDXGISwapChain {
         DXGI_SWAP_CHAIN_DESC1 d; real->GetDesc1(&d); hdr = 0; hdrInfo.mode = 0;
         hr = real->ResizeBuffers(d.BufferCount, d.Width, d.Height, callerFormat, d.Flags); hdrInfo.format = (unsigned)callerFormat; return hr;
     }
-    HRESULT MakeBuffers()
+    HRESULT FetchBuffers()
     {
         buffers.clear(); DXGI_SWAP_CHAIN_DESC1 d; real->GetDesc1(&d);
         for (UINT i = 0; i < d.BufferCount; ++i) { auto r = std::make_unique<Res>(); HRESULT hr = real->GetBuffer(i, IID_PPV_ARGS(&r->res)); if (FAILED(hr)) return hr; r->state = D3D12_RESOURCE_STATE_PRESENT; buffers.push_back(std::move(r)); }
+        return S_OK;
+    }
+    // Another swap chain for the same window in the place of the real one (Intel's frame generation is one, rhi\fg\f4xefg.h). A window has one at a time, so the
+    // old one goes first; make() fills in the new one. If it cannot, an ordinary one is made again. The caller's own back buffer is a texture of the layer's and stays.
+    ComPtr<ID3D12CommandQueue> chainQueue; ComPtr<ID3D12Fence> chainFence; UINT64 chainValue = 0;   // the real swap chain is on another queue than the layer's (frame generation's): what the layer itself copies and presents is ordered between the two by hand
+    HRESULT OnQueue(ID3D12CommandQueue* queue)
+    {
+        chainQueue = queue == device->core.queue.Get() ? nullptr : queue; if (chainQueue && !chainFence) return device->core.d12->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&chainFence)); return S_OK;
+    }
+    HRESULT PresentReal(UINT sync, UINT flags)
+    {
+        if (!chainQueue) return real->Present(sync, flags);
+        chainQueue->Wait(device->core.fence.Get(), device->core.fenceValue); const HRESULT hr = real->Present(sync, flags); chainQueue->Signal(chainFence.Get(), ++chainValue); device->core.queue->Wait(chainFence.Get(), chainValue); return hr;
+    }
+    HRESULT Replace(HRESULT (*make)(void* user, IDXGIFactory2* factory, HWND window, const DXGI_SWAP_CHAIN_DESC1* d, IDXGISwapChain3** out), void* user)
+    {
+        Device& core = device->core; DXGI_SWAP_CHAIN_DESC1 d = {}; HRESULT hr = real->GetDesc1(&d); if (FAILED(hr)) return hr;
+        device->immediate->Submit(true); core.Drain(); subq::Flush(); buffers.clear();
+        // Somebody else may hold the old one (an overlay does once it has drawn): the window would not be free then, and nothing could be made in its place.
+        real->AddRef(); if (const ULONG held = real->Release(); held > 1) { Log("native: the swap chain is not replaced: %lu other holders (an overlay?)", held - 1); FetchBuffers(); return E_ACCESSDENIED; }
+        real.Reset(); chainQueue.Reset();   // (make() names another queue by OnQueue, if it is one)
+        const HRESULT made = make(user, factory.Get(), desc.OutputWindow, &d, &real);
+        if (FAILED(made) || !real) {
+            real.Reset(); DXGI_SWAP_CHAIN_FULLSCREEN_DESC fs = {}; fs.RefreshRate = desc.BufferDesc.RefreshRate; fs.Windowed = TRUE; ComPtr<IDXGISwapChain1> s1;
+            for (int i = 0; i < 100; ++i) { hr = factory->CreateSwapChainForHwnd(core.queue.Get(), desc.OutputWindow, &d, &fs, nullptr, &s1); if (hr != E_ACCESSDENIED) break; Sleep(10); }   // (the system lets go of a window a moment after its swap chain)
+            if (FAILED(hr) || FAILED(hr = s1.As(&real))) { Log("native: the ordinary swap chain could not be made again: 0x%08lx", hr); return hr; }
+        }
+        if (hdr) real->SetColorSpace1(hdr == 2 ? DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709 : DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020);
+        hr = FetchBuffers(); if (FAILED(hr)) Log("native: buffers of the new swap chain -> 0x%08lx", hr);
+        return FAILED(made) ? made : hr;
+    }
+    HRESULT MakeBuffers()
+    {
+        DXGI_SWAP_CHAIN_DESC1 d; real->GetDesc1(&d); if (const HRESULT got = FetchBuffers(); FAILED(got)) return got;
         D3D11_TEXTURE2D_DESC t = {}; t.Width = d.Width; t.Height = d.Height; t.MipLevels = 1; t.ArraySize = 1; t.Format = hdr ? DXGI_FORMAT_R16G16B16A16_FLOAT : desc.BufferDesc.Format; t.SampleDesc.Count = 1; t.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE; if (desc.BufferUsage & DXGI_USAGE_UNORDERED_ACCESS) t.BindFlags |= D3D11_BIND_UNORDERED_ACCESS;   // HDR output: the caller draws into a float texture (n11_hdr.h)
         ID3D11Texture2D* made = nullptr; HRESULT hr = device->CreateTexture2D(&t, nullptr, &made); if (FAILED(hr)) return hr;
         back = static_cast<Texture2D*>(made); back->Pin(); made->Release();   // the swap chain's hold, which the caller does not see
@@ -724,7 +759,7 @@ struct SwapChain final : IDXGISwapChain {
     {
         ULONG r = --refs; if (r) return r;
         Device* core = &device->core; core->psoCache.Flush(3000);
-        if (!ShuttingDown()) { device->immediate->Submit(true); if (g_resizeHook) g_resizeHook(2, 0, 0); DropBack(); buffers.clear(); real.Reset(); delete this; }
+        if (!ShuttingDown()) { device->immediate->Submit(true); if (g_resizeHook) g_resizeHook(2, 0, 0); DropBack(); buffers.clear(); real.Reset(); if (g_resizeHook) g_resizeHook(3, 0, 0); delete this; }
         if (!--core->holds) DeviceUnheld(core);
         return 0;
     }
@@ -766,7 +801,7 @@ struct SwapChain final : IDXGISwapChain {
         if (cardFrame.End(c->rec->list.Get())) { c->Submit(); cardFrame.Sent(device->core.fenceValue); } else c->Submit();
         CheckAlive(&device->core, "before present"); QueryPerformanceCounter(&pq0);
         if (noPresent) { device->core.WaitFor(sent[presents & 1]); sent[presents & 1] = device->core.fenceValue; }
-        else { hitch::Scope hs(hitch::kPresent); subq::Flush(); hr = real->Present(sync, (!sync && tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0); }
+        else { hitch::Scope hs(hitch::kPresent); subq::Flush(); hr = PresentReal(sync, (!sync && tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0); }
         } else hr = taken;   // the hook presents: the time measured below is the time inside it (recording its list, and any holding back)
         QueryPerformanceCounter(&pq1); QueryPerformanceFrequency(&pqf); presentMs += (pq1.QuadPart - pq0.QuadPart) * 1000.0 / pqf.QuadPart; CheckAlive(&device->core, "after present");
         {   // with the Direct3D 12 debug layer on (F4RHI_D3D12_DEBUG=1): its messages go to the log, the first 400

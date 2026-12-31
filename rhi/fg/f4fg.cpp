@@ -75,6 +75,7 @@ const D3D12_RESOURCE_STATES kWrite = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;     
 struct Job { int set; UINT64 fence; int generated; double interval; UINT sync; unsigned long long tag; double handed; double submitted; };
 
 struct Ring {   // command allocators picked by fence value, so a reset never waits for the card unless all are in flight
+    ID3D12Fence* own = nullptr;   // the presenting thread's, on a queue of its own; null: State::fence
     ComPtr<ID3D12CommandAllocator> a[4]; UINT64 fence[4] = {}; int made = 0, now = -1;
 };
 
@@ -92,6 +93,7 @@ struct State {
     int maxMultiplier = 0; std::atomic<int> multiplier{ 1 }; std::atomic<double> ceiling{ 0 }, slack{ 0.5 }, fill{ 0 }; int chosen = 1, steady = 0; double whole = 0, upAt = 0, downAt = -100, stay = 10;
     UINT renderW = 0, renderH = 0;
     ComPtr<ID3D12Resource> interp[kSets][kMaxGenerated], real[kSets]; std::vector<ComPtr<ID3D12Resource>> buffers;
+    ComPtr<ID3D12CommandQueue> presentQueue; ComPtr<ID3D12Fence> presentFence; std::atomic<UINT64> presentValue{ 0 };   // InitDesc::presentQueue; the last value signalled there
     ComPtr<ID3D12Fence> fence; UINT64 fenceValue = 0; std::mutex submitLock;   // Execute + Signal as one step, from either thread
     Ring hostRing, presentRing; ComPtr<ID3D12GraphicsCommandList> hostList, presentList;
     // host thread
@@ -126,19 +128,19 @@ void SleepUntil(double t, HANDLE timer)
         else YieldProcessor();
     }
 }
-void WaitFence(UINT64 value)
+void WaitFence(UINT64 value, ID3D12Fence* fence = nullptr)
 {
-    if (s.fence->GetCompletedValue() >= value) return;
+    if (!fence) fence = s.fence.Get(); if (fence->GetCompletedValue() >= value) return;
     HANDLE e = CreateEventA(nullptr, FALSE, FALSE, nullptr); if (!e) return;
-    if (SUCCEEDED(s.fence->SetEventOnCompletion(value, e))) WaitForSingleObject(e, 5000);
+    if (SUCCEEDED(fence->SetEventOnCompletion(value, e))) WaitForSingleObject(e, 5000);
     CloseHandle(e);
 }
 bool Begin(Ring& ring, ComPtr<ID3D12GraphicsCommandList>& list)
 {
-    UINT64 finished = s.fence->GetCompletedValue(); int pick = -1;
+    UINT64 finished = (ring.own ? ring.own : s.fence.Get())->GetCompletedValue(); int pick = -1;
     for (int i = 0; i < ring.made && pick < 0; ++i) if (ring.fence[i] <= finished) pick = i;
     if (pick < 0 && ring.made < 4 && SUCCEEDED(s.device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&ring.a[ring.made])))) pick = ring.made++;
-    if (pick < 0) { if (!ring.made) return false; pick = 0; for (int i = 1; i < ring.made; ++i) if (ring.fence[i] < ring.fence[pick]) pick = i; WaitFence(ring.fence[pick]); }
+    if (pick < 0) { if (!ring.made) return false; pick = 0; for (int i = 1; i < ring.made; ++i) if (ring.fence[i] < ring.fence[pick]) pick = i; WaitFence(ring.fence[pick], ring.own); }
     ring.now = pick; ring.fence[pick] = ~0ull;
     if (FAILED(ring.a[pick]->Reset())) return false;
     if (!list) return SUCCEEDED(s.device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, ring.a[pick].Get(), nullptr, IID_PPV_ARGS(&list)));
@@ -147,6 +149,10 @@ bool Begin(Ring& ring, ComPtr<ID3D12GraphicsCommandList>& list)
 UINT64 Run(Ring& ring, ID3D12GraphicsCommandList* list)
 {
     if (FAILED(list->Close())) { Log("fg: list Close failed"); if (ring.now >= 0) ring.fence[ring.now] = 0; return 0; }
+    if (ring.own) {   // the presenting thread alone uses this queue, and has waited for the pictures
+        ID3D12CommandList* lists[] = { list }; s.presentQueue->ExecuteCommandLists(1, lists); const UINT64 v = s.presentValue.load() + 1; s.presentQueue->Signal(ring.own, v); s.presentValue = v;
+        if (ring.now >= 0) ring.fence[ring.now] = v; return v;
+    }
     std::lock_guard<std::mutex> hold(s.submitLock);
     ID3D12CommandList* lists[] = { list }; subq::Flush(); s.queue->ExecuteCommandLists(1, lists);
     UINT64 v = ++s.fenceValue; s.queue->Signal(s.fence.Get(), v); if (ring.now >= 0) ring.fence[ring.now] = v; return v;
@@ -338,7 +344,7 @@ int CaptureCopy(ID3D12GraphicsCommandList* l, ID3D12Resource* picture)
     const D3D12_BOX box = { cap.left, 0, 0, cap.left + cap.w, cap.h, 1 }; l->CopyTextureRegion(&d0, 0, 0, 0, &s0, &box);
     return i;
 }
-void CaptureSent(int i) { if (i < 0) return; cap.fenceOf[i] = ++cap.value; s.queue->Signal(cap.fence.Get(), cap.value); { std::lock_guard<std::mutex> hold(cap.m); cap.full.push_back(i); } cap.cv.notify_one(); }
+void CaptureSent(int i) { if (i < 0) return; cap.fenceOf[i] = ++cap.value; (s.presentQueue ? s.presentQueue : s.queue)->Signal(cap.fence.Get(), cap.value); { std::lock_guard<std::mutex> hold(cap.m); cap.full.push_back(i); } cap.cv.notify_one(); }
 
 // Generation pauses. That rendered pictures alone then come through freely says nothing when it was so before and the hold-up came back with the first
 // generated ones (0.7.0 switched back and forth every four seconds, two of them at a few pictures a second): from then on only time counts, each wait twice the last.
@@ -367,15 +373,19 @@ void Watch(double block, double now)
     else if (s.throttled && ((share < 0.3 && !s.freeLies) || now > s.retryAt)) { if (share < 0.3 && !s.freeLies) s.retryGap = 10; s.throttled = false; s.resumedAt = now; if (said++ < 20) Log("fg: generated pictures again (%.0f a second, %.0f%% of the time inside present)", rate, share * 100); }
     else if (!s.throttled && s.freeLies && now - s.resumedAt > 60) { s.freeLies = false; s.retryGap = 10; }
 }
-void PresentOne(ID3D12Resource* picture, UINT sync, bool generatedFrame, unsigned long long tag)
+// The picture into the back buffer: as soon as it is there, not when its turn comes, so that only the present itself is left then.
+bool Prepare(ID3D12Resource* picture)
 {
     ID3D12Resource* target = s.buffers[s.swap->GetCurrentBackBufferIndex()].Get();
-    if (!Begin(s.presentRing, s.presentList)) { ++s.presentFailed; return; }
+    if (!Begin(s.presentRing, s.presentList)) { ++s.presentFailed; return false; }
     ID3D12GraphicsCommandList* l = s.presentList.Get();
     Move(l, picture, kWrite, D3D12_RESOURCE_STATE_COPY_SOURCE); Move(l, target, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_DEST);
     l->CopyResource(target, picture); const int captured = CaptureCopy(l, picture);
     Move(l, picture, D3D12_RESOURCE_STATE_COPY_SOURCE, kWrite); Move(l, target, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PRESENT);
-    Run(s.presentRing, l); CaptureSent(captured);
+    Run(s.presentRing, l); CaptureSent(captured); return true;
+}
+void PresentOne(UINT sync, bool generatedFrame, unsigned long long tag)
+{
     const unsigned long long id = ++s.presentId;
     if (s.d.presentMarker) s.d.presentMarker(0, tag, id, generatedFrame);
     const double before = Now(); HRESULT hr = s.swap->Present(sync, (!sync && s.d.tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0);
@@ -414,8 +424,9 @@ void PresentThread()
         if (behind) slot *= 0.85; else if (s.trim) slot *= 0.95;
         s.trim = false;
         for (int i = 0; i <= j.generated; ++i) {
+            const bool ready = Prepare(i < j.generated ? s.interp[j.set][i].Get() : s.real[j.set].Get());
             if (s.lastPresentTime > 0 && (j.generated || s.lastGenerated)) { double due = s.lastPresentTime + slot, now = Now(); if (due > now && due - now < 2 * slot) { if (i == 0 && due - now > s.slack.load() * slot) s.trim = true; SleepUntil(due, s.timer); } }
-            if (i < j.generated) PresentOne(s.interp[j.set][i].Get(), j.sync, true, j.tag); else PresentOne(s.real[j.set].Get(), j.sync, false, j.tag);
+            if (ready) PresentOne(j.sync, i < j.generated, j.tag);
             if (i == 0 || i == j.generated) { std::lock_guard<std::mutex> hold(s.delayLock); const double after = s.lastPresentTime - j.handed; if (i == 0) s.firstSum += after; if (i == j.generated) { s.shownSum += after; if (++s.delayCount >= 60) { s.shownMs = s.shownSum * 1000.0 / s.delayCount; s.firstMs = s.firstSum * 1000.0 / s.delayCount; s.readyMs = s.readySum * 1000.0 / s.delayCount; s.shownSum = s.firstSum = s.readySum = 0; s.delayCount = 0; } } }
         }
         s.lastGenerated = j.generated;
@@ -444,6 +455,7 @@ int Init(const InitDesc& desc)
     if (s.up) return s.maxMultiplier;
     s.d = desc; s.device = desc.device; s.queue = desc.queue; s.swap = desc.swapChain;
     if (!s.device || !s.queue || !s.swap || !desc.width || !desc.height) { Log("fg: device, queue, swap chain and size are needed"); return 0; }
+    if (desc.presentQueue && desc.presentQueue != desc.queue) { s.presentQueue = desc.presentQueue; if (FAILED(s.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&s.presentFence)))) return 0; s.presentValue = 0; s.presentRing.own = s.presentFence.Get(); }
     s.renderW = desc.renderWidth ? desc.renderWidth : desc.width; s.renderH = desc.renderHeight ? desc.renderHeight : desc.height;
     if (FAILED(s.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&s.fence)))) return 0;
     s.timer = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
@@ -502,7 +514,7 @@ void Flush()
 {
     if (!s.up) return;
     std::unique_lock<std::mutex> hold(s.lock); s.done.wait(hold, [] { return s.unfinished == 0; });
-    hold.unlock(); WaitFence(s.fenceValue);
+    hold.unlock(); WaitFence(s.fenceValue); if (s.presentFence) WaitFence(s.presentValue, s.presentFence.Get());
 }
 
 void Shutdown()
@@ -520,7 +532,7 @@ void Shutdown()
     for (auto& set : s.interp) for (auto& t : set) t.Reset(); for (auto& t : s.real) t.Reset(); s.buffers.clear();
     s.hostList.Reset(); s.presentList.Reset(); s.hostRing = Ring(); s.presentRing = Ring();
     if (s.timer) { CloseHandle(s.timer); s.timer = nullptr; } if (s.hostTimer) { CloseHandle(s.hostTimer); s.hostTimer = nullptr; }
-    s.fence.Reset(); s.swap.Reset(); s.queue.Reset(); s.device.Reset(); s.up = false; s.maxMultiplier = 0;
+    s.presentFence.Reset(); s.presentQueue.Reset(); s.fence.Reset(); s.swap.Reset(); s.queue.Reset(); s.device.Reset(); s.up = false; s.maxMultiplier = 0;
 }
 
 void SetMultiplier(int multiplier)
@@ -654,6 +666,7 @@ HRESULT Present(const Frame& f, UINT syncInterval)
         l->CopyResource(s.real[set].Get(), f.final.texture);
         Move(l, f.final.texture, D3D12_RESOURCE_STATE_COPY_SOURCE, f.final.state); Move(l, s.real[set].Get(), D3D12_RESOURCE_STATE_COPY_DEST, kWrite);
     }
+    if (s.presentFence) s.queue->Wait(s.presentFence.Get(), s.presentValue);   // the set written now was copied to the screen's buffers on the other queue
     UINT64 v = Run(s.hostRing, l); if (!v) return E_FAIL;
     if (evaluate) s.lastEval = v;
     s.prevJobFence = s.lastJobFence.load(); s.lastJobFence = v;

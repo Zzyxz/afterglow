@@ -72,6 +72,17 @@ extern "C" ID3D12Resource* N11_Resource12(ID3D11Resource* r) { n11::ResourceCore
 // Marks a texture as used by Direct3D 12 code outside the layer: from now on it is in the common state whenever the layer has closed a list.
 // Frame generation (rhi\fg): the real swap chain under the layer's, whether it allows tearing, and the hooks of n11_device.h.
 extern "C" IDXGISwapChain3* N11_SwapChain12(IDXGISwapChain* layer) { return layer ? static_cast<n11::SwapChain*>(layer)->real.Get() : nullptr; }
+extern "C" HRESULT N11_ReplaceSwapChain(IDXGISwapChain* layer, HRESULT (*make)(void*, IDXGIFactory2*, HWND, const DXGI_SWAP_CHAIN_DESC1*, IDXGISwapChain3**), void* user) { return layer ? static_cast<n11::SwapChain*>(layer)->Replace(make, user) : E_POINTER; }
+// The real swap chain made anew on another queue (frame generation's presenting thread has one of its own); null: on the layer's again.
+extern "C" HRESULT N11_SwapChainOn(IDXGISwapChain* layer, ID3D12CommandQueue* queue)
+{
+    if (!layer) return E_POINTER; n11::SwapChain* s = static_cast<n11::SwapChain*>(layer); struct With { n11::SwapChain* s; ID3D12CommandQueue* q; } with = { s, queue ? queue : n11::g_device->core.queue.Get() };
+    return s->Replace([](void* user, IDXGIFactory2* factory, HWND w, const DXGI_SWAP_CHAIN_DESC1* d, IDXGISwapChain3** out) -> HRESULT {
+        With& a = *static_cast<With*>(user); DXGI_SWAP_CHAIN_FULLSCREEN_DESC fs = {}; fs.RefreshRate = a.s->desc.BufferDesc.RefreshRate; fs.Windowed = TRUE; n11::ComPtr<IDXGISwapChain1> s1;
+        HRESULT hr = E_FAIL; for (int i = 0; i < 50; ++i) { hr = factory->CreateSwapChainForHwnd(a.q, w, d, &fs, nullptr, &s1); if (hr != E_ACCESSDENIED) break; Sleep(10); }   // (as in Replace)
+        if (SUCCEEDED(hr)) hr = s1->QueryInterface(IID_PPV_ARGS(out)); return SUCCEEDED(hr) ? a.s->OnQueue(a.q) : hr; }, &with);
+}
+extern "C" double N11_CardMs(IDXGISwapChain* layer) { return layer ? static_cast<n11::SwapChain*>(layer)->cardFrame.latest : 0; }   // the card's time for a frame, from its first to its last work, smoothed
 extern "C" void N11_SetMipBias(float bias) { n11::MipBias() = bias; }
 // Other views in the place of these, wherever they are bound or cleared from now on and where they are bound already (n11_context.h, SetStandIns). n 0: none any more.
 extern "C" void N11_StandIns(ID3D11DeviceContext* context, unsigned n, IUnknown* const* was, IUnknown* const* now) { if (context) static_cast<n11::Context*>(context)->SetStandIns(n, was, now); }
