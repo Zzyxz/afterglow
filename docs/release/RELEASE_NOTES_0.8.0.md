@@ -1,15 +1,41 @@
-# Afterglow 0.8.0 (draft, not released)
+# Afterglow 0.8.0
 
-The same text serves the GitHub release and the Nexus page. Do not link to NVIDIA's file on Nexus: its rules forbid links to files that cannot be hosted there.
+**Choose the download for your game version**
 
-## Experimental features
+| Fallout 4 | F4SE | Download |
+|---|---|---|
+| **1.10.163** | 0.6.23 | [Afterglow v0.8.0 - 1.10.163.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.8.0/Afterglow.v0.8.0.-.1.10.163.zip) |
+| **1.11.240** | 0.7.9 | [Afterglow v0.8.0 - 1.11.240.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.8.0/Afterglow.v0.8.0.-.1.11.240.zip) |
 
-**Path tracing and neural rendering are experimental.** Both are off by default. They are heavy, can show noise or glitches, and may change in later
-versions. If something looks wrong, switch them off first (F10) and say in your report whether they were on.
+**Experimental: path tracing and neural rendering**
 
-- **Path tracing (experimental)**: light is followed over up to eight bounces. F10 > Path Tracing.
-- **Neural rendering (experimental)**: DLSS 5 neural rendering on AMD cards, through Mochi, which is in the download. Linux: Radeon RX 7000 and RX 9000.
-  Windows: Radeon RX 9000. Tested on an RX 7900 XTX on Linux only so far. You add one file from NVIDIA yourself: see `docs/neural_rendering.md`. F10 > Neural Rendering.
+Both are off by default. They are heavy, can show noise or glitches, and may change in later versions. If something looks wrong, switch them off first and say in your report whether they were on.
+
+- **Path tracing (experimental):** light is followed over up to eight bounces, in rooms, streets and reflections. 28 settings under F10 > Path Tracing. About 2 to 4 ms a frame at 2560 x 1440 with FSR Quality on a Radeon RX 7900 XTX.
+- **DLSS 5 neural rendering on AMD cards (experimental):** a neural network redraws light and materials on the finished picture. Linux: Radeon RX 7000 and RX 9000. Windows: Radeon RX 9000. NVIDIA and Intel cards are not supported. You add one file from NVIDIA yourself, `nvngx_dlssnr.dll` 310.9.16; everything else is in the download. **[Where to put the file](https://github.com/local-ai-demon/afterglow/blob/main/docs/neural_rendering.md)**
+  **RX 9000 cards and Windows are untested for this.** If you try it there, please tell us how it went and attach the log.
+- **Neutral colours** (F10 > Neural Rendering): takes the blue tint out of overcast days and brightens them.
+
+**New**
+
+- **New settings window** (F10): pages for path tracing and neural rendering, a new look, and every change is saved as you make it.
+- **Rain stays outside:** the ground is dry under roofs, and walls and roofs get wet only where the rain reaches them.
+
+**Fixed, from your reports**
+
+- **Dark dots** on leaves and in gaps in front of a lamp's haze. The fix works on our AMD card; NVIDIA players, please confirm.
+- **Lag spikes with frame generation** (seen on an RX 9070 XT on Windows): when Low latency blocks the picture, Afterglow now switches it off by itself and goes on. We could only simulate this, so please tell us whether it is gone.
+- Lamp light costs a little less where no lamp shines.
+
+**Install:** add the archive to your mod manager, or unpack it into the game's `Data` folder. Start the game with `f4se_loader.exe`. A graphics card with DXR 1.1 is needed. `Fallout4.exe` is never changed. Updating: replace the older version.
+
+**Remove:** disable the mod, or delete `Data\F4SE\Plugins\Afterglow.dll` and the `Afterglow` folder beside it.
+
+**Tested on** a Radeon RX 7900 XTX (Linux with Proton), on both game versions. **Not tested by us:** Windows, RX 9000, and NVIDIA and Intel cards. ENB and ReShade are not expected to work.
+
+**Reporting a problem:** attach `Data\F4SE\Plugins\Afterglow\Afterglow.log` before starting the game again. Each start overwrites it. With Mod Organizer 2 it is in the "overwrite" folder. The log contains folder paths.
+
+<sub>Neural rendering runs through Mochi (MIT) by mochizuki0323, RX 7000 version by mauri870. DLSS is by NVIDIA (NVIDIA RTX™), FSR by AMD; their licences are in the archives. Afterglow is not sponsored or endorsed by either.</sub>
 
 ## Text for the Nexus page (BBCode)
 
