@@ -67,6 +67,15 @@ For the RDNA3 fork select `NR_GPU=rdna3` throughout, including shader generation
    notices if distributing compiled code. The MIT grant excludes NVIDIA model rights. Confirm permission
    for the model and intended hardware before using or distributing it.
 
+## The look, and the settings it starts with
+
+One pass changes a landscape little, whatever the strength; two give the strong local contrast and texture known from pictures of DLSS 5.
+Two real passes at 100 % leave a grid of dots in dark places (none at 75 %). Fast passes (`F4RHI_MOCHI_FAST`) stretch one pass to the strength of
+two: the same look, no dots, 15.6 ms a frame against 20.4 (1440p, network at 60 %, 9.7 ms without the network), 23.5 ms at full size.
+Left to itself the network greys coloured light and darkens the night. With colour kept at 0.3 and local light and shade at 0.4 Goodneighbor at night keeps
+its brightness (38.4 against 38.3) and colour (16.2 against 16.9; 12.0 before) with 17 % more fine detail.
+The defaults: 60 %, strength 100, 2 fast passes (Stretched), highlight guard 4. The companion and Afterglow must come from the same build (the frame record grew).
+
 ## What was measured (RX 7900 XTX, Proton, 2560x1440, FSR Quality, network at 50 %)
 
 - Sanctuary: 9.5 ms a frame without, 14.3 ms with one pass, 18.8 with two, 22.8 with three. At 75 % in Diamond City about 20.5 ms against 16.5 at 50 %.

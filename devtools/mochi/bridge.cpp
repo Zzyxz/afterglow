@@ -59,6 +59,7 @@ static int record(const Frame& f, char* why, unsigned size)
     style.environment_detail = f.worldDetail; style.environment_colour = f.worldColour;
     style.style = static_cast<decltype(style.style)>(f.style);
     style.passes = static_cast<decltype(style.passes)>(f.passes);
+    if (f.fast) { style.passes_mode = 1; style.fast_method = f.fast - 1; for (float& p : style.fast_passes) p = float(f.passes); style.passes = 1; }
     style.transfer = static_cast<decltype(style.transfer)>(f.enlarge);
     style.debug_view = static_cast<decltype(style.debug_view)>(f.view);
     style.auto_mask = f.mask != 0;
@@ -103,7 +104,7 @@ extern "C" __declspec(dllexport) int __cdecl AfterglowMochiRecordV2(const agmoch
     if (!f || f->bytes != sizeof(*f) || f->route != route || !f->device || !f->list || !f->target ||
         !f->motion || !f->depth || !f->width || !f->height ||
         !(f->scale >= .25f && f->scale <= 1 && f->strength > 0 && f->strength <= 1) ||
-        f->style > 2 || f->passes < 1 || f->passes > 3 || f->enlarge > 3 || f->view > 3 || !(f->limit >= 1 && f->limit <= 8)) {
+        f->style > 2 || f->passes < 1 || f->passes > 3 || f->enlarge > 3 || f->view > 3 || f->fast > 3 || !(f->limit >= 1 && f->limit <= 8)) {
         std::snprintf(why, size, "incompatible companion or frame");
         return agmochi::Failed;
     }

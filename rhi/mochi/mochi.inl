@@ -81,18 +81,18 @@ static float Percent(const char* key, float fallback, float minimum)
 
 // The size the network works at: "Full size after upscaling" is the whole picture in one pass.
 static bool Full() { return EnvIs("F4RHI_MOCHI_FULL", "1"); }
-static float Scale() { return Full() ? 1.0f : Percent("F4RHI_MOCHI_SCALE", 0.5f, 25); }
+static float Scale() { return Full() ? 1.0f : Percent("F4RHI_MOCHI_SCALE", 0.6f, 25); }
 
 // The network's own settings, by the window's rows.
 static void Style(Frame& f)
 {
-    f.style = unsigned(Number("F4RHI_MOCHI_STYLE", 0, 0, 2)); f.passes = Full() ? 1 : unsigned(Number("F4RHI_MOCHI_PASSES", 1, 1, 3));
+    f.style = unsigned(Number("F4RHI_MOCHI_STYLE", 0, 0, 2)); f.fast = unsigned(Number("F4RHI_MOCHI_FAST", 1, 0, 3)); f.passes = Full() && !f.fast ? 1 : unsigned(Number("F4RHI_MOCHI_PASSES", 2, 1, 3));
     f.enlarge = unsigned(Number("F4RHI_MOCHI_ENLARGE", 1, 0, 3)); f.view = unsigned(Number("F4RHI_MOCHI_VIEW", 0, 0, 3));
     f.mask = unsigned(Number("F4RHI_MOCHI_MASK", 1, 0, 1));
-    f.structure = Number("F4RHI_MOCHI_STRUCTURE", 1, 0, 2); f.tone = Number("F4RHI_MOCHI_TONE", 1, 0, 2);
+    f.structure = Number("F4RHI_MOCHI_STRUCTURE", 1, 0, 2); f.tone = Number("F4RHI_MOCHI_TONE", 0.4f, 0, 2);
     f.skinStructure = Number("F4RHI_MOCHI_SKINSHAPE", -1, -1, 2);
-    f.detail = Number("F4RHI_MOCHI_DETAIL", 1, 0, 2); f.colour = Number("F4RHI_MOCHI_COLOUR", 1, 0, 2);
-    f.limit = Number("F4RHI_MOCHI_LIMIT", 2, 1, 8); f.history = Number("F4RHI_MOCHI_HISTORY", 100, 0, 100) * 0.01f;
+    f.detail = Number("F4RHI_MOCHI_DETAIL", 1, 0, 2); f.colour = Number("F4RHI_MOCHI_COLOUR", 0.3f, 0, 2);
+    f.limit = Number("F4RHI_MOCHI_LIMIT", 4, 1, 8); f.history = Number("F4RHI_MOCHI_HISTORY", 100, 0, 100) * 0.01f;
     f.skinDetail = Number("F4RHI_MOCHI_SKIN_DETAIL", 0, 0, 1); f.skinColour = Number("F4RHI_MOCHI_SKIN_COLOUR", 0, 0, 1);
     f.worldDetail = Number("F4RHI_MOCHI_WORLD_DETAIL", 1, 0, 1); f.worldColour = Number("F4RHI_MOCHI_WORLD_COLOUR", 1, 0, 1);
 }
@@ -122,12 +122,12 @@ static void Record(const f4dlss::Inputs& in, D3D12_RESOURCE_STATES read, UINT64 
         if (s.reported != -3) Log("Mochi: requires an SDR frame and unjittered motion, keeping FSR");
         told = "It works on a normal (SDR) picture only: HDR output is on."; s.reported = -3; return;
     }
-    const float strength = Percent("F4RHI_MOCHI_STRENGTH", 0.5f, 0);
+    const float strength = Percent("F4RHI_MOCHI_STRENGTH", 1.0f, 0);
     if (!strength) return;
     const float scale = Scale();
     // The cut-off: a card that is busy with one frame for a fifth of a second freezes the whole desktop with it. Four such
     // frames in a row with the network at work, and it rests until its size or passes are changed or it is switched off and on.
-    const float load = scale * scale * (Full() ? 1 : Number("F4RHI_MOCHI_PASSES", 1, 1, 3)); const double now = NowMs(); static const float limit = Number("F4RHI_MOCHI_CUT", 200, 5, 10000);   // milliseconds
+    const float load = scale * scale * (Full() || !EnvIs("F4RHI_MOCHI_FAST", "0") ? 1 : Number("F4RHI_MOCHI_PASSES", 2, 1, 3)); const double now = NowMs(); static const float limit = Number("F4RHI_MOCHI_CUT", 200, 5, 10000);   // milliseconds
     if (s.heavy > 0) { if (load == s.heavy) return; s.heavy = 0; }
     s.slow = continuity && now - s.before > limit && load == s.load ? s.slow + 1 : 0; if (s.slow) Log("Mochi: a slow frame, %.0f ms (%d in a row)", now - s.before, s.slow); s.before = now; s.load = load;
     if (s.slow >= 4) {

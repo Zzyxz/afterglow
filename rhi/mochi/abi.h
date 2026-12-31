@@ -21,8 +21,9 @@ struct Frame {
     float structure, tone, skinStructure;          // 0..2, 0..2, -1..2 (-1: as structure)
     float detail, colour, limit, history;          // 0..2, 0..2, 1..8, 0..1
     float skinDetail, skinColour, worldDetail, worldColour;   // 0..1, with skin
+    unsigned fast, spare;                          // 0: `passes` runs of the network; 1..3: one run made as strong as `passes` (1 extrapolation, 2 feedback, 3 both)
 };
-static_assert(sizeof(Frame) == 160, "Mochi needs matching x64 packing");
+static_assert(sizeof(Frame) == 168, "Mochi needs matching x64 packing");
 using RecordFn = int (__cdecl *)(const Frame*, char*, unsigned);
 using ProgressFn = void (__cdecl *)(unsigned* done, unsigned* total);   // AfterglowMochiProgress, may be absent
 }
