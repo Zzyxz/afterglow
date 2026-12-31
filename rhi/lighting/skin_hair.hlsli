@@ -58,16 +58,18 @@ void HairLight(float3 T, float3 N, float3 V, float3 L, float3 albedo, out float3
     float3 hue = colour / max(colour.r, max(colour.g, colour.b));
     float3 sum = 0.40 * lerp(1.0, hue, 0.65) * HairLobe(max(rough2 * 1.4142 * cosHalf, 0.03), x - across) * 0.25 * cosHalf * HairFresnel(sqrt(saturate(0.5 + 0.5 * VL)));
     sum *= saturate((dot(N, L) + 0.2) / 0.8);          // (the head itself is in the way of what comes from behind; not for TT)
-    // TT
+    // TT. A strand lets light through, a head does not: only near its outline, where the light grazes it, has the light a way through hair
+    // alone (a lamp held in front of the face, like the Pip-Boy's, lit the whole back of the head)
+    float head = smoothstep(-0.40, 0.15, dot(N, L));
     float eta = 1.19 / cosD + 0.36 * cosD, h = cosHalf * (1.0 + (0.6 - 0.8 * cosPhi) / eta), f = HairFresnel(cosD * sqrt(saturate(1.0 - h * h)));
     float3 inside = pow(colour, 0.5 * sqrt(saturate(1.0 - (h / eta) * (h / eta))) / cosD);
-    sum += HairLobe(0.5 * rough2, x - shift) * exp(-3.65 * cosPhi - 3.98) * (1.0 - f) * (1.0 - f) * inside;
+    sum += head * HairLobe(0.5 * rough2, x - shift) * exp(-3.65 * cosPhi - 3.98) * (1.0 - f) * (1.0 - f) * inside;
     // TRT
     f = HairFresnel(0.5 * cosD);
     sum += saturate((dot(N, L) + 0.2) / 0.8) * HairLobe(2.0 * rough2, x - 4.0 * shift) * exp(17.0 * cosPhi - 16.78) * (1.0 - f) * (1.0 - f) * f * pow(colour, 0.8 / cosD);
     s = HAIR_SHINE * 3.1415927 * sum;
     // many strands: soft light round the head
     float3 flat3 = normalize(lerp(N, normalize(V - T * TV + 1e-4), 0.33)); float round1 = saturate((dot(flat3, L) + 1.0) * 0.25);
-    d = min(round1 * 0.2 / sqrt(dot(colour, float3(0.2126, 0.7152, 0.0722))), 0.7);
+    d = head * min(round1 * 0.2 / sqrt(dot(colour, float3(0.2126, 0.7152, 0.0722))), 0.7);
 }
 #endif
