@@ -15,6 +15,7 @@ static ComPtr<ID3D12PipelineState> psoPathRef; static ComPtr<ID3D12Resource> gPa
 static const float kCacheOrigin[3] = { 1234.5f, -777.25f, 333.0f };   // (the test's scene space is the world; any fixed offset must do)
 
 static void BounceAttach(rtp::Frame& f) { if (cacheOn) cache.Attach(f, kCacheOrigin); }
+static bool playerRun; static void PlayerPass();   // player_test.inl
 static void BounceUpdate(const rtp::Frame& f, bool begun)
 {
     if (pathBounces) {   // the reference, into gPath (the frame is the old pass's: Begin has bound it)
@@ -23,6 +24,7 @@ static void BounceUpdate(const rtp::Frame& f, bool begun)
         passes.Custom(list.Get(), psoPathRef.Get(), "(test) path reference", (W + 1) / 2, (H + 1) / 2, none, out, pathBounces | (pathCount << 8), ++pathSeed, true);
         Transition(gPath.Get(), kWrite, kRead);
     }
+    if (playerRun) PlayerPass();
     if (!cacheOn) return;
     if (!begun) passes.Bind(list.Get(), f);
     cache.Update(list.Get(), passes);
@@ -44,7 +46,7 @@ static void BounceInit()
 // floor, the ceiling and the two long walls are each ONE box running past the wall between the rooms, so cache cells
 // lie across it. Room A (x < 0) has a spot lamp that points away from the doorway at its red end wall: nothing in
 // room B, and nothing of the wall between, gets direct light.
-static const float kBx = 40000; static size_t iBPlug = 0;
+static const float kBx = 40000; static size_t iBPlug = 0, iBBody = 0;
 static void BounceSceneObjects()
 {
     auto box = [](float r, float g, float b, float x0, float x1, float y0, float y1, float z0, float z1) -> Object& {
@@ -54,6 +56,7 @@ static void BounceSceneObjects()
     box(0.75f, 0.3f, 0.2f, -620, -600, -300, 300, 0, 300); box(0.7f, 0.7f, 0.7f, 608, 628, -300, 300, 0, 300);               // room A's end wall (red), room B's
     box(0.7f, 0.7f, 0.7f, 0, 8, -300, -kDoorHalf, 0, 300); box(0.7f, 0.7f, 0.7f, 0, 8, kDoorHalf, 300, 0, 300); box(0.7f, 0.7f, 0.7f, 0, 8, -kDoorHalf, kDoorHalf, kDoorTop, 300);   // the wall between
     iBPlug = objects.size(); { Object& o = box(0.7f, 0.7f, 0.7f, 0, 8, -kDoorHalf, kDoorHalf, 0, kDoorTop); o.on = false; }  // the door
+    iBBody = objects.size(); { Object& o = box(0.5f, 0.5f, 0.5f, -435, -405, 25, 55, 2, 125); o.mask = rtp::MASK_PLAYER; o.on = false; }  // the player's body (player_test.inl)
 }
 static rtp::Light TwoRoomLamp()
 {
@@ -196,8 +199,10 @@ static void PlacesTests(const std::string& out)
     cache.settings = base; BMode(B_OFF);
 }
 
+#include "player_test.inl"
 static void BounceTests(const std::string& out)
 {
+    PlayerTests(); if (getenv("RT_PLAYER_ONLY")) return;
     if (getenv("RT_BOUNCE_PLACES_ONLY")) { PlacesTests(out); SetLights({ PointLight({ -150, 200, 300 }, 450, 4.0f, 3.2f, 2.0f) }, { 0, 0, 0 }); return; }
     if (getenv("RT_BOUNCE_TUNE")) { BounceTune(); return; }
     printf("\n==== the radiance cache: every bounce, on screen or not (trace grid; cells %.0f units, table %.0f MB) ====\n", cache.settings.cell, cache.Bytes() / 1048576.0);
