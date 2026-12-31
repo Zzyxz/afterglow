@@ -4,7 +4,7 @@
 #   AMD     FSR upscaling and frame generation (Ray Regeneration too on Radeon RX 9000). Anti-Lag 2 is in the driver.
 #   NVIDIA  DLSS upscaling, Ray Reconstruction, frame generation. Reflex is in the driver. Cards before the RTX 40 have no
 #           DLSS frame generation, cards before the RTX 20 no DLSS: they get AMD's FSR for that, which runs on every maker's cards.
-#   Intel   XeLL (low latency), and AMD's FSR for upscaling and frame generation.
+#   Intel   XeSS (upscaling), XeLL (low latency), and AMD's FSR for frame generation.
 # Every file comes from its maker's own GitHub repository at a fixed version and is checked against that repository's
 # fingerprint before it is put in place. A file that is there already is left alone, whatever its version.
 # --list: only say what would be fetched. AFTERGLOW_GPU=amd|nvidia|intel: do not look, take this one.
@@ -44,7 +44,7 @@ case $maker in
           if [[ $name =~ RTX\ ([4-9]0[0-9]{2}) ]]; then files+=("nvngx_dlssg.dll|7506544|71b8070cdced79e8df3414060337c84d91e38422|$NV"); fi
           # FSR as well where DLSS cannot do it all, and for an Afterglow.dll built without NVIDIA's SDK (which cannot use the files above)
           if ! [[ $name =~ RTX\ [4-9]0[0-9]{2} ]] || ! grep -qa NVSDK_NGX "$game/../Afterglow.dll" 2>/dev/null; then files+=("${fsr_base[@]}" "${fsr_up[@]}" "${fsr_fg[@]}"); fi;;
-  intel)  files=("libxell.dll|415368|c321c6c6cd148dc614e6a339a27976ce0874d2e7|$XE" "${fsr_base[@]}" "${fsr_up[@]}" "${fsr_fg[@]}");;
+  intel)  files=("libxess.dll|77795704|548837c12b215d189884d54db0a480cd3bf2bfd1|$XE" "libxell.dll|415368|c321c6c6cd148dc614e6a339a27976ce0874d2e7|$XE" "${fsr_base[@]}" "${fsr_up[@]}" "${fsr_fg[@]}");;
   *)      echo "Graphics card: not recognised; nothing fetched (AFTERGLOW_GPU=amd|nvidia|intel names it)"; exit 0;;
 esac
 echo "Graphics card: $maker${name:+ ($name)}"

@@ -159,8 +159,7 @@ Both fixes still need confirmation from affected players. If either problem pers
 | **Path tracing (experimental)** | Off by default; may be slow, noisy or show faults. Light is followed over up to eight bounces instead of one, in rooms, streets and reflections. F10 > Path Tracing has 31 settings. About 2 to 4 ms a frame at 2560 x 1440 on an RX 7900 XTX. [How it works](docs/port/rt_path.md) |
 | **Neural rendering (experimental)** | Off by default; may be slow or show faults. DLSS 5 neural rendering on AMD cards, through [Mochi](https://gitlab.com/mochizuki0323/DLSSNR-AMD), which is in the download. You add one file from NVIDIA yourself. **[Where to put the file](docs/neural_rendering.md)**. Linux: RX 7000 and RX 9000; Windows: RX 9000. Tested on an RX 7900 XTX on Linux only so far. |
 | **Metal** | Bare metal can reflect like metal, told apart from paint, rust and wood by the game's own material files. Off at first. From Fallout4-RT 1.3. [How it works](docs/port/materials.md) |
-| **Upscale before effects** | FSR or DLSS can work on the scene's own light, before bloom and tone map. Off at first. From Fallout4-RT 1.3. |
-| **Upscaling** | NVIDIA DLSS with Ray Reconstruction on RTX cards, AMD FSR on every other card. The files of both are in the download. |
+| **Upscaling** | NVIDIA DLSS with Ray Reconstruction on RTX cards, Intel XeSS on Intel Arc, AMD FSR on every other card. FSR and XeSS can be picked on any card (F10). The files of all three are in the download. |
 | **Frame generation** | AMD FSR, or NVIDIA DLSS on RTX 40 and newer. Output is held just under the display's refresh rate. On 90 to 130 Hz displays pictures are made whenever the game alone reaches less than about 85 % of the refresh rate; on 60 and 75 Hz only when it is slower than half of it. |
 | **Shadows** | You cast a shadow in first person that walks, runs and aims with you, and sun and moon stand low enough for long shadows. |
 | **Low latency** | AMD Anti-Lag 2, NVIDIA Reflex or Intel XeLL, by graphics card. |
@@ -307,7 +306,7 @@ unchanged game by hooking the game's own functions in memory. On top of that:
 
 - ray-traced sun shadows, lamp shadows, one bounce of indirect light and sun shafts (DXR 1.1 ray queries); metal
   reflections, which are off by default;
-- DLSS Super Resolution and Ray Reconstruction, or AMD FSR upscaling; NVIDIA Reflex; HDR10 output;
+- DLSS Super Resolution and Ray Reconstruction, AMD FSR or Intel XeSS upscaling; NVIDIA Reflex; HDR10 output;
 - GGX highlights in the deferred lights;
 - work against hitches: pooled video memory and acceleration structures, scene work off the main thread, a pipeline
   cache, shorter loads;
@@ -366,7 +365,7 @@ lists every path).
 ### Build
 
 On Linux, in a container: [`devtools/linux/README.md`](devtools/linux/README.md). It needs Microsoft's C++ and Windows SDK headers and libraries, dxc and
-AMD's FSR SDK, NVIDIA's DLSS SDK if you want DLSS, each from its owner, and no game file. The result is `rhi/out/Afterglow.dll`. A Windows build of the plugin does not exist yet.
+AMD's FSR SDK, NVIDIA's DLSS SDK if you want DLSS, Intel's XeSS SDK if you want XeSS, each from its owner, and no game file. The result is `rhi/out/Afterglow.dll`. A Windows build of the plugin does not exist yet.
 
 > [!NOTE]
 > The plugin hooks the game's own functions in memory; nothing of the decompiled game is compiled into it any more.
@@ -424,8 +423,8 @@ The [troubleshooting guide](docs/port/troubleshooting.md) explains how to read t
 | No Direct3D 12 | one message box (shown once), then the original Direct3D 11 renderer; `native mode failed` in the log |
 | Direct3D 12 without DXR 1.1 | the game's own shadows and lights; the log says the ray view could not be made |
 | DLSS causes problems | Press **F10**, set **Upscaler** to **FSR**, then restart the game |
-| No DLSS (not an NVIDIA card, or the DLL missing) | FSR upscaling, `FSR ...` |
-| Neither DLSS nor FSR | full resolution with the game's own anti-aliasing; `DLSS: ...` |
+| No DLSS (not an NVIDIA card, or the DLL missing) | XeSS on an Intel card, FSR elsewhere; the line `upscaler: ...` names it |
+| Neither DLSS, FSR nor XeSS | full resolution with the game's own anti-aliasing; `DLSS: ...` |
 | No Ray Reconstruction DLL | DLSS Super Resolution with our own denoisers |
 | HDR on Windows | Enable HDR in Windows first, switch on **HDR output** in Afterglow, then restart the game |
 
@@ -446,8 +445,8 @@ need an NVIDIA card; some need files made from your game data in `.local\`.
   [`CREDITS.md`](CREDITS.md): the decompiled source.
 - Zzyxz: the fixes for texture writes past a texture's end, water level with algae and the lamps' glow (0.8.1).
 - StarMrGamer: the idea of one shared ray query for all rays of a shader (Fallout4-RT 1.3), used here in our own form.
-- NVIDIA for DLSS and Reflex, AMD for FSR and Anti-Lag 2, and the F4SE team for the script extender.
-  Neither NVIDIA nor AMD sponsors or endorses Afterglow.
+- NVIDIA for DLSS and Reflex, AMD for FSR and Anti-Lag 2, Intel for XeSS and XeLL, and the F4SE team for the script extender.
+  None of them sponsors or endorses Afterglow.
 
 Afterglow's own code was written with Claude Code (Claude Opus 5.6). The screenshots and video are game captures.
 The mod contains no AI-generated textures, voices or models.
@@ -458,7 +457,7 @@ The mod contains no AI-generated textures, voices or models.
 - The f4_decomp source and tools: CC0 1.0 ([`LICENSE`](LICENSE)), as upstream states and with the limits upstream states: CC0
   grants no rights in Fallout 4, its code, its data, the libraries linked into it, or any trademark.
 - [`third_party\zlib-1.2.7`](third_party/zlib-1.2.7): the zlib licence.
-- NVIDIA's SDKs, AMD's FSR SDK and its DLLs, Microsoft's compilers and SDKs, f4_decomp_exe: not in this repository; theirs. The downloads carry AMD's and NVIDIA's files with their licences.
+- NVIDIA's SDKs, AMD's FSR SDK and its DLLs, Intel's XeSS SDK and its DLLs, Microsoft's compilers and SDKs, f4_decomp_exe: not in this repository; theirs. The downloads carry AMD's, NVIDIA's and Intel's files with their licences.
 
 <sub>Fallout, Fallout 4, Bethesda and ZeniMax are trademarks of ZeniMax Media Inc. This project is not affiliated with or
 endorsed by them. Takedown requests for the decompiled source go to upstream's contact in <a href="README_f4_decomp.md">README_f4_decomp.md</a>; for

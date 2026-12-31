@@ -12,6 +12,7 @@ Nothing third-party is included. Make a toolchain folder next to this repository
 | `dxc_linux` | Microsoft's DirectXShaderCompiler for Linux (`bin/dxc`, `lib`) |
 | `fxc` | `fxc.exe` and `d3dcompiler_47.dll` from the Windows SDK, for the GGX table |
 | `fsrsdk` | AMD's FidelityFX SDK 2.4 |
+| `xesssdk` | Intel's XeSS SDK 3.0.2 (optional: without it the build has no XeSS) |
 | `dlsssdk` (may be left out) | from NVIDIA's DLSS SDK 310.9: `include/`, `lib/nvsdk_ngx_s.lib` (its `lib/Windows_x86_64/x64`), `rel/nvngx_dlss*.dll`, `LICENSE.txt`. Using it means accepting that licence |
 | `nvapi` (may be left out) | from https://github.com/NVIDIA/nvapi (MIT): the `nvapi*.h` files, `License.txt`, `amd64/nvapi64.lib` |
 

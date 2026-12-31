@@ -56,7 +56,9 @@ NV=T+'/dlsssdk'; HAVE_NV=os.path.exists(NV+'/lib/nvsdk_ngx_s.lib') and os.enviro
 NA=T+'/nvapi'; HAVE_NA=os.path.exists(NA+'/amd64/nvapi64.lib') and os.environ.get('F4NVAPI')!='0'; RX=lambda s:['/DF4REFLEX_NVAPI',f'/I{NA}'] if HAVE_NA and s in ('fg/f4reflex.cpp','fg/test/nvapi_fake.cpp') else []
 FAKE=os.environ.get('F4NVAPI')=='fake'
 if FAKE: T_['f4rhi.dll'][0].append('fg/test/nvapi_fake.cpp')
-D=lambda t:[*([f'/I{NV}/include'] if HAVE_NV else ['/DF4DLSS_OFF','/DF4RR_OFF']),f'/I{FX}/api/include',f'/I{FX}/upscalers/include',f'/I{FX}/denoisers/include',f'/I{FX}/framegeneration/include',f'/I{FX}/framegeneration/fsr3/dx12'] if t=='f4rhi.dll' else []
+# Intel's XeSS SDK (its inc folder, only the headers): built in when it is there, else F4XESS_OFF
+XE=next((x for x in (T+'/xesssdk/x',T+'/xesssdk') if os.path.exists(x+'/inc/xess/xess_d3d12.h')),None)
+D=lambda t:[*([f'/I{XE}/inc'] if XE else ['/DF4XESS_OFF']),*([f'/I{NV}/include'] if HAVE_NV else ['/DF4DLSS_OFF','/DF4RR_OFF']),f'/I{FX}/api/include',f'/I{FX}/upscalers/include',f'/I{FX}/denoisers/include',f'/I{FX}/framegeneration/include',f'/I{FX}/framegeneration/fsr3/dx12'] if t=='f4rhi.dll' else []
 # clang drops a __try around plain memory reads unless /EHa is given: a bad read of game memory then ends the game instead of being caught
 EH=lambda s:['/EHa'] if '__try' in open(f'{rhi}/{s}',errors='replace').read() else []
 obj=lambda t,s:f"{out}/obj/{t.replace('/','_')}__{s.replace('/','_')}.obj"

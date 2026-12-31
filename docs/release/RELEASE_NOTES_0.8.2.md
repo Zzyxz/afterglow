@@ -26,6 +26,13 @@
 - **Walking over bright, shiny floors with upscaling on**: the upscaler follows the floor's own pattern now where that is most of what you see, not the reflection in it. A player reported textures that shift while walking; this is a possible cause, not a confirmed one.
 - The log now names the other F4SE plugins, and a `dxgi.dll` or `d3d11.dll` in the game's folder.
 
+### New: Intel XeSS
+
+- **XeSS upscaling (XeSS-SR)**, asked for by an Arc B580 player. F10, *Upscaler*: "Auto" now takes XeSS on Intel cards, and it can be picked on any card with shader model 6.4. It has the same modes as DLSS and FSR: Quality, Balanced, Performance and Native. Changing it needs a restart. On our Radeon it takes 0.8 ms a frame (FSR 4: 1.1 ms, FSR 3.1: 0.3 ms) and looks a little softer than FSR 4, with calmer branches and grass. If it cannot run, Afterglow uses FSR and says why in the log.
+- **Intel's low latency file (XeLL) is in the download now.** It was missing, so *Low latency* could not use it on Intel cards.
+- **Not tested on an Intel card.** We have none: XeSS was tested on a Radeon, XeLL not at all. If you play on Arc, please tell us how it runs.
+- Intel's own frame generation (XeSS-FG) is not in this version. Afterglow's frame generation uses AMD's FSR there, which is made for every card.
+
 ### New settings (F10)
 
 - **Picture brightness, contrast and saturation** (Colour). For a picture that looks washed out, try contrast 30 to 50. Menus are not changed. Off at first.
@@ -43,7 +50,7 @@
 
 ### Thanks
 
-Zzyxz for the Pip-Boy fix, and the player who sent the crash report. Several changes follow **[Fallout4-RT 1.4.4](https://github.com/theSchizz92/Fallout4-RT)** by theSchizz92 and its contributors warny and StarMrGamer, and the faster way out of buildings comes from iowispy's pull request 35 there.
+Zzyxz for the Pip-Boy fix, and the player who sent the crash report. Several changes follow **[Fallout4-RT 1.4.4](https://github.com/theSchizz92/Fallout4-RT)** by theSchizz92 and its contributors warny and StarMrGamer, and the faster way out of buildings comes from iowispy's pull request 35 there. The XeSS part follows Fallout4-RT too.
 
 ### From 0.8.0
 
@@ -57,4 +64,4 @@ Path tracing and neural rendering are still **experimental** and off by default.
 
 **Reporting a problem:** attach `Data\F4SE\Plugins\Afterglow\Afterglow.log` before starting the game again. Each start overwrites it. With Mod Organizer 2 it is in the "overwrite" folder. The log contains folder paths.
 
-<sub>Neural rendering runs through Mochi (MIT) by mochizuki0323, RX 7000 version by mauri870. DLSS is by NVIDIA (NVIDIA RTX™), FSR by AMD; their licences are in the archives. Afterglow is not sponsored or endorsed by either.</sub>
+<sub>Neural rendering runs through Mochi (MIT) by mochizuki0323, RX 7000 version by mauri870. DLSS is by NVIDIA (NVIDIA RTX™), FSR by AMD, XeSS by Intel; their licences are in the archives. Afterglow is not sponsored or endorsed by any of them.</sub>

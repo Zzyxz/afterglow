@@ -127,7 +127,7 @@ static const Place kPlaces[] = {
     { "F4RHI_GRASS_FAR",          5, "Water and grass", "", "Far: 0.05 to 0.14 ms a frame. Farthest: 0.3 ms." },
     { "F4RHI_FARLAND",            5, "Water and grass", "", "Outdoors up to 0.3 ms a frame." },
     { "F4RHI_DLSS",               6, "Upscaling", "", "9.6 ms a frame at Quality and 8.0 ms at Balanced in the same place." },
-    { "F4RHI_UPSCALER",           6, "Upscaling", "F4RHI_DLSS", "8.5 ms a frame with DLSS and Ray Reconstruction, 6.4 ms with FSR." },
+    { "F4RHI_UPSCALER",           6, "Upscaling", "F4RHI_DLSS", "XeSS 0.8 ms a frame, FSR 4 1.1 ms, FSR 3.1 0.3 ms (2560 x 1440, Quality, RX 7900 XTX)." },
     { "F4RHI_FSR_VERSION",        6, "Upscaling", "F4RHI_DLSS", "FSR 3.1 takes 0.3 ms a frame, FSR 4 1.1 ms (2560 x 1440, Quality, RX 7900 XTX)." },
     { "F4RHI_DLSS_RR",            6, "Upscaling", "F4RHI_DLSS", "About 1.5 ms a frame." },
     { "F4RHI_DLSS_RR_HUE",        6, "Upscaling", "F4RHI_DLSS&F4RHI_DLSS_RR", "Free." },

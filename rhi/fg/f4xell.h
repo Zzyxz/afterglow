@@ -3,7 +3,7 @@
 // written out here from Intel's public description of the interface, so the build needs nothing of Intel's.
 // The library wants, every frame with a counting number: Sleep at the very start, then the markers; the feature itself is
 // switched with SetSleepMode only. On other makers' cards it works only together with Intel's own frame generation, so it
-// is not tried there. Not run on an Intel card yet.
+// is not tried there. Checked against Intel's own header (XeSS SDK 3.0.2). Not run on an Intel card yet.
 #pragma once
 #include <windows.h>
 #include "../where.h"
@@ -34,7 +34,7 @@ inline int Init(ID3D12Device* device, bool lowLatency)
     const int r = s.create(device, &s.context); if (r != 0 || !s.context) { s.context = nullptr; return r ? r : -1000; }
     SetMode(lowLatency); return 0;
 }
-inline void Mark(int marker) { State& s = S(); if (s.context && s.frame) s.mark(s.context, s.frame, marker); }   // the numbers are those of f4reflex::Marker
+inline void Mark(int marker) { State& s = S(); if (s.context && s.frame && marker < 7 /* XELL_MARKER_COUNT: NVIDIA's out-of-band ones are not known to it */) s.mark(s.context, s.frame, marker); }   // the numbers are those of f4reflex::Marker
 inline void FrameStart() { State& s = S(); if (!s.context) return; ++s.frame; s.sleep(s.context, s.frame); Mark(0); }
 inline void Shutdown() { State& s = S(); if (s.context) { s.destroy(s.context); s.context = nullptr; s.frame = 0; } }
 }

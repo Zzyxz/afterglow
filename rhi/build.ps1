@@ -8,7 +8,7 @@
 # amd_fidelityfx_loader_dx12.dll and amd_fidelityfx_upscaler_dx12.dll (Kits\FidelityFX\signedbin, SDK 2.4) beside f4rhi.dll; for F4RHI_RTDENOISE=fsr amd_fidelityfx_denoiser_dx12.dll too.
 # -NoDlss: without NVIDIA's DLSS SDK (F4DLSS_OFF): no DLSS, Ray Reconstruction or frame generation, and nothing of NVIDIA's is needed to build.
 # Also what happens by itself when the default SDK folder is not there; a folder named with -Dlss that is not an SDK stops the build.
-param([string]$Dlss = 'C:\F4Toolchain\DLSS', [string]$Nvapi = 'C:\F4Toolchain\nvapi', [switch]$NoGgxTable, [switch]$Nrd, [string]$NrdSdk = 'C:\F4Toolchain\nrd', [string]$NrdLib = 'C:\F4Toolchain\nrd_build', [switch]$NoRr, [switch]$NoDlss, [string]$Fsr = 'C:\F4Toolchain\FidelityFX-SDK', [switch]$NoFsr)
+param([string]$Dlss = 'C:\F4Toolchain\DLSS', [string]$Nvapi = 'C:\F4Toolchain\nvapi', [string]$Xess = 'C:\F4Toolchain\xess', [switch]$NoGgxTable, [switch]$Nrd, [string]$NrdSdk = 'C:\F4Toolchain\nrd', [string]$NrdLib = 'C:\F4Toolchain\nrd_build', [switch]$NoRr, [switch]$NoDlss, [string]$Fsr = 'C:\F4Toolchain\FidelityFX-SDK', [switch]$NoFsr)
 $ErrorActionPreference = 'Stop'
 $ngx = (-not $NoDlss) -and (Test-Path (Join-Path $Dlss 'include\nvsdk_ngx.h'))
 if (-not $ngx -and -not $NoDlss -and $PSBoundParameters.ContainsKey('Dlss')) { throw "no DLSS SDK at $Dlss (include\nvsdk_ngx.h is not there); -NoDlss builds without it" }
@@ -17,6 +17,8 @@ $ffx = Join-Path $Fsr 'Kits\FidelityFX'; $fsrOn = (-not $NoFsr) -and (Test-Path 
 if (-not $fsrOn -and -not $NoFsr -and $PSBoundParameters.ContainsKey('Fsr')) { throw "no FSR SDK at $Fsr (Kits\FidelityFX\upscalers\include\ffx_upscale.h is not there); -NoFsr builds without it" }
 if (-not $fsrOn) { Write-Host 'FSR left out of this build (F4FSR_OFF)' }
 $fsrInc = if ($fsrOn) { ' /I"' + $ffx + '\api\include" /I"' + $ffx + '\upscalers\include" /I"' + $ffx + '\denoisers\include" /I"' + $ffx + '\framegeneration\include" /I"' + $ffx + '\framegeneration\fsr3\dx12"' } else { ' /DF4FSR_OFF' }
+# Intel's XeSS SDK (-Xess, its inc folder; 3.0.2): only its headers are used to build. To run, put libxess.dll beside f4rhi.dll. Without the SDK: F4XESS_OFF.
+$xessInc = if (Test-Path (Join-Path $Xess 'inc\xess\xess_d3d12.h')) { ' /I"' + $Xess + '\inc"' } else { Write-Host 'XeSS left out of this build (F4XESS_OFF)'; ' /DF4XESS_OFF' }
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 $vs = & $vswhere -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
@@ -83,6 +85,8 @@ if ($Nrd) {
 $dlssOut = Join-Path $out 'dlss'; New-Item -ItemType Directory -Force $dlssOut | Out-Null
 & $dxc.FullName -nologo -T cs_6_0 -E main -O3 -Vn kRrGuidesCs -Fh (Join-Path $dlssOut 'rr_guides_cs.h') (Join-Path $here 'dlss\rr_guides.hlsl') | Out-Null
 if ($LASTEXITCODE) { throw "dxc failed on dlss\rr_guides.hlsl ($LASTEXITCODE)" }
+& $dxc.FullName -nologo -T cs_6_0 -E main -O3 -Vn kXessConvertCs -Fh (Join-Path $out 'xess_convert_cs.h') (Join-Path $here 'xess\convert.hlsl') | Out-Null
+if ($LASTEXITCODE) { throw "dxc failed on xess\convert.hlsl ($LASTEXITCODE)" }
 & $dxc.FullName -nologo -T cs_6_0 -E main -O3 -Vn kFgHudCs -Fh (Join-Path $dlssOut 'fg_hud_cs.h') (Join-Path $here 'dlss\fg_hud.hlsl') | Out-Null
 if ($LASTEXITCODE) { throw "dxc failed on dlss\fg_hud.hlsl ($LASTEXITCODE)" }
 & $dxc.FullName -nologo -T cs_6_0 -E main -O3 -DMEASURE -Vn kNeutralSeeCs -Fh (Join-Path $dlssOut 'neutral_see_cs.h') (Join-Path $here 'mochi\neutral.hlsl') | Out-Null
@@ -112,7 +116,7 @@ if (-not $NoGgxTable -or -not (Test-Path (Join-Path $ggxTable 'ggx_table.h'))) {
 # Without the folder the DLL builds all the same and F4RHI_REFLEX logs that this build has no NvAPI.
 $nv = Test-Path (Join-Path $Nvapi 'nvapi.h'); $nvInc = if ($nv) { ' /DF4REFLEX_NVAPI /I"' + $Nvapi + '"' } else { '' }; $nvLib = if ($nv) { ' "' + $Nvapi + '\amd64\nvapi64.lib"' } else { Write-Host "NvAPI not found at $Nvapi`: F4RHI_REFLEX will report it unavailable"; '' }
 $ngxInc = if ($ngx) { ' /I"' + $Dlss + '\include"' } else { ' /DF4DLSS_OFF' }; $ngxLib = if ($ngx) { ' "' + $Dlss + '\lib\Windows_x86_64\x64\nvsdk_ngx_s.lib"' } else { '' }
-$dll = $vars + ' && cl /nologo /std:c++17 /O2 /MT /EHsc /bigobj /W4 /LD' + $nvInc + $nrdInc + $rrDef + $ngxInc + $fsrInc + ' /I"' + $ggxTable + '" /I"' + $rtOut + '" /I"' + $cullOut + '" /I"' + $dlssOut + '" "' + $here + '\f4rhi.cpp" "' + $here + '\dlss\f4rr.cpp" "' + $here + '\fsr\f4fsr.cpp" "' + $here + '\native\n11.cpp" "' + $here + '\lighting\ggx_hook.cpp" "' + $here + '\rt\rt_passes.cpp" "' + $here + '\rt\rt_nrd.cpp" "' + $here + '\rt\rt_reflect.cpp" "' + $here + '\rt\rt_restir_gi.cpp" "' + $here + '\rt\rt_cache.cpp" "' + $here + '\fg\f4fg.cpp" "' + $here + '\fg\f4reflex.cpp" "' + $here + '\cull\f4cull_core.cpp" /Fo"' + $out + '\\" /Fe"' + $out +
+$dll = $vars + ' && cl /nologo /std:c++17 /O2 /MT /EHsc /bigobj /W4 /LD' + $nvInc + $nrdInc + $rrDef + $ngxInc + $fsrInc + $xessInc + ' /I"' + $ggxTable + '" /I"' + $rtOut + '" /I"' + $cullOut + '" /I"' + $dlssOut + '" "' + $here + '\f4rhi.cpp" "' + $here + '\dlss\f4rr.cpp" "' + $here + '\fsr\f4fsr.cpp" "' + $here + '\xess\f4xess.cpp" "' + $here + '\native\n11.cpp" "' + $here + '\lighting\ggx_hook.cpp" "' + $here + '\rt\rt_passes.cpp" "' + $here + '\rt\rt_nrd.cpp" "' + $here + '\rt\rt_reflect.cpp" "' + $here + '\rt\rt_restir_gi.cpp" "' + $here + '\rt\rt_cache.cpp" "' + $here + '\fg\f4fg.cpp" "' + $here + '\fg\f4reflex.cpp" "' + $here + '\cull\f4cull_core.cpp" /Fo"' + $out + '\\" /Fe"' + $out +
        '\f4rhi.dll" /link /MAP:"' + $out + '\f4rhi.map" /DEBUG:NONE d3d11.lib d3d12.lib dxgi.lib user32.lib advapi32.lib d3dcompiler.lib' + $ngxLib + $nvLib + $nrdLink
 cmd /c $dll
 if ($LASTEXITCODE) { throw "build failed ($LASTEXITCODE)" }
