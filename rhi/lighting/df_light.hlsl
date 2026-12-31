@@ -233,7 +233,13 @@ PsOut main(float4 svPosition : SV_Position)
         s = 0.0;
 #endif
 #if DF_MODEL != 0
-        if (tuning.w > 0.0) HairLight(HairDirection(material.xyz, N), N, V, L, albedo.xyz, d3, s3);
+        if (tuning.w > 0.0)
+        {
+            HairLight(HairDirection(material.xyz, N), N, V, L, albedo.xyz, d3, s3);
+#if !defined(DF_SPECULAR)
+            s3 = 0.0;      // this light has no highlights (rt_lights.hlsl does the same)
+#endif
+        }
 #endif
     }
     else
