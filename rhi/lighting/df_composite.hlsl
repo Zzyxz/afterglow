@@ -370,7 +370,11 @@ float4 main(float4 svPosition : SV_Position
     float3 lit = tScene.SampleLevel(s10, uv, 0).xyz;
 #if defined(DC_SSS)
 #if DF_MODEL != 0 && defined(DC_ALBEDO)
-    if (IsMaterial(material.w, 5.0)) lit = added + (tuning[0].z > 0.0 ? SkinSpread(uv, lit, albedo.xyz, firstPerson) : SkinBlur(uv, lit, firstPerson));
+    [branch] if (IsMaterial(material.w, 5.0))
+    {
+        [branch] if (tuning[0].z > 0.0) lit = added + SkinSpread(uv, lit, albedo.xyz, firstPerson);      // (a ?: would run both)
+        else lit = added + SkinBlur(uv, lit, firstPerson);
+    }
 #else
     if (IsMaterial(material.w, 5.0)) lit = added + SkinBlur(uv, lit, firstPerson);
 #endif
