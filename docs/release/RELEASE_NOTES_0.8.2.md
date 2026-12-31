@@ -49,6 +49,10 @@
 
 (All times: Radeon RX 7900 XTX, 2560 x 1440, FSR Quality.)
 
+### Known
+
+- **The game can crash while it is closing** if somebody near you has just been speaking. It happens after you quit, so nothing is lost. 0.8.1 does the same; it is on the list for the next version.
+
 ### Thanks
 
 Zzyxz for the Pip-Boy fix, and the player who sent the crash report. Several changes follow **[Fallout4-RT 1.4.4](https://github.com/theSchizz92/Fallout4-RT)** by theSchizz92 and its contributors warny and StarMrGamer, and the faster way out of buildings comes from iowispy's pull request 35 there. The XeSS part follows Fallout4-RT too.
