@@ -798,6 +798,17 @@ static const char kDepthViewShader[] =
 // With the engine's dynamic resolution in use the scene fills only the top-left ratio x size of each target (read from the
 // render-target manager every frame in F4RHI_Frame): the traced passes cover, and unproject within, that rectangle.
 static float g_renderRatio[2] = { 1, 1 };
+static bool OwnScale();   // dlss/menu_scale.inl
+// Another mod's upscaler (F4RHI_DLSS=0) sets the game's render scale when the world begins and takes it back before the present, where F4RHI_Frame reads it: the traced passes then took the
+// whole target for the rendered part, and shadows and bounced light lay beside their objects. So it is read once more where the light on the world begins, and kept until the next time.
+static void TheirRatio(const void* renderTargetManager)
+{
+    if (!renderTargetManager || OwnScale()) return;
+    const float* f = reinterpret_cast<const float*>(static_cast<const char*>(renderTargetManager) + VER(0xf88, 0xfb8)); const bool on = static_cast<const char*>(renderTargetManager)[VER(0xfa7, 0xfe4)] != 0;
+    const bool ok = on && f[0] > 0.3f && f[0] <= 1 && f[1] > 0.3f && f[1] <= 1; const float x = ok ? f[0] : 1, y = ok ? f[1] : 1;
+    static int said = 0; if ((x != g_renderRatio[0] || y != g_renderRatio[1]) && said++ < 8) Log("render scale: another mod's: the world is drawn at %.3f x %.3f of the output (it was %.3f x %.3f)", x, y, g_renderRatio[0], g_renderRatio[1]);
+    g_renderRatio[0] = x; g_renderRatio[1] = y;
+}
 static UINT RenderW() { return (UINT)floorf(dv.width * g_renderRatio[0]); }
 static UINT RenderH() { return (UINT)floorf(dv.height * g_renderRatio[1]); }
 static HRESULT ShareAs(const D3D11_TEXTURE2D_DESC& d, ComPtr<ID3D11Texture2D>& t11, ComPtr<ID3D12Resource>& t12)
@@ -4380,7 +4391,7 @@ __declspec(dllexport) void __stdcall F4RHI_Frame(void* rendererData, void* rende
         if (GetEnvironmentVariableA("F4RHI_VIEW", v, sizeof v) && v[0] >= '1' && v[0] <= '9') { on = v[0] - '0'; Log("view: %d from F4RHI_VIEW", on); }
     }
     if (!said) { said = true; Log("F4RHI_Frame: called by the game (renderer data %p, target manager %p)", rendererData, renderTargetManager); }
-    if (renderTargetManager) { const float* r = reinterpret_cast<const float*>(static_cast<const char*>(renderTargetManager) + VER(0xf88, 0xfb8));
+    if (renderTargetManager && OwnScale()) { const float* r = reinterpret_cast<const float*>(static_cast<const char*>(renderTargetManager) + VER(0xf88, 0xfb8));
         bool ok = r[0] > 0.3f && r[0] <= 1 && r[1] > 0.3f && r[1] <= 1; g_renderRatio[0] = ok ? r[0] : 1; g_renderRatio[1] = ok ? r[1] : 1; }
     TestSettings(false);
     if (g.mode == 3 && N11_GpuProf()) {   // [gpu4k] F4RHI_GPUPROF: a new frame starts in stage "world"; now and then the game's targets are named again (they are made anew on a resize)
@@ -5007,14 +5018,21 @@ static void VramTick()   // once a frame
     const int ceiling = N11_VideoCeilingMb(v.Budget / 1048576.0), was = g_vramBrake, margin = ceiling / 8 > 1024 ? ceiling / 8 : 1024, first = ceiling - margin, second = ceiling - margin * 5 / 8;
     if (!g_vramCeilingMb) Log("video memory: ceiling %d MB for everything (F4RHI_VRAM_MB; Windows gives this program %.0f MB); the texture brake's marks: %d and %d MB", ceiling, v.Budget / 1048576.0, first, second);
     g_vramCeilingMb = ceiling;
-    unsigned long long pool[3]; N11_VideoMemory(v.CurrentUsage, (unsigned long long)(ceiling - 192) << 20, v.CurrentUsage > (UINT64)first << 20, pool);
+    // The other limit: what Windows can still promise (RAM and page file together). It counts video memory as well, and past it the game dies without a word (0.8.1, a player's log: 982 MB left, 29.7 GB held).
+    // Under F4RHI_COMMIT_MB (2560) the brake comes on, under 6/10 of it wholly, and distances may go lower; it lets go 1 GB above.
+    static const int mark = [] { char e[16]; const int m = GetEnvironmentVariableA("F4RHI_COMMIT_MB", e, sizeof e) ? atoi(e) : 2560; return m < 0 ? 0 : m; }();
+    MEMORYSTATUSEX ms = {}; ms.dwLength = sizeof ms; const int left = mark && GlobalMemoryStatusEx(&ms) ? (int)(ms.ullAvailPageFile >> 20) : 1 << 30;
+    const bool scarce = left < mark, bare = left < mark * 6 / 10; const float lowest = bare ? 0.25f : 0.4f;
+    { static double toldAt = -1e9; static int told = 0; if (scarce && told < 6 && NowMs() - toldAt > 30000) { toldAt = NowMs(); ++told;
+        Log("memory: SHORT: Windows can give this PC's programs only %d MB more (RAM and page file together: %llu MB, of it RAM %llu MB); the game holds textures back. If it crashes: let Windows manage the page file, or make it larger, close other programs, use smaller texture mods", left, ms.ullTotalPageFile >> 20, ms.ullTotalPhys >> 20); } }
+    unsigned long long pool[3]; N11_VideoMemory(v.CurrentUsage, (unsigned long long)(ceiling - 192) << 20, scarce || v.CurrentUsage > (UINT64)first << 20, pool);
     const UINT64 empty = pool[0] > pool[1] ? pool[0] - pool[1] : 0; const int used = (int)((v.CurrentUsage > empty ? v.CurrentUsage - empty : 0) >> 20);
     // The distances come down by steps of 15 % a second while past the first mark (never under 0.4), and go up again by 10 % every
     // four seconds once 1 GB below it: one large step let 900 MB go at once, came back, and went four times a second.
     static double stepAt = 0; const double now = NowMs(); static double hardUntil = 0;
-    if (used > second) hardUntil = now + 2000;
-    if (used > first && now - stepAt > 1000 && g_texRangeBrake > 0.4f) { g_texRangeBrake = g_texRangeBrake * 0.85f < 0.4f ? 0.4f : g_texRangeBrake * 0.85f; stepAt = now; }
-    else if (used < first - 1024 && now - stepAt > 4000 && g_texRangeBrake < 1) { g_texRangeBrake = g_texRangeBrake * 1.1f > 0.98f ? 1.0f : g_texRangeBrake * 1.1f; stepAt = now; }
+    if (used > second || bare) hardUntil = now + 2000;
+    if ((used > first || scarce) && now - stepAt > 1000 && g_texRangeBrake > lowest) { g_texRangeBrake = g_texRangeBrake * 0.85f < lowest ? lowest : g_texRangeBrake * 0.85f; stepAt = now; }
+    else if (used < first - 1024 && left > mark + 1024 && now - stepAt > 4000 && g_texRangeBrake < 1) { g_texRangeBrake = g_texRangeBrake * 1.1f > 0.98f ? 1.0f : g_texRangeBrake * 1.1f; stepAt = now; }
     g_vramBrake = now < hardUntil ? 2 : g_texRangeBrake < 1 ? 1 : 0;
     char* const exe = reinterpret_cast<char*>(GetModuleHandleA(nullptr)); static float speed = -1;
     __try {
@@ -5098,6 +5116,7 @@ static void FwdSet(const RayViewArgs& ray)
 static void CloudsShadow(const ApplyTargets& t, const RayViewArgs& ray);
 __declspec(dllexport) int __cdecl F4RHI_SunShadows(int stage, void* rendererData, void* renderTargetManager, int secondTarget)
 {
+    if (stage == 0) TheirRatio(renderTargetManager);
     if (!g_sunShadows.load(std::memory_order_relaxed) || !Bridged() || dv.failed) return 0;
     if (scene.tried && !scene.ok) return 0;   // no ray tracing on this card (RayViewReady failed for good): the game draws the sun with its own shadows. Stage 0 used to answer 1 all the same, and the sun then had no shadows at all.
     // Stage 2 (docs/port/main_thread_cost.md 9.2), asked with both pointers null before stage 0: what of the sun's cascade
