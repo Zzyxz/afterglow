@@ -75,7 +75,8 @@ For the RDNA3 fork select `NR_GPU=rdna3` throughout, including shader generation
   its own bar and Esc to skip. With nothing cached 21 to 43 s in all; from the second start about a second. Switched on in
   play, or with another window size, it is made in the background and frames pass through until then.
 - Known: where new sky comes into the picture during a turn, a very faint weave shows for a moment.
-- Not tried: frame generation together with Mochi, Community Shaders together with Mochi, close-ups of faces, HDR (bypassed).
+- With frame generation (2x, Sanctuary): 15.4 ms a rendered frame against 10.6 without Mochi, no failed present.
+- Not tried: Community Shaders together with Mochi, close-ups of faces, HDR (bypassed).
 
 ## Controls and validation
 
