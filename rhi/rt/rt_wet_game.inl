@@ -13,6 +13,16 @@ static ID3D11ShaderResourceView* WetMirror() { return WetRan() ? rfg.outSrv.Get(
 static ID3D12Resource* WetMotion() { return WetRan() && rfg.pass.settings.motion ? rfg.pass.Motion() : nullptr; }
 static rtp::Reflections& WetPass() { return rfg.pass; }
 static float WetFilmNow() { return rfg.film; } static float WetRainNow() { return rfg.rain; }
+// The game's own wet look (bEnableWetnessMaterials:Display) puts one gloss on everything, under a roof as in the street: it knows no shelter. While this pass runs, that switch is held off,
+// so that what the rain does not reach keeps its dry material, and the rays decide for the rest (WetAt). Rain, ripples and the weather stay the game's. F4RHI_WETGROUND_VANILLA=1: left alone.
+static void WetHoldTick()
+{
+    static const bool leave = EnvIs("F4RHI_WETGROUND_VANILLA", "1"); static bool held = false; if (leave) return;
+    const bool want = rfg.on > 0 && !rfg.failed && rfg.ranAt && g_presentIndex + 1 - rfg.ranAt < 30; if (want == held) return;
+    __try { bool* own = reinterpret_cast<bool*>(reinterpret_cast<char*>(GetModuleHandleA(nullptr)) + RVA(0x38c79a8)); if (want && !*own) return;   // (switched off by the player: nothing to hold)
+        *own = !want; held = want; } __except (EXCEPTION_EXECUTE_HANDLER) { return; }
+    static int said = 0; if (said++ < 4) Log("wet ground: the game's own wet look %s", want ? "held off: rays decide what the rain reaches" : "given back");
+}
 // How wet the land is by now. Dry when a game is loaded: the film comes in a minute of rain, the puddles after it in about four, and when it stops they shrink away within five.
 // Minutes are the game's own running time (a pause stands still); time slept or waited away counts at the game's usual twenty to one, indoors too.
 static void WetClock()

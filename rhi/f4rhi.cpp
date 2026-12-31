@@ -4338,12 +4338,13 @@ namespace hitchrep { size_t ScenePending() { return scenejobs::g_waiting + (scen
 }
 
 
+static void WetHoldTick();   // rt/rt_wet_game.inl
 static void DlssHdrPresent();   // dlss/dlss_hdr.inl (F4RHI_DLSS_HDR): the switch again, and nothing left standing in for the game's targets
 static void PostScalePresent();   // dlss/menu_scale.inl (F4RHI_POSTSCALE, F4RHI_PIPBOYSCALE): a bracket that was left open
 __declspec(dllexport) void __stdcall F4RHI_Frame(void* rendererData, void* renderTargetManager, void* mainContext)
 {
     joblog::FrameMark jobFrame; hitchrep::Frame(); hitch::Scope hsFrame(hitch::kDllOther);   // hitch: the frame's line, then this function's own time
-    scenejobs::FeedArm(); loadhold::Frame(); gameload::Frame(); FogTick(); ColourTick(); metal::Tick(); VramTick(); TexRangeTick(); fargrass::Tick(); fovopt::Tick(); bumps::Tick(); stuck::Tick(); campath::Tick(); if (!GameNew()) classic::Frame();   // hitch
+    scenejobs::FeedArm(); loadhold::Frame(); gameload::Frame(); FogTick(); ColourTick(); metal::Tick(); VramTick(); TexRangeTick(); fargrass::Tick(); fovopt::Tick(); WetHoldTick(); bumps::Tick(); stuck::Tick(); campath::Tick(); if (!GameNew()) classic::Frame();   // hitch
     { static bool profAsked = false; if (!profAsked && OnMainThread()) { profAsked = true; if (EnvIs("F4RHI_PROFILE", "1")) prof::Start(); } }
     { static bool stacksAsked = false; if (!stacksAsked) { stacksAsked = true; char t[16]; if (GetEnvironmentVariableA("F4RHI_STACKS", t, sizeof t) && atoi(t) > 0) prof::StartStacks(atoi(t)); } }
     static int on = 0; static bool wasDown = false, said = false, envRead = false;

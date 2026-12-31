@@ -25,10 +25,17 @@ float WetAt(GbufView v, uint2 px, out float3 pos, out float dist, out float3 n)
 {
     n = float3(0, 0, 1); if (!GbufSurface(v, px, pos, dist) || dist > r_maxDist) return 0;
     const float4 m = t_material.Load(int3(px, 0)); if (abs(m.w * 255 - 1) < 0.25) return 0;
-    const float3 nb = GbufNormal(px); if (nb.z < 0.45) return 0;
+    const float3 nb = GbufNormal(px); if (nb.z < -0.15) return 0;
     float own = 0; if (g_wetGame > 0 && nb.z > 0.9 && t_envmap.Load(int3(px, 0)).y > 0.5 / 255 && !(MetalMark(t_albedoMark.Load(int3(px, 0)).a) >= 0)) own = smoothstep(0.55, 0.75, m.x) * smoothstep(0.1, 0.3, m.y);
     if (g_wetFilm <= 0.01 && own <= 0) return 0;
-    const float3 gn = WetPlane(v, px, pos); const float flat_ = smoothstep(0.80, 0.93, gn.z); if (flat_ <= 0) return 0;
+    const float3 gn = WetPlane(v, px, pos); const float flat_ = nb.z < 0.45 ? 0 : smoothstep(0.80, 0.93, gn.z);
+    if (flat_ <= 0) {   // roofs, walls, cars, people: a thin film where the rain reaches them. What the plane and the material's normal do not agree on is grass and leaves
+        if (g_wetFilm <= 0.01) return 0; const float3 side = dot(gn, nb) < 0 ? -gn : gn; const float solid = smoothstep(0.72, 0.9, dot(side, nb)); if (solid <= 0) return 0;
+        const float2 q = pos.xy + r_rippleAt; const float n4 = WaterNoise(float2(q.x + q.y, (q.x - q.y) * 0.3 + pos.z * 0.2) / 53);   // it runs down a wall in broad streaks
+        const float thin = g_wetFilm * solid * lerp(0.22, 0.75, smoothstep(0, 0.75, nb.z)) * (0.6 + 0.4 * n4); if (thin < 0.04) return 0;
+        const float3 up = normalize(float3(0.22 * side.xy, 1)); if (Luma(Visibility(pos + nb * 8 + side * 4, up, 0, 9000)) < 0.5) return 0;
+        const float away = saturate((r_maxDist - dist) / (0.25 * r_maxDist)); n = nb; return 0.5 * saturate(thin) * away;
+    }
     const float2 w = pos.xy + r_rippleAt; const float n1 = WaterNoise(w / 430), n2 = WaterNoise(w / 137 + 17), n3 = WaterNoise(w / 41 + 5);
     float film = g_wetFilm * flat_ * (0.72 + 0.28 * n2), pool = 0;
     if (g_wetPools > 0.002) {
@@ -39,7 +46,7 @@ float WetAt(GbufView v, uint2 px, out float3 pos, out float dist, out float3 n)
         const float3 up = normalize(float3(0.10 * (n3 - 0.5), 0.10 * (n2 - 0.5), 1)); const float3 from = pos + float3(40 * (n3 - 0.5), 40 * (n2 - 0.5), 170);
         if (Luma(Visibility(from, up, 0, 9000)) < 0.5) film = pool = 0;
     }
-    if (max(film, pool) > 0.01 && !GroundLike(pos)) { film *= 0.4; pool = 0; }   // the top of a car, a sandbag, somebody lying there: damp, no puddle on it
+    if (max(film, pool) > 0.01 && !GroundLike(pos)) { film *= 0.7; pool = 0; }   // the top of a car, a sandbag, somebody lying there: damp, no puddle on it
     pool = max(pool, own); film = max(film, own); const float fade = saturate((r_maxDist - dist) / (0.25 * r_maxDist)), s = lerp(0.5 * saturate(film), 1, pool) * fade; if (s < 0.02) return 0;
     n = normalize(lerp(nb, float3(0, 0, 1), lerp(0.6 * film * smoothstep(0.93, 0.98, gn.z), 1, saturate(2 * pool)))); return s;
 }

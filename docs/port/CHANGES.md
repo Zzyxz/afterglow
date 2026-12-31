@@ -829,6 +829,15 @@ Two reports (RX 9070 XT, RTX 3060) and one of "120 in menus, 60 in the game". Th
 
 New in the log, every 600 frames: the card's whole frame (`rhi/native/n11_frametime.h`) and its idle time, and the time inside the system's Present.
 
+### Dry under a roof (0.8.0)
+
+The game's own wet look (`bEnableWetnessMaterials:Display`, one level for the whole world at ShadowSceneNode +0x2f8) knows no shelter. While `F4RHI_WETGROUND`
+runs, that switch is held off in memory, so what the rain does not reach keeps its dry material; it is given back when the pass stops (option off, indoors).
+The rays that asked the ground for open sky now ask roofs, walls, cars, trunks and people as well (`WetAt`): a thin film, less of it on steep faces, none
+where the surface's plane and its material's normal disagree (grass, leaves). Beyond 9000 units nothing is wet. `F4RHI_WETGROUND_VANILLA=1` leaves the game's look on.
+Measured (RX 7900 XTX, 1440p, Quality, rain): the wet ground trace up to 0.25 ms more, the frame time the same (17.1 ms). Tested on 1.10.163 and 1.11.240.
+A roof of clear glass counts as open sky.
+
 ### Wet streets, puddles, the sky in water, rainbows (0.6.0)
 
 `F4RHI_WETGROUND` (1 in play; `rhi/rt/rt_wet.hlsli`, `rhi/rt/rt_wet_game.inl`): a second run of the reflections' passes for ground under the
