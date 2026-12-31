@@ -526,6 +526,9 @@ float3 ShadeHitStill(float3 at, RtHit ht)
     if (g_flags & RT_FLAG_SUN) { float nl = dot(ht.normal, g_toSun); if (nl > 0) light += g_sunColor * nl * Visibility(from, g_toSun, 0, g_shadowRayLength); }
     return ht.emissive + ht.albedo * light;
 }
+// How far along the ray level water must lie in front of the scene: 0.005 units straight up. Water level with a surface (a film of algae) was water in one
+// frame and not in the next, by the rounding of the depth.
+float WaterLead(float3 n, float den) { return all(n.xy == 0) ? 0.005 / max(-den, 1e-4) : 0; }
 [numthreads(8, 8, 1)]
 void water(uint3 id : SV_DispatchThreadID)
 {
@@ -552,7 +555,7 @@ void water(uint3 id : SV_DispatchThreadID)
             // plane is met with that pixel's own ray before the two are compared (as WaterAt does for every pixel).
             float3 dc = GbufViewDir(v, px + 0.5); float denc = dot(n, dc), front = denc < -1e-4 ? dot(n, dir * best) / denc : best;
             // seen from above (n.z: the scene's up; a waterfall's sheet and the surface seen from below are left alone), in front of the scene
-            if (!GbufIsFirstPerson(rawD) && front < dist && n.z > 0.5 && dot(n, dir) < -0.01) {
+            if (!GbufIsFirstPerson(rawD) && front + WaterLead(n, denc) < dist && n.z > 0.5 && dot(n, dir) < -0.01) {
                 g_rtBody = RT_BODY_ALL;
                 float3 pos = o + dir * best, rd = reflect(dir, n), from = pos + n * Bias(best);
                 RtHit ht; float3 c = 0; float met = 0;   // met: how far the ray went (0: it brought nothing)
@@ -614,7 +617,7 @@ bool WaterAt(GbufView v, uint2 px, out float4 o)
         int2 k = int2(m & 1, m >> 1), q = int2(floor(u)) + k; if (any(q < 0) || any(q >= size)) continue;
         float4 g = t_waterGeo.Load(int3(q, 0)); if (g.z <= 0) continue;
         float3 gn = OctDec(g.xy); float den = dot(gn, dir); if (den > -0.01) continue;
-        float gt = dot(gn, GbufViewDir(v, WaterCentre(v, q)) * g.z) / den; if (gt <= 0 || gt >= dist) continue;   // that water's plane at this pixel: behind the scene here
+        float gt = dot(gn, GbufViewDir(v, WaterCentre(v, q)) * g.z) / den; if (gt <= 0 || gt + WaterLead(gn, den) >= dist) continue;   // that water's plane at this pixel: behind the scene here
         float2 f = u - floor(u); float w = (k.x ? f.x : 1 - f.x) * (k.y ? f.y : 1 - f.y) + 0.01;
         n += gn * w; t += gt * w; under += (abs(g.w) - 1) * w; sun += (g.w > 0) * w; wAll += w;
     }
