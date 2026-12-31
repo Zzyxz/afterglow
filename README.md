@@ -136,9 +136,10 @@ come from these 4K runs.</sub>
 
 ## Features
 
-**Version 0.6.0** adds wet streets, volumetric clouds, ground fog, rainbows, first-person shadows, HDR10 and NVIDIA Reflex.
 **Version 0.8.0** adds path tracing and DLSS 5 neural rendering on AMD cards, both experimental, and a new settings window.
-This release also addresses endless loading on 1.11.240 and very low frame rates with frame generation.
+
+**Version 0.6.0** adds wet streets, volumetric clouds, ground fog, rainbows, first-person shadows, HDR10 and NVIDIA Reflex.
+That release also addressed endless loading on 1.11.240 and very low frame rates with frame generation.
 Both fixes still need confirmation from affected players. If either problem persists, [save your log](#troubleshooting) before restarting.
 
 | Area | What it does |
