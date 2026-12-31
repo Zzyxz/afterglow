@@ -69,20 +69,6 @@ static float Number(const char* key, float fallback, float lo, float hi)
     return end != value && !*end && v >= lo && v <= hi ? float(v) : fallback;
 }
 
-// The network's own settings, by the window's rows.
-static void Style(Frame& f)
-{
-    f.style = unsigned(Number("F4RHI_MOCHI_STYLE", 0, 0, 2)); f.passes = unsigned(Number("F4RHI_MOCHI_PASSES", 1, 1, 3));
-    f.enlarge = unsigned(Number("F4RHI_MOCHI_ENLARGE", 1, 0, 3)); f.view = unsigned(Number("F4RHI_MOCHI_VIEW", 0, 0, 3));
-    f.mask = unsigned(Number("F4RHI_MOCHI_MASK", 1, 0, 1));
-    f.structure = Number("F4RHI_MOCHI_STRUCTURE", 1, 0, 2); f.tone = Number("F4RHI_MOCHI_TONE", 1, 0, 2);
-    f.skinStructure = Number("F4RHI_MOCHI_SKINSHAPE", -1, -1, 2);
-    f.detail = Number("F4RHI_MOCHI_DETAIL", 1, 0, 2); f.colour = Number("F4RHI_MOCHI_COLOUR", 1, 0, 2);
-    f.limit = Number("F4RHI_MOCHI_LIMIT", 2, 1, 8); f.history = Number("F4RHI_MOCHI_HISTORY", 100, 0, 100) * 0.01f;
-    f.skinDetail = Number("F4RHI_MOCHI_SKIN_DETAIL", 0, 0, 1); f.skinColour = Number("F4RHI_MOCHI_SKIN_COLOUR", 0, 0, 1);
-    f.worldDetail = Number("F4RHI_MOCHI_WORLD_DETAIL", 1, 0, 1); f.worldColour = Number("F4RHI_MOCHI_WORLD_COLOUR", 1, 0, 1);
-}
-
 static float Percent(const char* key, float fallback, float minimum)
 {
     char value[f4opt::VALUE] = {};
@@ -91,6 +77,24 @@ static float Percent(const char* key, float fallback, float minimum)
     char* end;
     const double v = strtod(value, &end);
     return end != value && !*end && v >= minimum && v <= 100 ? float(v * 0.01) : fallback;
+}
+
+// The size the network works at: "Full size after upscaling" is the whole picture in one pass.
+static bool Full() { return EnvIs("F4RHI_MOCHI_FULL", "1"); }
+static float Scale() { return Full() ? 1.0f : Percent("F4RHI_MOCHI_SCALE", 0.5f, 25); }
+
+// The network's own settings, by the window's rows.
+static void Style(Frame& f)
+{
+    f.style = unsigned(Number("F4RHI_MOCHI_STYLE", 0, 0, 2)); f.passes = Full() ? 1 : unsigned(Number("F4RHI_MOCHI_PASSES", 1, 1, 3));
+    f.enlarge = unsigned(Number("F4RHI_MOCHI_ENLARGE", 1, 0, 3)); f.view = unsigned(Number("F4RHI_MOCHI_VIEW", 0, 0, 3));
+    f.mask = unsigned(Number("F4RHI_MOCHI_MASK", 1, 0, 1));
+    f.structure = Number("F4RHI_MOCHI_STRUCTURE", 1, 0, 2); f.tone = Number("F4RHI_MOCHI_TONE", 1, 0, 2);
+    f.skinStructure = Number("F4RHI_MOCHI_SKINSHAPE", -1, -1, 2);
+    f.detail = Number("F4RHI_MOCHI_DETAIL", 1, 0, 2); f.colour = Number("F4RHI_MOCHI_COLOUR", 1, 0, 2);
+    f.limit = Number("F4RHI_MOCHI_LIMIT", 2, 1, 8); f.history = Number("F4RHI_MOCHI_HISTORY", 100, 0, 100) * 0.01f;
+    f.skinDetail = Number("F4RHI_MOCHI_SKIN_DETAIL", 0, 0, 1); f.skinColour = Number("F4RHI_MOCHI_SKIN_COLOUR", 0, 0, 1);
+    f.worldDetail = Number("F4RHI_MOCHI_WORLD_DETAIL", 1, 0, 1); f.worldColour = Number("F4RHI_MOCHI_WORLD_COLOUR", 1, 0, 1);
 }
 
 // This runs on the same thread and queue as FsrNative. The only image the companion may write
@@ -107,19 +111,29 @@ static void Record(const f4dlss::Inputs& in, D3D12_RESOURCE_STATES read, UINT64 
         float strength = 0, scale = 0;
         bool skin = false, history = false, stopped = false;
         int reported = -2;
+        double before = 0; int slow = 0; float heavy = 0, load = 0;   // the cut-off
     } s;
     askedAt = g_presentIndex + 1;
     if (s.stopped) { if (s.fn || EnvIs("F4RHI_MOCHI", "1")) return; s.stopped = false; s.reported = -2; told = nullptr; }   // (files that were missing are looked for again once it has been switched off)
     const bool continuity = s.history && g_presentIndex == s.last + 1;
     s.history = false;
-    if (!EnvIs("F4RHI_MOCHI", "1")) return;
+    if (!EnvIs("F4RHI_MOCHI", "1")) { s.heavy = 0; s.slow = 0; return; }
     if (in.hdr || HdrOutOn() || in.mvJittered || !in.renderW || !in.renderH) {
         if (s.reported != -3) Log("Mochi: requires an SDR frame and unjittered motion, keeping FSR");
         told = "It works on a normal (SDR) picture only: HDR output is on."; s.reported = -3; return;
     }
     const float strength = Percent("F4RHI_MOCHI_STRENGTH", 0.5f, 0);
     if (!strength) return;
-    const float scale = Percent("F4RHI_MOCHI_SCALE", 0.5f, 25);
+    const float scale = Scale();
+    // The cut-off: a card that is busy with one frame for a fifth of a second freezes the whole desktop with it. Four such
+    // frames in a row with the network at work, and it rests until its size or passes are changed or it is switched off and on.
+    const float load = scale * scale * (Full() ? 1 : Number("F4RHI_MOCHI_PASSES", 1, 1, 3)); const double now = NowMs(); static const float limit = Number("F4RHI_MOCHI_CUT", 200, 5, 10000);   // milliseconds
+    if (s.heavy > 0) { if (load == s.heavy) return; s.heavy = 0; }
+    s.slow = continuity && now - s.before > limit && load == s.load ? s.slow + 1 : 0; if (s.slow) Log("Mochi: a slow frame, %.0f ms (%d in a row)", now - s.before, s.slow); s.before = now; s.load = load;
+    if (s.slow >= 4) {
+        s.slow = 0; s.heavy = load; s.reported = -2; told = "Too heavy for this card: switched off by itself. Choose a lower Network resolution or fewer Passes.";
+        Log("Mochi: cut off: four frames in a row took over %.0f ms at %.0f %% and %.1f times the work of one full pass", limit, scale * 100, load); return;
+    }
     const bool skin = EnvIs("F4RHI_MOCHI_SKIN", "1");
     ID3D12Device* device = g.device12.Get();
     if (!s.fn) {
@@ -224,7 +238,7 @@ static int Prepare(UINT w, UINT h, int skip, long* done, long* total)
     if (FAILED(alloc->Reset()) || FAILED(list->Reset(alloc.Get(), nullptr))) return end("no command list");
     const auto turn = [&](D3D12_RESOURCE_STATES a, D3D12_RESOURCE_STATES b) { D3D12_RESOURCE_BARRIER t = {}; t.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION; t.Transition = { opened.scratch.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, a, b }; list->ResourceBarrier(1, &t); };
     Frame f = { sizeof(Frame), opened.route, device, list.Get(), opened.scratch.Get(), motion.Get(), depth.Get(), unsigned(read), 0, 0, 64, 64, 1, 1,
-                unsigned(EnvIs("F4RHI_MOCHI_SKIN", "1")), 1.0f / 64, 1.0f / 64, Percent("F4RHI_MOCHI_SCALE", 0.5f, 25), 0.5f };
+                unsigned(EnvIs("F4RHI_MOCHI_SKIN", "1")), 1.0f / 64, 1.0f / 64, Scale(), 0.5f };
     Style(f); f.passes = 1; char why[256] = {}; turn(D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     const int result = opened.fn(&f, why, sizeof why); why[sizeof why - 1] = 0;
     turn(D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST); if (FAILED(list->Close())) return end("the list did not close");

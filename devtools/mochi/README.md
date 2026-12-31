@@ -76,6 +76,10 @@ For the RDNA3 fork select `NR_GPU=rdna3` throughout, including shader generation
   play, or with another window size, it is made in the background and frames pass through until then.
 - Known: where new sky comes into the picture during a turn, a very faint weave shows for a moment.
 - With frame generation (2x, Sanctuary): 15.4 ms a rendered frame against 10.6 without Mochi, no failed present.
+- "Full size after upscaling" (F4RHI_MOCHI_FULL): the network at 2560 x 1440, one pass: 23.7 ms a frame in Sanctuary on 1.10.163, 26.1 on 1.11.240 (about 14.3 GB of
+  video memory in use on the card). `whole_networks.py` is needed for it: without it, going from 60 % to full size ran 312 ms a frame for good (1.11.240).
+- The cut-off: four frames in a row over 200 ms with the network at work (F4RHI_MOCHI_CUT sets the limit) and it rests until its size or passes change or it is
+  switched off and on. Seen at work at 60 and at 200 ms.
 - Not tried: Community Shaders together with Mochi, close-ups of faces, HDR (bypassed).
 
 ## Controls and validation

@@ -6,6 +6,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); tree=$(realpath "$1"); model=$(realpath "$2"); mkdir -p "$3"; out=$(realpath "$3")/proton-rdna3; data=$out/dlssnr-amd
 export NR_GPU=rdna3 NR_ARCH=x86_64 NR_INT4=0; cd "$tree"; o=$tree/artifacts/afterglow; mkdir -p "$o" "$data/shaders/runtime" "$data/shaders/temporal"
 source linux/build/arch/rdna3.sh
+python3 -I "$here/whole_networks.py" linux/src/pe/nr_pe_session.cpp
 ( python3 linux/build/build_network.py "$NR_GPU_ARCH" --out "$NR_PRODUCT_SPV" > "$o/network.log" 2>&1
   cp "$NR_PRODUCT_SPV"/g_*.spv "$data/shaders/"; for f in accumulation.txt swin-bias-storage.txt coherent-act.txt shader-constants.txt; do cp "$NR_PRODUCT_SPV/$f" "$data/shaders/"; done
   cp "$NR_PRODUCT_SPV"/runtime/* "$data/shaders/runtime/"; cp "$NR_PRODUCT_SPV"/temporal/* "$data/shaders/temporal/"
