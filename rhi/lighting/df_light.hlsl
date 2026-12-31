@@ -48,7 +48,7 @@
 #endif
 #if DF_MODEL != 0 && (defined(DF_SUN) || defined(DF_POINT))
 #include "skin_hair.hlsli"
-cbuffer Tuning : register(b11) { float4 tuning; }   // z, w: F4RHI_SKIN, F4RHI_HAIR (0: the game's skin and hair)
+cbuffer Tuning : register(b11) { float4 tuning : packoffset(c0); float metalMarks : packoffset(c2.z); }   // z, w: F4RHI_SKIN, F4RHI_HAIR (0: the game's skin and hair); metalMarks 1: materials carry marks
 #endif
 #define DF_FAR_NEAR 7000.0
 #define DF_FAR_FAR 11000.0
@@ -233,7 +233,13 @@ PsOut main(float4 svPosition : SV_Position)
         s = 0.0;
 #endif
 #if DF_MODEL != 0
-        if (tuning.w > 0.0) HairLight(HairDirection(material.xyz, N), N, V, L, albedo.xyz, d3, s3);
+        if (tuning.w > 0.0)
+        {
+            HairLight(HairDirection(material.xyz, N), N, V, L, albedo.xyz, d3, s3);
+#if !defined(DF_SPECULAR)
+            s3 = 0.0;      // this light has no highlights (rt_lights.hlsl does the same)
+#endif
+        }
 #endif
     }
     else
@@ -288,7 +294,7 @@ PsOut main(float4 svPosition : SV_Position)
     float k = hair ? 0.0 : material.z * 100.0;
     float behind = albedo.w;
 #if DF_MODEL != 0
-    if (MetalMark(behind) >= 0.0) behind = 0.0;      // a mark (metal.hlsli), not light from behind
+    if (metalMarks > 0.0 && MetalMark(behind) >= 0.0) behind = 0.0;      // a mark (metal.hlsli), not light from behind
 #endif
     diffuseSum += C * (albedo.xyz * behind) * saturate(-NL);
     diffuseSum += C * max(saturate((k + NL) / (k + 1.0)) - nl, 0.0) * albedo.xyz;

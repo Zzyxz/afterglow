@@ -53,7 +53,7 @@
 #include "metal.hlsli"
 #include "skin_hair.hlsli"
 #if DF_MODEL != 0
-cbuffer Tuning : register(b11) { float4 tuning[3]; }   // the module's own (N11_SetTuning): [1] metal.hlsli's knobs, [2].x 1: show how much metal every pixel is (tests)
+cbuffer Tuning : register(b11) { float4 tuning[3]; }   // the module's own (N11_SetTuning): [1] metal.hlsli's knobs, [2].x 1: show how much metal every pixel is (tests), z 1: materials carry marks
 #endif
 
 #if defined(DC_SSR) || defined(DC_SSS)
@@ -309,7 +309,7 @@ float4 main(float4 svPosition : SV_Position
     float4 albedo = tAlbedo.SampleLevel(s0, uv, 0);
     MetalPixel metal = MetalOf(albedo, material.x, material.y, tuning[1]);
     albedo.xyz *= MetalKept(metal, tuning[1]);
-    if (MetalMark(albedo.w) >= 0.0) albedo.w = 0.0;      // the mark has done its work: metal has no light from behind
+    if (tuning[2].z > 0.0 && MetalMark(albedo.w) >= 0.0) albedo.w = 0.0;      // the mark has done its work: metal has no light from behind
 #elif defined(DC_ALBEDO)
     float4 albedo = tAlbedo.SampleLevel(s0, uv, 0);
 #endif
@@ -370,7 +370,11 @@ float4 main(float4 svPosition : SV_Position
     float3 lit = tScene.SampleLevel(s10, uv, 0).xyz;
 #if defined(DC_SSS)
 #if DF_MODEL != 0 && defined(DC_ALBEDO)
-    if (IsMaterial(material.w, 5.0)) lit = added + (tuning[0].z > 0.0 ? SkinSpread(uv, lit, albedo.xyz, firstPerson) : SkinBlur(uv, lit, firstPerson));
+    [branch] if (IsMaterial(material.w, 5.0))
+    {
+        [branch] if (tuning[0].z > 0.0) lit = added + SkinSpread(uv, lit, albedo.xyz, firstPerson);      // (a ?: would run both)
+        else lit = added + SkinBlur(uv, lit, firstPerson);
+    }
 #else
     if (IsMaterial(material.w, 5.0)) lit = added + SkinBlur(uv, lit, firstPerson);
 #endif

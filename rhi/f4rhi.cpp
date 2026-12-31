@@ -8367,6 +8367,7 @@ static void GgxStart(ID3D11Device** device, ID3D11DeviceContext** context)
     if (device && *device && Ggx_Init([](const char* line) { Log("%s", line); })) {
         Ggx_Attach(*device, context ? *context : nullptr);
         Ggx_OnReplace(N11_PsoAlias);   // the pipeline plan names the game's shaders (rhi/native/n11_plan.h)
+        N11_SetTuning(10, metal::on ? 1.0f : 0.0f);   // whether materials carry marks (metal.hlsli)
     }
 }
 
