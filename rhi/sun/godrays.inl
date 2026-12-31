@@ -125,10 +125,10 @@ static std::string GodraysApplyText(bool pack)
         "  int2 top = int2(ceil(misc.xy / s)) - 1; float3 mean = 0, square = 0, wide = 0; float n = 0, like = 0, all = 0;\n"
         "  for (int y = -2; y <= 2; ++y) for (int x = -2; x <= 2; ++x) { int2 q = c + int2(x, y); if (any(q < 0) || any(q > top)) continue; float4 v = traced.Load(int3(q, 0)); float g = GodRayWindow(x) * GodRayWindow(y), k = KeepAlike(v.a, len), w = g * max(k, 0.001); mean += v.rgb * w; square += v.rgb * v.rgb * w; n += w; like += g * k; wide += v.rgb * g; all += g; }\n"
         "  mean /= n; float3 spread = sqrt(max(square / n - mean * mean, 0));\n"
-        // F4RHI_GODRAYS_LONE (fog[0].w: 1 = the older way). A lamp post, a wire or a gap down the street has one traced ray, or none, in the whole neighbourhood, and which of the two
+        // F4RHI_GODRAYS_LONE (intensity.w: 1 = the older way). A lamp post, a wire or a gap down the street has one traced ray, or none, in the whole neighbourhood, and which of the two
         // changes with the camera's movement within a pixel. Alone at its distance it was its own mean and its own limit: what one ray met in one frame, all sun or all shade, was
         // shown as it was, and the thing flashed. The fewer there are like it, the more it takes from what is around it and from what was here before, at whatever distance.
-        "  const bool older = fog[0].w > 0; float trust = older ? 1 : saturate((like - 1.5) / 4.5); mean = lerp(wide / all, mean, trust);\n"
+        "  const bool older = intensity.w > 0; float trust = older ? 1 : saturate((like - 1.5) / 4.5); mean = lerp(wide / all, mean, trust);\n"
         "  if (moved.w <= 0) return float4(mean, now.a);\n"
         "  float2 ndc = float2(at.x / misc.x * 2 - 1, 1 - at.y / misc.y * 2); float3 eye = Unproject(ndc, 0), dir = normalize(Unproject(ndc, 1) - eye);\n"
         "  float4 h = mul(worldToClipBefore, float4(eye + dir * (len * 0.5) + moved.xyz, 1)); if (h.w <= 0) return float4(mean, now.a);\n"   // half way along the ray: the beams lie anywhere between the eye and the surface
@@ -352,13 +352,13 @@ static int GodraysRun(int stage, void* a, void* b)
             const float top = gr.p[0] > gr.p[1] ? (gr.p[0] > gr.p[2] ? gr.p[0] : gr.p[2]) : (gr.p[1] > gr.p[2] ? gr.p[1] : gr.p[2]);
             for (int i = 0; i < 3; ++i) v[48 + i] = top > 0 ? gr.p[i] / top : 1.0f; v[51] = haze.glow; memcpy(&v[52], g_airFog, sizeof g_airFog); v[52] = haze.hue; v[53] = haze.warm; v[55] = waterLevel;   // (the shader has no use for the fog's reach)
         }
-        v[16] = gr.p[0] * k; v[17] = gr.p[1] * k; v[18] = gr.p[2] * k; v[19] = 0;
+        v[16] = gr.p[0] * k; v[17] = gr.p[1] * k; v[18] = gr.p[2] * k;
         v[20] = m[0] * s; v[21] = m[1] * s; v[22] = m[2] * s; v[23] = m[9] > 0.999f ? 0.999f : m[9];
         v[24] = m[3] * s; v[25] = m[4] * s; v[26] = m[5] * s; v[27] = m[10] > 0.999f ? 0.999f : m[10];
         v[28] = m[6] * s; v[29] = m[7] * s; v[30] = m[8] * s; v[31] = gr.unit;
         memcpy(&v[32], gr.ray.toSun, 12); v[35] = gr.reach;
         v[36] = (float)RenderW(); v[37] = (float)RenderH(); v[38] = gr.ray.depthMin; v[39] = gr.debug ? 1.0f : 0.0f;
-        { static bool lone = true; static UINT64 loneAt = 0; if (!loneAt || g_presentIndex - loneAt >= 30) { loneAt = g_presentIndex; lone = !EnvIs("F4RHI_GODRAYS_LONE", "0"); } v[55] = lone ? 0.0f : 1.0f; }   // F4RHI_GODRAYS_LONE (on unless 0, live)
+        { static bool lone = true; static UINT64 loneAt = 0; if (!loneAt || g_presentIndex - loneAt >= 30) { loneAt = g_presentIndex; lone = !EnvIs("F4RHI_GODRAYS_LONE", "0"); } v[19] = lone ? 0.0f : 1.0f; }   // F4RHI_GODRAYS_LONE (on unless 0, live)
         ID3D11DeviceContext* c = dv.deferred.Get(); D3D11_VIEWPORT vp = { 0, 0, (float)RenderW(), (float)RenderH(), 0, 1 };
         SunGodrays::Keep& kp = gr.keep; bool keeping = false; static int frames = 16; static UINT64 keepReadAt = 0;
         if (!keepReadAt || g_presentIndex - keepReadAt >= 30) { keepReadAt = g_presentIndex; char e[16]; frames = GetEnvironmentVariableA("F4RHI_GODRAYS_KEEP", e, sizeof e) ? atoi(e) : 16; }
