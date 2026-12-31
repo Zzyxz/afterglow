@@ -23,6 +23,12 @@ NVIDIA Reflex needs no file of its own: it is part of the display driver (from A
 Everything the plugin writes is in `Data\F4SE\Plugins\Afterglow\`: `Afterglow.ini` (the settings, changed in the game under
 Settings > Display), `Afterglow.log`, and the caches. The optional `f4rhi_grass.bin` and `f4rhi_shaders.bin` go there too.
 
+## Neural rendering (DLSS 5), experimental
+
+Off by default. Everything is in the download except NVIDIA's `nvngx_dlssnr.dll` (version 310.9.16), which you add yourself:
+`Data\F4SE\Plugins\Afterglow\nvngx_dlssnr.dll`. Then F10 > Neural Rendering. The steps, the supported cards and what to do when it does not work:
+`NEURAL RENDERING - SETUP.txt` beside this file. **Path tracing** (F10 > Path Tracing) is experimental too, and needs no extra file.
+
 ## With other mods
 
 Mods made of game files (textures, meshes, `.esp`, `.esl`, `.esm`) are not touched by any of this. For other F4SE plugins:

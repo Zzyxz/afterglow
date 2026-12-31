@@ -7,8 +7,12 @@ static std::atomic<const char*> told{ nullptr };   // why the pass does nothing,
 static std::atomic<UINT64> askedAt{ 0 };           // the frame Record last ran in
 // What Prepare (at startup) and Record (in play) share: the companion, and the scratch picture the network was made for.
 static struct { ID3D12Device* device = nullptr; Route route = Route(0); RecordFn fn = nullptr; ProgressFn progress = nullptr; ComPtr<ID3D12Resource> scratch; } opened;
+static const char* missing = nullptr;   // why Select or Load gave nothing
+static const char* const kRx9000 = "On Windows this needs an RX 9000 card so far. RX 7000 cards work on Linux.";
+static const char* const kCrashed = "The game ended while this was starting last time. Switch it off and on to try again.";
 static Route Select(ID3D12Device* device)
 {
+    missing = nullptr;
     ComPtr<IDXGIFactory4> factory;
     ComPtr<IDXGIAdapter1> adapter;
     DXGI_ADAPTER_DESC1 d = {};
@@ -22,40 +26,73 @@ static Route Select(ID3D12Device* device)
     case 0x7550: case 0x7551: case 0x7590: linuxRoute = Proton4; break;
     default: Log("Mochi: AMD device %04x outside the supported device list", d.DeviceId); return Route(0);
     }
-    return GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") ? linuxRoute : Windows;
+    const bool wine = GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr;
+    if (EnvIs("F4RHI_MOCHI_ROUTE", "windows")) return Windows;   // tests: the Windows files under Proton
+    if (!wine && linuxRoute == Proton3) { Log("Mochi: RX 7000 cards are supported on Linux only so far"); missing = kRx9000; return Route(0); }
+    return wine ? linuxRoute : Windows;
+}
+
+// NVIDIA's network is not in the download. The player puts nvngx_dlssnr.dll (310.9.16) beside the other files, and the companion
+// makes the two model files from it, once, on a thread of its own (extract.cpp). They stay in the companion's data folder.
+static struct { std::atomic<int> state{ 0 }; wchar_t dll[MAX_PATH], folder[MAX_PATH]; PrepareModelFn fn = nullptr; char why[256]; } making;   // 0 not asked, 1 at work, 2 there, 3 failed
+static const char* const kNoFile = "Put nvngx_dlssnr.dll 310.9.16 into Data\\F4SE\\Plugins\\Afterglow, then switch this on again.";
+static const char* const kMaking = "Preparing the network from your NVIDIA file. This happens once and takes a moment.";
+static bool There(const wchar_t* path) { WIN32_FILE_ATTRIBUTE_DATA i = {}; return GetFileAttributesExW(path, GetFileExInfoStandard, &i) && !(i.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && (i.nFileSizeHigh || i.nFileSizeLow); }
+// The guard: a small file is there from the first call of the companion until it has run for a while. Found at a start, the game
+// ended in between, most likely with a crash: then the network rests until the player asks again.
+struct Guard {
+    wchar_t file[MAX_PATH] = {}; bool set = false, old = false; int good = 0;
+    void Find(const wchar_t* own) { if (file[0]) return; if (_snwprintf_s(file, MAX_PATH, _TRUNCATE, L"%lsMochi\\starting.txt", own) < 0) { file[0] = 0; return; } old = GetFileAttributesW(file) != INVALID_FILE_ATTRIBUTES; if (old) Log("Mochi: the game ended while the network was starting (%ls); it stays off until it is switched off and on", file); }
+    void Set() { if (set || !file[0]) return; set = true; good = 0; const HANDLE h = CreateFileW(file, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_FLAG_WRITE_THROUGH, nullptr); if (h == INVALID_HANDLE_VALUE) return; static const char text[] = "Afterglow: neural rendering is starting. This file goes away by itself."; DWORD n = 0; WriteFile(h, text, sizeof text - 1, &n, nullptr); CloseHandle(h); }
+    void Clear() { if (set || old) DeleteFileW(file); set = old = false; }
+};
+static Guard guard;
+static DWORD WINAPI Making(void*)
+{
+    const ULONGLONG t = GetTickCount64(); char why[200] = {}; const int r = making.fn(making.dll, making.folder, why, sizeof why); why[sizeof why - 1] = 0;
+    if (r) Log("Mochi: the network was made from %ls in %.1f s%s%s", making.dll, (GetTickCount64() - t) / 1000.0, r == 2 ? "; without the large one: " : "", r == 2 ? why : "");
+    else Log("Mochi: the network could not be made from %ls: %s", making.dll, why);
+    strcpy_s(making.why, strstr(why, "cannot write") || strstr(why, "cannot rename") ? "Could not save the network: the game's folder is write-protected. See Afterglow.log." : "Your nvngx_dlssnr.dll is not the right one: version 310.9.16 from NVIDIA is needed.");
+    making.state.store(r ? 2 : 3, std::memory_order_release); return 0;
 }
 
 static RecordFn Load(Route route)
 {
+    if (!missing || route) missing = "This graphics card is not one Mochi supports.";
     if (!route) { Log("Mochi: unsupported adapter, keeping FSR"); return nullptr; }
-    wchar_t path[MAX_PATH];
-    DWORD n = F4WhereW(F4Self(), path, MAX_PATH);
+    missing = "Afterglow's Mochi folder is missing or incomplete. Install the download again.";
+    wchar_t own[MAX_PATH], path[MAX_PATH], data[MAX_PATH];
+    DWORD n = F4WhereW(F4Self(), own, MAX_PATH);
     if (!n || n >= MAX_PATH) { Log("Mochi: plugin path unavailable"); return nullptr; }
-    while (n && path[n-1] != L'\\') --n;
-    const wchar_t* folder = route == Windows ? L"windows" :
-                             route == Proton3 ? L"proton-rdna3" : L"proton-rdna4";
-    if (!n || _snwprintf_s(path+n, MAX_PATH-n, _TRUNCATE, L"Mochi\\%ls\\AfterglowMochi.dll", folder) < 0) {
-        Log("Mochi: plugin path too long"); return nullptr;
+    while (n && own[n-1] != L'\\') --n;
+    own[n] = 0; guard.Find(own); if (guard.old) { missing = kCrashed; return nullptr; }
+    const wchar_t* folder = route == Windows ? L"windows" : route == Proton3 ? L"proton-rdna3" : L"proton-rdna4";
+    const auto in = [&](wchar_t* to, const wchar_t* name) { return n && _snwprintf_s(to, MAX_PATH, _TRUNCATE, L"%lsMochi\\%ls\\%ls", own, folder, name) >= 0; };
+    if (!in(path, L"AfterglowMochi.dll")) { Log("Mochi: plugin path too long"); return nullptr; }
+    for (const wchar_t* asset : {L"AfterglowMochi.dll", L"dlssnr-amd\\shaders\\shader-constants.txt", route == Windows ? L"dlssnr-amd\\shaders\\runtime\\runtime_transfer.spv" : L"dlssnr-amd\\shaders\\wilsjo2\\wilsjo2_resolve.spv"})
+        if (!in(data, asset) || !There(data)) { Log("Mochi: missing or empty %ls, keeping FSR", data); return nullptr; }
+    const bool model = making.state.load(std::memory_order_acquire) != 1 && in(data, L"dlssnr-amd\\dlssnr-small.bin") && There(data);
+    if (!model && !making.state) {
+        making.dll[0] = 0;
+        for (const wchar_t* at : {L"", L"Mochi\\", L"..\\"})   // where it belongs, and two places it may land in by mistake
+            if (_snwprintf_s(making.dll, MAX_PATH, _TRUNCATE, L"%ls%lsnvngx_dlssnr.dll", own, at) >= 0 && There(making.dll)) break; else making.dll[0] = 0;
+        if (!making.dll[0]) { Log("Mochi: no nvngx_dlssnr.dll in %ls, keeping FSR (README: Neural rendering)", own); missing = kNoFile; return nullptr; }
     }
-    const wchar_t* model = route == Proton3 ? L"dlssnr-small.bin" : L"CC_SMALL_FP8.bin";
-    wchar_t data[MAX_PATH];
-    for (const wchar_t* asset : {model, L"shaders\\shader-constants.txt", L"shaders\\wilsjo2\\wilsjo2_encode.spv",
-                                 L"shaders\\wilsjo2\\wilsjo2_resolve.spv"}) {
-        if (_snwprintf_s(data, MAX_PATH, _TRUNCATE, L"%.*lsMochi\\%ls\\dlssnr-amd\\%ls",
-                         int(n), path, folder, asset) < 0) {
-            Log("Mochi: data path too long"); return nullptr;
-        }
-        WIN32_FILE_ATTRIBUTE_DATA info = {};
-        if (!GetFileAttributesExW(data, GetFileExInfoStandard, &info) ||
-            (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !(info.nFileSizeHigh || info.nFileSizeLow)) {
-            Log("Mochi: missing or empty %ls, keeping FSR", data); return nullptr;
-        }
-    }
-    HMODULE h = LoadLibraryExW(path, nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+    static HMODULE h = nullptr;   // kept: Mochi can have outstanding GPU work and asynchronous network creation
+    if (!h) h = LoadLibraryExW(path, nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!h) { const DWORD error = GetLastError(); Log("Mochi: cannot load %ls (error %lu), keeping FSR", path, error); return nullptr; }
     auto fn = reinterpret_cast<RecordFn>(GetProcAddress(h, "AfterglowMochiRecordV2"));
-    if (!fn) { Log("Mochi: wrong companion version, keeping FSR"); FreeLibrary(h); return nullptr; }
-    // Keep this module resident. Mochi can have outstanding GPU work and asynchronous network creation.
+    if (!fn) { Log("Mochi: wrong companion version, keeping FSR"); return nullptr; }
+    if (!model) {
+        const int state = making.state.load(std::memory_order_acquire);
+        if (state == 1) { missing = kMaking; return nullptr; }
+        if (state == 3) { missing = making.why; return nullptr; }
+        making.fn = reinterpret_cast<PrepareModelFn>(GetProcAddress(h, "AfterglowMochiPrepareModel"));
+        if (state == 2 || !making.fn || !in(making.folder, L"dlssnr-amd")) { Log("Mochi: the network is not where it was put, keeping FSR"); return nullptr; }
+        Log("Mochi: making the network from %ls", making.dll); making.state = 1; missing = kMaking;
+        if (HANDLE t = CreateThread(nullptr, 0, Making, nullptr, 0, nullptr)) CloseHandle(t); else { making.state = 0; missing = "The network could not be prepared. See Afterglow.log."; }
+        return nullptr;
+    }
     opened.progress = reinterpret_cast<ProgressFn>(GetProcAddress(h, "AfterglowMochiProgress"));
     Log("Mochi: loaded %ls", path);
     return fn;
@@ -146,7 +183,7 @@ static void Record(const f4dlss::Inputs& in, D3D12_RESOURCE_STATES read, UINT64 
         double before = 0; int slow = 0; float heavy = 0, load = 0;   // the cut-off
     } s;
     askedAt = g_presentIndex + 1;
-    if (s.stopped) { if (s.fn || EnvIs("F4RHI_MOCHI", "1")) return; s.stopped = false; s.reported = -2; told = nullptr; }   // (files that were missing are looked for again once it has been switched off)
+    if (s.stopped) { if (s.fn || EnvIs("F4RHI_MOCHI", "1")) return; s.stopped = false; s.reported = -2; told = nullptr; if (making.state == 3) making.state = 0; if (guard.old) guard.Clear(); }   // (files that were missing are looked for again once it has been switched off)
     const bool continuity = s.history && g_presentIndex == s.last + 1;
     s.history = false;
     if (!EnvIs("F4RHI_MOCHI", "1")) { s.heavy = 0; s.slow = 0; return; }
@@ -163,15 +200,16 @@ static void Record(const f4dlss::Inputs& in, D3D12_RESOURCE_STATES read, UINT64 
     if (s.heavy > 0) { if (load == s.heavy) return; s.heavy = 0; }
     s.slow = continuity && now - s.before > limit && load == s.load ? s.slow + 1 : 0; if (s.slow) Log("Mochi: a slow frame, %.0f ms (%d in a row)", now - s.before, s.slow); s.before = now; s.load = load;
     if (s.slow >= 4) {
-        s.slow = 0; s.heavy = load; s.reported = -2; told = "Too heavy for this card: switched off by itself. Choose a lower Network resolution or fewer Passes.";
+        s.slow = 0; s.heavy = load; s.reported = -2; told = "Too heavy for this card, so it stopped. Choose a lower Network resolution or fewer Passes.";
         Log("Mochi: cut off: four frames in a row took over %.0f ms at %.0f %% and %.1f times the work of one full pass", limit, scale * 100, load); return;
     }
     const bool skin = EnvIs("F4RHI_MOCHI_SKIN", "1");
     ID3D12Device* device = g.device12.Get();
     if (!s.fn) {
         if (!opened.fn) { opened.device = device; opened.route = Select(device); opened.fn = Load(opened.route); }
+        if (!opened.fn && missing == kMaking) { told = kMaking; return; }
         s.device = opened.device; s.route = opened.route; s.fn = opened.fn; s.scratch = std::move(opened.scratch);
-        if (!s.fn) { s.stopped = true; told = s.route ? "The Mochi add-on files are missing or do not fit. See README, Neural rendering." : "This graphics card is not one Mochi supports."; return; }
+        if (!s.fn) { s.stopped = true; told = missing; return; }
     }
     if (device != s.device) { Log("Mochi: device changed, restart required"); s.stopped = true; return; }
 
@@ -219,8 +257,9 @@ static void Record(const f4dlss::Inputs& in, D3D12_RESOURCE_STATES read, UINT64 
         f.list->CopyResource(f.target, in.output);
         Transition(f.target, dst, write);
     }
-    char why[256] = {};
+    char why[256] = {}; static bool proved = false; if (!proved) guard.Set();
     const int result = s.fn(&f, why, sizeof why);
+    if (!proved && ((result == Recorded && ++guard.good >= 120) || result == Failed)) { proved = result == Recorded; guard.Clear(); }
     why[sizeof why - 1] = 0;
     if (result == Recorded) {
         Transition(f.target, write, src);
@@ -252,7 +291,7 @@ static int Prepare(UINT w, UINT h, int skip, long* done, long* total)
     static bool over = false, ready = false; static ULONGLONG began = 0, asked = 0; static int skipped = 0;
     static ComPtr<ID3D12Resource> motion, depth; static ComPtr<ID3D12CommandAllocator> alloc; static ComPtr<ID3D12GraphicsCommandList> list; static UINT64 last = 0;
     if (over) return ready ? 2 : 0;
-    const auto end = [&](const char* how) { over = true; if (began) Log("Mochi: the network at startup: %s after %.1f s", how, (GetTickCount64() - began) / 1000.0); return 0; };
+    const auto end = [&](const char* how) { over = true; if (!guard.old && strcmp(how, "not waited for") && strcmp(how, "not ready, no longer waited for")) guard.Clear(); if (began) Log("Mochi: the network at startup: %s after %.1f s", how, (GetTickCount64() - began) / 1000.0); return 0; };
     if (g_upscaler != 2 || !g_dlss || HdrOutOn()) return end("");
     if (skip) return end("not waited for");
     ID3D12Device* const device = g.device12.Get(); if (!device || !g.queue || !g.fence12 || w < 64 || h < 64) return 0;   // not yet
@@ -261,8 +300,10 @@ static int Prepare(UINT w, UINT h, int skip, long* done, long* total)
     if (asked && now - asked < 100) return 1;
     asked = now;
     const auto read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-    if (!began) {
-        began = now; opened.device = device; opened.route = Select(device); opened.fn = Load(opened.route); if (!opened.fn) return end("no companion");
+    if (!began || !opened.fn) {
+        if (!began) { began = now; opened.device = device; opened.route = Select(device); }
+        opened.fn = Load(opened.route); if (!opened.fn) return missing == kMaking ? 1 : end("not set up");
+        if (opened.route == Windows) return end("made in play on Windows");   // its driver takes about a minute the first time
         const auto make = [&](UINT x, UINT y, DXGI_FORMAT format, D3D12_RESOURCE_FLAGS flags, D3D12_RESOURCE_STATES state, ComPtr<ID3D12Resource>& to) {
             D3D12_HEAP_PROPERTIES heap = {}; heap.Type = D3D12_HEAP_TYPE_DEFAULT; heap.CreationNodeMask = heap.VisibleNodeMask = 1;
             D3D12_RESOURCE_DESC d = {}; d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; d.Width = x; d.Height = y; d.DepthOrArraySize = d.MipLevels = 1; d.Format = format; d.SampleDesc.Count = 1; d.Flags = flags;
@@ -273,7 +314,7 @@ static int Prepare(UINT w, UINT h, int skip, long* done, long* total)
             FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&alloc))) ||
             FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, alloc.Get(), nullptr, IID_PPV_ARGS(&list))) || FAILED(list->Close())) { opened.scratch.Reset(); return end("no room"); }
     }
-    if (g.fence12->GetCompletedValue() < last) return 1;
+    guard.Set(); if (g.fence12->GetCompletedValue() < last) return 1;
     if (FAILED(alloc->Reset()) || FAILED(list->Reset(alloc.Get(), nullptr))) return end("no command list");
     const auto turn = [&](D3D12_RESOURCE_STATES a, D3D12_RESOURCE_STATES b) { D3D12_RESOURCE_BARRIER t = {}; t.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION; t.Transition = { opened.scratch.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, a, b }; list->ResourceBarrier(1, &t); };
     Frame f = { sizeof(Frame), opened.route, device, list.Get(), opened.scratch.Get(), motion.Get(), depth.Get(), unsigned(read), 0, 0, 64, 64, 1, 1,

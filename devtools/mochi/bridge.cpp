@@ -34,15 +34,16 @@ static Session* create()
     const std::string root = nr::pe::module_folder();
     if (root.empty()) return nullptr;
 #ifdef AG_MOCHI_WINDOWS
-    nr::pe::configure_network(root); // enable architecture-specific ACO records before creating the Vulkan device
+    // The network's machine code comes from AMD's own driver. Mochi's ready-made ACO code (nr::pe::configure_network) is faster,
+    // but was tried on one driver version only and can reset others.
 #endif
     // Like the ASI, keep GPU state through process exit. Never wait on GPU threads in DllMain.
     auto* session = new Session(root);
     session->set_motion_point(true);
-#ifdef AG_MOCHI_PROTON3
+#ifndef AG_MOCHI_WINDOWS
     session->set_keep_caller_state(true); // later upstream versions handle this inside begin_recording
-#endif
     session->set_call_network(nr::kSmallFp8);
+#endif
     return session;
 }
 
@@ -51,6 +52,16 @@ static int record(const Frame& f, char* why, unsigned size)
     // Afterglow owns one device and serializes the FSR pass on its render thread.
     static Session* session = create();
     if (!session) { std::snprintf(why, size, "companion directory unavailable"); return Failed; }
+#ifdef AG_MOCHI_WINDOWS
+    // This branch's Session has no wilsjo2 layer; its own composition has the same controls. Fast passes become real ones.
+    session->set_model_scale(f.scale); session->set_history_strength(f.history);
+    nr::Controls controls{};
+    controls.intensity = f.strength; controls.style = int(f.style); controls.passes = int(f.passes);
+    controls.local_tone = f.tone; controls.local_structure = f.structure; controls.skin_structure = f.skinStructure; controls.automatic_mask = f.mask != 0;
+    controls.detail_strength = f.detail; controls.colour_strength = f.colour; controls.max_ratio = f.limit;
+    controls.transfer = f.enlarge == 1 ? 0 : f.enlarge ? 1 : 2;   // matched, edge-aware, classic
+    Session::EngineResources guides{};
+#else
     session->set_call_network(f.network ? nr::kSilverAardwold : nr::kSmallFp8);
     nr::wilsjo2::Settings style{};
     style.working_scale = f.scale;
@@ -71,6 +82,9 @@ static int record(const Frame& f, char* why, unsigned size)
     layer.settings = &style;
     Session::EngineResources guides{};
     guides.wilsjo2 = &layer;
+    nr::Controls controls{};
+    controls.intensity = f.strength;
+#endif
     guides.motion = f.motion;
     guides.depth = f.depth;
     guides.motion_state = guides.depth_state = static_cast<D3D12_RESOURCE_STATES>(f.readState);
@@ -80,8 +94,6 @@ static int record(const Frame& f, char* why, unsigned size)
     guides.depth_inverted = f.inverted != 0;
     guides.colour_encoded = true;
     guides.reset = f.reset != 0;
-    nr::Controls controls{};
-    controls.intensity = f.strength;
     const bool ran = session->run_after(f.device, f.list, f.target, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                                         guides, controls);
     std::snprintf(why, size, "%s", session->status().c_str());

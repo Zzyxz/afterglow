@@ -3,9 +3,10 @@
 Experimental source patch for Afterglow `cb968a6e90a572159613dd895b33f0aadb796ae8`.
 The Afterglow side is built in and tested with the companion missing: it keeps FSR and says so in the options window.
 The `proton-rdna3` companion is built by `build.sh` and has run on a Radeon RX 7900 XTX under Proton with both game versions.
-The Windows and RDNA 4 companions have not been built or run.
-It changes no build or packaging scripts. The ordinary Afterglow source has no compile-time Mochi dependency.
-An enabled install also requires a separately linked x64 companion and authorized local model data.
+The `proton-rdna4` and `windows` companions build (`build.sh ... rdna4|windows`) but have not run on such a card. The Windows one was loaded under Proton
+(`F4RHI_MOCHI_ROUTE=windows`, `NR_BRIDGE=1`): on the RX 7900 XTX it declines, as it needs FP8, and the game goes on.
+For players: [docs/neural_rendering.md](../../docs/neural_rendering.md). `plugin/package.sh` puts the companions into the download (its 4th argument);
+the model is made on the player's machine from their own `nvngx_dlssnr.dll` (`extract.cpp`, called from `rhi/mochi/mochi.inl`).
 
 ## Scope
 
@@ -27,8 +28,8 @@ PCI ID and the presence of the Wine version export. The runtime never looks for 
 
 | Folder | Target | Mochi sources | Define | Local model under dlssnr-amd/ |
 |---|---|---|---|---|
-| windows | Native Windows, RDNA 4 or experimental RDNA 3 | upstream windows | AG_MOCHI_WINDOWS | CC_SMALL_FP8.bin |
-| proton-rdna4 | Proton, RDNA 4 | upstream linux | AG_MOCHI_PROTON4 | CC_SMALL_FP8.bin |
+| windows | Native Windows, RDNA 4 or experimental RDNA 3 | upstream windows | AG_MOCHI_WINDOWS | dlssnr-small.bin |
+| proton-rdna4 | Proton, RDNA 4 | upstream linux | AG_MOCHI_PROTON4 | dlssnr-small.bin |
 | proton-rdna3 | Proton, RDNA 3 | RDNA3 fork linux | AG_MOCHI_PROTON3 | dlssnr-small.bin |
 
 - [Upstream revision abefa73](https://gitlab.com/mochizuki0323/DLSSNR-AMD/-/tree/abefa733b86ade1a494f1a1d333a01c81adf4720) supplies the Windows and Proton RDNA 4 targets.
@@ -39,11 +40,10 @@ PCI ID and the presence of the Wine version export. The runtime never looks for 
   reset, including with the Afterglow submit thread enabled. The optional AMD native passthrough is outside
   this patch. On Proton the session records through vkd3d-proton interop.
 
-## Building the Proton RDNA 3 companion
+## Building the companions
 
-`build.sh MOCHI_TREE dlssnr-small.bin OUT` where MinGW, Python 3 and git are; its first lines say what the tree needs. The model is made from
-your own `nvngx_dlssnr.dll` (310.9.16) by Mochi's `extract_model.sh`. Copy `OUT/proton-rdna3` to `Data/F4SE/Plugins/Afterglow/Mochi/`.
-Never share a folder that holds the model.
+`build.sh MOCHI_TREE OUT rdna3|rdna4|windows` where MinGW, Python 3 and git are; its first lines say what the tree needs. Copy the folders in `OUT` to `Data/F4SE/Plugins/Afterglow/Mochi/`.
+Never share a folder in which the game has run: it then holds NVIDIA's model.
 
 ## Linking a companion by hand
 
