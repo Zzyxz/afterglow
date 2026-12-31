@@ -40,7 +40,7 @@ static bool WetInputs11(const game::RendererData* rd, const UINT* rtIds, bool in
     if (!(rfg.on > 0) || rfg.failed || interior) return false; ReflectRead(); HRESULT hr;
     ID3D11Texture2D* mat = rtIds[30] < 101 ? rd->renderTargets[rtIds[30]].texture : nullptr, *env = rtIds[29] < 101 ? rd->renderTargets[rtIds[29]].texture : nullptr, *alb = rtIds[26] < 101 ? rd->renderTargets[rtIds[26]].texture : nullptr; if (!mat || !env || !alb) return false;
     if (rfl.inputsAt != g_presentIndex + 1) { if (!ReflectShared(mat, rfl.mat11, rfl.mat12, "material (30)") || !ReflectShared(env, rfl.env11, rfl.env12, "cube-map (29)")) return false; ReflectCopy11(rfl.mat11.Get(), mat); ReflectCopy11(rfl.env11.Get(), env); }
-    if (rfl.inputsAt != g_presentIndex + 1 || !rfl.metal) { if (!ReflectShared(alb, rfl.alb11, rfl.alb12, "albedo (26)")) return false; ReflectCopy11(rfl.alb11.Get(), alb); }
+    if (rfl.inputsAt != g_presentIndex + 1 || !rfl.albNow) { if (!ReflectShared(alb, rfl.alb11, rfl.alb12, "albedo (26)")) return false; ReflectCopy11(rfl.alb11.Get(), alb); }
     if (!rfg.add) {
         static const char text[] = "Texture2D<float4> t : register(t0); float4 At(float4 p) { float4 c = t.Load(int3(p.xy, 0)); if (c.a < 0.01) discard; return c; }\n"
             "float4 add(float4 pos : SV_Position) : SV_Target { return float4(max(At(pos).rgb, 0), 0); }\n"

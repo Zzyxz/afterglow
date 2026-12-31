@@ -61,7 +61,7 @@ struct RtReflect {
     bool read = false, failed = false, reuse = true, keepCube = false, colorFailed = false, denoiseAsked = true, lite = false, rrRaw = true, off = false, metal = false; float jitterScale = 1; UINT ratio = 2, rawRatio = 2;
     bool madeRaw = false, asPath = false, matBound = false; UINT madeRatio = 0; UINT64 hitAt = 0;   // what the pass was made for (Init); the frame + 1 its hit distances are of
     rtp::Reflections pass; UINT width = 0, height = 0, inWidth = 0, inHeight = 0;
-    ComPtr<ID3D11Texture2D> mat11, env11, color11, out11, alb11; ComPtr<ID3D12Resource> mat12, env12, color12, out12, alb12;
+    ComPtr<ID3D11Texture2D> mat11, env11, color11, out11, alb11; bool albNow = false; /* the copy of the albedo target is this frame's */ ComPtr<ID3D12Resource> mat12, env12, color12, out12, alb12;
     ComPtr<ID3D11ShaderResourceView> outSrv; ComPtr<ID3D11PixelShader> psAdd, psFade; ComPtr<ID3D11BlendState> add, fade;
     DXGI_FORMAT matFormat = DXGI_FORMAT_UNKNOWN, envFormat = DXGI_FORMAT_UNKNOWN;
     UINT64 inputsAt = 0, outAt = 0, colorAt = 0, ranAt = 0;   // present index + 1 of the frame each was last made on
@@ -146,6 +146,7 @@ static bool ReflectTargets11()
     return true;
 }
 // Direct3D 11, before the passes' fence: the material target and the cube-map target as the G-buffer pass left them.
+static bool MirrorMotionOn();   // rt_water_game.inl
 static bool ReflectInputs11(const game::RendererData* rd, const UINT* rtIds)
 {
     ReflectRead();
@@ -153,8 +154,11 @@ static bool ReflectInputs11(const game::RendererData* rd, const UINT* rtIds)
     const UINT m = rtIds[30], e = rtIds[29];
     ID3D11Texture2D* mat = m < 101 ? rd->renderTargets[m].texture : nullptr; ID3D11Texture2D* env = e < 101 ? rd->renderTargets[e].texture : nullptr;
     if (!mat || !env) return false;
-    ID3D11Texture2D* alb = rfl.metal && rtIds[26] < 101 ? rd->renderTargets[rtIds[26]].texture : nullptr;
+    const bool forMotion = !rfl.metal && MirrorMotionOn();   // (what a surface shows of itself against what it mirrors)
+    ID3D11Texture2D* alb = (rfl.metal || forMotion) && rtIds[26] < 101 ? rd->renderTargets[rtIds[26]].texture : nullptr;
     if (rfl.metal && (!alb || !ReflectShared(alb, rfl.alb11, rfl.alb12, "albedo (26)"))) { static int said = 0; if (said++ < 3) Log("rt reflections: no shared copy of the albedo target; not run"); return false; }
+    if (forMotion && alb && !ReflectShared(alb, rfl.alb11, rfl.alb12, "albedo (26)")) alb = nullptr;
+    rfl.albNow = alb != nullptr;
     if (!ReflectShared(mat, rfl.mat11, rfl.mat12, "material (30)") || !ReflectShared(env, rfl.env11, rfl.env12, "cube-map (29)")) {
         static int said = 0; if (said++ < 3) Log("rt reflections: no shared copy of the material or cube-map target; not run"); return false; }
     if (!rfl.psAdd) {
@@ -190,7 +194,6 @@ static UINT ReflectRays()
     char e[16]; at = g_presentIndex; const int now = f4opt::Env("F4RHI_RTREFLECT_RAYS", e, sizeof e) ? atoi(e) : 1; const UINT n = now == 2 || now == 4 ? (UINT)now : 1u;
     if (n != v) Log("rt reflections: reflecting surfaces get a ray for %s under Ray Reconstruction (F4RHI_RTREFLECT_RAYS)", n == 1 ? "every pixel" : n == 2 ? "one pixel in 2" : "one pixel in 4"); return v = n;
 }
-static bool MirrorMotionOn();   // rt_water_game.inl
 static bool ReflectRun12(const rtp::Frame& frame, bool reset)
 {
     if (rfl.failed || rfl.inputsAt != g_presentIndex + 1) return false;
@@ -218,7 +221,7 @@ static bool ReflectRun12(const rtp::Frame& frame, bool reset)
     if (reset || rfl.ranAt != g_presentIndex) rfl.pass.ResetHistory();
     rfl.pass.settings.motion = MirrorMotionOn();
     rtp::ReflectFrame f; f.scene = frame; f.scene.lit = nullptr;
-    f.material = rfl.mat12.Get(); f.envmap = rfl.env12.Get(); if (rfl.metal) f.albedo = rfl.alb12.Get();
+    f.material = rfl.mat12.Get(); f.envmap = rfl.env12.Get(); if (rfl.albNow) f.albedo = rfl.alb12.Get();
     const bool color = rfl.reuse && rfl.color12 && rfl.colorAt == g_presentIndex && rfl.ranAt == g_presentIndex && !reset;   // the copy made in the frame just before this one
     f.prevColor = color ? rfl.color12.Get() : nullptr;
     f.scale[0] = g_renderRatio[0]; f.scale[1] = g_renderRatio[1];

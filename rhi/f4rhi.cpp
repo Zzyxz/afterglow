@@ -4647,6 +4647,7 @@ __declspec(dllexport) void __stdcall F4RHI_Frame(void* rendererData, void* rende
                 else if (!strncmp(c, "turn ", 5)) holdUntil = now + cullglue::TurnStart(c + 5) * 1000;   // turn FROM TO SECONDS: player.setangle z every frame (culling tests)
                 else if (!strcmp(c, "feedtrace")) scenejobs::g_feedMarkCount = 0;   // hitch\scene_jobs.inl
                 else if (!strncmp(c, "slide ", 6)) holdUntil = now + cullglue::SlideStart(c + 6) * 1000;   // slide DX DY SECONDS: player.setpos every frame
+                else if (!strncmp(c, "glide ", 6)) cullglue::SlideStart(c + 6);   // the same slide, and the list goes on at once
                 else if (!strncmp(c, "spin ", 5)) cullglue::TurnStart(c + 5);   // the same turn, and the list goes on at once ("spin 0 360 6|measure NAME 6")
                 else if (!strncmp(c, "loadprof ", 9)) loadprof::Mark(c + 9);
                 else if (!strncmp(c, "ramplog ", 8)) { g_rampLogStart = true; g_rampLogUntil = real + atof(c + 8) * 1000.0; }   // the present-time block compares with NowMs, not with this list's clock
@@ -6201,17 +6202,20 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
             // ambient specular, dimmed where the traced light is darker than the game's ambient. Where the trace has no
             // answer (its alpha is 0: sky) the game's ambient goes through as it is. `blend` mixes the two.
             static const char kAdd[] =
-                "Texture2D<float4> a : register(t0); Texture2D<float4> b : register(t1); Texture2D<float4> g : register(t2);\n"
+                "Texture2D<float4> a : register(t0); Texture2D<float4> b : register(t1); Texture2D<float4> g : register(t2); Texture2D<float4> material : register(t3); Texture2D<float4> albedo : register(t4);\n"
                 // >>> F4RHI_DLSS_RR hunk 5 of 8 (this shader and the constant `raw`, set where the shader is drawn): with raw one-sample
                 // light the specular's dimming factor must stay (nearly) linear in it, or the noise turns into a darker mean:
                 // min(1, x) of a noisy x averages well below min(1, mean x). The cap is 4 instead of 1 then.
                 "cbuffer c : register(b0) { float fill; uint debug; float blend; uint raw; }\n"
                 "struct O { float4 a : SV_Target0; float4 b : SV_Target1; };\n"
                 "O ps(float4 pos : SV_Position) { int3 p = int3(pos.xy, 0); float4 A = a.Load(p), B = b.Load(p), G = g.Load(p);\n"
+                // Community Shaders' True PBR (0.6.1): on its pixels (class 128 to 131 in the material target's alpha) the diffuse light target holds
+                // light with the surface's colour in it, and the composite does not multiply again. Without this the ground is bare light, one flat pale colour.
+                "  if (raw & 2) { float t = material.Load(p).w * 255; if (t > 127.5 && t < 131.5) G.rgb *= albedo.Load(p).rgb; }\n"
                 "  const float3 w = float3(0.2126, 0.7152, 0.0722); float k = G.a > 0.5 ? blend : 0; G.rgb = max(G.rgb, 0);\n"
                 "  float la = dot(A.rgb, w) * 3, lg = dot(G.rgb, w);\n"
                 "  float low = fill * exp(-lg / max(la * fill, 1e-5));\n"   // the game's flat light only where the traced light is below that level: what the rays do light keeps its colour and contrast
-                "  O r; r.a = float4(lerp(A.rgb, G.rgb / 3 + A.rgb * low, k), A.a); r.b = float4(B.rgb * lerp(1, min(raw ? 4.0 : 1.0, lg / max(la, 1e-5) + low), k), B.a);\n"
+                "  O r; r.a = float4(lerp(A.rgb, G.rgb / 3 + A.rgb * low, k), A.a); r.b = float4(B.rgb * lerp(1, min(raw & 1 ? 4.0 : 1.0, lg / max(la, 1e-5) + low), k), B.a);\n"
                 // <<< F4RHI_DLSS_RR
                 "  if (debug) { r.a = float4(G.rgb / 3, 0); r.b = 0; } return r; }\n";
             ComPtr<ID3DBlob> p1, p2, err;
@@ -7096,13 +7100,15 @@ __declspec(dllexport) int __cdecl F4RHI_Ambient(int stage, void* rendererData, v
         }
         {
             ID3D11DeviceContext* c = dv.deferred.Get(); D3D11_VIEWPORT v = { 0, 0, (float)ll.width, (float)ll.height, 0, 1 };
-            ID3D11ShaderResourceView* sr[4] = { ll.scratchSrv[0].Get(), targets == 2 ? ll.scratchSrv[1].Get() : nullptr, ao.aoSrv.Get(), ao.depthSrv.Get() }; const float factor[4] = { 1, 1, 1, 1 };
+            ID3D11ShaderResourceView* sr[5] = { ll.scratchSrv[0].Get(), targets == 2 ? ll.scratchSrv[1].Get() : nullptr, ao.aoSrv.Get(), ao.depthSrv.Get(), nullptr }; const float factor[4] = { 1, 1, 1, 1 };
             static const UINT debugView = EnvIs("F4RHI_AODEBUG", "1") ? 1u : 0u; UINT bits[4] = { 0, debugView, 0, 0 }; ID3D11Buffer* cb = ll.cb.Get();
-            if (ao.gi) { sr[2] = rn.giSrv.Get(); sr[3] = nullptr; bits[1] = rn.debugGi || (PathOn() && pathTune.view > 1) ? 1u : 0u; memcpy(&bits[2], &rn.blend, 4); const float fill = GiShadeFill(); memcpy(&bits[0], &fill, 4); bits[3] = RrActive() ? 1u : 0u /* F4RHI_DLSS_RR hunk 5: `raw` */; }   // the traced indirect light in the ambient's place
+            if (ao.gi) { sr[2] = rn.giSrv.Get(); sr[3] = nullptr; bits[1] = rn.debugGi || (PathOn() && pathTune.view > 1) ? 1u : 0u; memcpy(&bits[2], &rn.blend, 4); const float fill = GiShadeFill(); memcpy(&bits[0], &fill, 4); bits[3] = RrActive() ? 1u : 0u /* F4RHI_DLSS_RR hunk 5: `raw` */;
+                static const bool truePbr = community::On("TruePBR"); const UINT mat = rtIds[30], alb = rtIds[26];
+                if (truePbr && mat < 101 && alb < 101 && rd->renderTargets[mat].srView && rd->renderTargets[alb].srView) { sr[3] = rd->renderTargets[mat].srView; sr[4] = rd->renderTargets[alb].srView; bits[3] |= 2; } }   // the traced indirect light in the ambient's place
             c->UpdateSubresource(cb, 0, nullptr, bits, 0, 0);
             c->OMSetRenderTargets((UINT)targets, ao.saved, nullptr); c->OMSetBlendState(ll.add.Get(), factor, ~0u);
             c->RSSetViewports(1, &v); c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            c->VSSetShader(dv.vs11.Get(), nullptr, 0); c->PSSetShader(ao.gi ? rn.psAddGi.Get() : ao.psAdd.Get(), nullptr, 0); c->PSSetShaderResources(0, 4, sr); c->PSSetConstantBuffers(0, 1, &cb); c->Draw(3, 0);
+            c->VSSetShader(dv.vs11.Get(), nullptr, 0); c->PSSetShader(ao.gi ? rn.psAddGi.Get() : ao.psAdd.Get(), nullptr, 0); c->PSSetShaderResources(0, 5, sr); c->PSSetConstantBuffers(0, 1, &cb); c->Draw(3, 0);
             ComPtr<ID3D11CommandList> cl;
             g.context11->OMSetRenderTargets((UINT)targets, ao.saved, ao.savedDs);
             if (SUCCEEDED(c->FinishCommandList(FALSE, &cl))) g.context11->ExecuteCommandList(cl.Get(), TRUE);

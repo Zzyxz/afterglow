@@ -818,7 +818,10 @@ void resolvePixel(uint2 px)
     if ((r_flags & REFL_MOTION) && alpha < 0.12 && cover > 0.5) {
         const float3 env = (r_flags & REFL_ENVMAP) ? t_envmap.Load(int3(px, 0)).xyz : 0;
         const float w = ReflWeight((r_flags & REFL_W_GGX) ? 1u : 0u, m.x, m.y, dot(n, normalize(g_cameraPos - pos)), ReflGameEnvWeight(m.x, m.y, env), r_envGain), tr = t_b.Load(int3(best, 0)).a;
-        if (w * cover > 0.4 && tr >= 0) s_shown = MotionMirrored(v, px, pos, dist, n, tr > 0 ? tr : 60000.0);
+        // ... and more of the picture than the surface itself: under the same light a painted floor shows its own colour, and its pattern, as strongly as its
+        // albedo is bright. With the mirror's motion that pattern slid over the floor while the player moved. (Marked metal has no colour of its own to show.)
+        float own = 0; if (!(r_flags & REFL_WATER) && !((r_flags & REFL_METAL) && MetalAt(px))) { const float3 stored = t_albedoMark.Load(int3(px, 0)).rgb; own = Luma(stored * stored); }
+        if (w * cover > max(0.4, 1.5 * own) && tr >= 0) s_shown = MotionMirrored(v, px, pos, dist, n, tr > 0 ? tr : 60000.0);
     }
     u_0[px] = float4(c, cover);
 }

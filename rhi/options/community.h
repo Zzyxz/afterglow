@@ -23,8 +23,10 @@ inline const Rule kRules[] = {
     { "ScreenSpaceShadows", "F4RHI_CONTACTSHADOWS", "0" },
     { "LightLimitFix", "F4RHI_LIGHTSHADOWS", "0" },
     { "VanillaPBR", "F4RHI_GGX", "0" }, { "VanillaPBR", "F4RHI_METAL", "0" }, { "VanillaPBR", "F4RHI_RTREFLECT", "0" },
-    { "TruePBR", "F4RHI_GGX", "0" }, { "TruePBR", "F4RHI_METAL", "0" }, { "TruePBR", "F4RHI_RTREFLECT", "0" }, { "TruePBR", "F4RHI_SKIN", "0" }, { "TruePBR", "F4RHI_HAIR", "0" },   // (after 0.6.0) its own surface data in the G-buffer and its own light shaders
+    { "TruePBR", "F4RHI_GGX", "0" }, { "TruePBR", "F4RHI_METAL", "0" }, { "TruePBR", "F4RHI_RTREFLECT", "0" }, { "TruePBR", "F4RHI_SKIN", "0" }, { "TruePBR", "F4RHI_HAIR", "0" },   // (0.6.1) its own surface data in the G-buffer and its own light shaders
+    { "TruePBR", "F4RHI_LIGHTSHADOWS", "0" },   // our lamps know neither its metal nor its gloss: a PBR surface would lose its highlights under them. Bounced light takes its surface colour: f4rhi.cpp, kAdd
     { "DynamicCubemaps", "F4RHI_RTREFLECT", "0" },
+    { "HairSpecular", "F4RHI_HAIR", "0" }, { "Skin", "F4RHI_SKIN", "0" }, { "WetnessEffects", "F4RHI_WETGROUND", "0" },   // (0.6.1)
     { "WaterEffects", "F4RHI_RTREFLECT_WATER", "0" }, { "WaterEffects", "F4RHI_WAVES", "0" }, { "WaterEffects", "F4RHI_FOAM", "0" }, { "WaterEffects", "F4RHI_WATER_COLOUR", "0" },
     { "UnifiedWater", "F4RHI_RTREFLECT_WATER", "0" }, { "UnifiedWater", "F4RHI_WAVES", "0" }, { "UnifiedWater", "F4RHI_FOAM", "0" }, { "UnifiedWater", "F4RHI_WATER_COLOUR", "0" },
     { "PerformanceOverlay", "F4RHI_COUNTER", "0" },
@@ -59,6 +61,13 @@ inline void Feature(const char* name)
 {
     Add(S().on, sizeof S().on, name);
     for (const char* d : kDevice) if (!strcmp(d, name)) S().device = true;
+}
+
+// A feature of Community Shaders that is on, by its name (after Start()).
+inline bool On(const char* name)
+{
+    if (!S().shaders) return false;
+    char list[sizeof S().on + 2], word[64]; sprintf_s(list, "%s, ", S().on); sprintf_s(word, "%s, ", name); const char* at = strstr(list, word); return at && (at == list || at[-1] == ' ');
 }
 
 // Before Start(). AFTERGLOW_MODS=0: as if none were there (tests). `found`: their names, `gave`: what was held for them.
@@ -96,7 +105,6 @@ inline void Start(const char* folder)
     if (s.device) { SetEnvironmentVariableA("F4RHI_MODE", "dx11"); return; }   // (StartDefaults then switches nothing on)
     if (!s.shaders) return;   // its features draw nothing: ours stay
     NoPlan();
-    char list[sizeof s.on + 2]; sprintf_s(list, "%s, ", s.on);
-    for (const Rule& r : kRules) { char word[64]; sprintf_s(word, "%s, ", r.feature); const char* at = strstr(list, word); if (at && (at == list || at[-1] == ' ')) Hold(r.option, r.value); }
+    for (const Rule& r : kRules) if (On(r.feature)) Hold(r.option, r.value);
 }
 }   // namespace community

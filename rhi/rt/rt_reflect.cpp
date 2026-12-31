@@ -190,7 +190,7 @@ void Reflections::Dispatch(ID3D12GraphicsCommandList4* list, int pipeline, const
 {
     const Frame& f = frame_.scene;
     ID3D12Resource* srv[kSrvs] = { blue_.r.Get(), f.depth, f.normal, f.motion, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, frame_.material, frame_.prevColor, frame_.skyCube, frame_.envmap,
-                                   waterBound_ ? wgeo_.r.Get() : settings.metal || settings.wet ? frame_.albedo : nullptr, waterBound_ ? wraw_.r.Get() : frame_.skyDome };   // (bound for the resolve alone: the water pass writes them)
+                                   waterBound_ ? wgeo_.r.Get() : settings.metal || settings.wet || settings.motion ? frame_.albedo : nullptr, waterBound_ ? wraw_.r.Get() : frame_.skyDome };   // (bound for the resolve alone: the water pass writes them)
     ID3D12Resource* out[kUavs] = {};
     for (int i = 0; i < 6; ++i) if (own[i]) { Use(list, *own[i], kRead); srv[4 + i] = own[i]->r.Get(); }
     for (int i = 0; i < kUavs; ++i) if (uav[i]) { Use(list, *uav[i], kWrite); out[i] = uav[i]->r.Get(); }
