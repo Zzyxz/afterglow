@@ -6840,7 +6840,7 @@ __declspec(dllexport) int __cdecl F4RHI_LightShadows(int stage, void* light, uns
             const float to = cls[i] == rtp::LC_FILL ? goal : 1.0f; const unsigned char skip = (unsigned char)((lights[i].flags >> rtp::LIGHT_SKIP_SHIFT) & 63);
             auto it = was.find(keys[i]); const bool fresh = it == was.end() || now - it->second.at > 60;
             if (tell && (fresh || it->second.cls != cls[i] || it->second.skip != skip)) Log("lamp %p: %s, class %d -> %d, stop %d -> %d, colour %.2f, at %.0f %.0f %.0f", keys[i], fresh ? "new" : "changed", fresh ? -1 : it->second.cls, cls[i], fresh ? -1 : it->second.skip * 4, skip * 4, lights[i].color[1], lights[i].pos[0], lights[i].pos[1], lights[i].pos[2]);
-            float dim = fresh ? to : it->second.dim; const float step = fabsf(1 - goal) / 30; dim = dim < to ? (dim + step < to ? dim + step : to) : (dim - step > to ? dim - step : to);
+            float dim = fresh ? to : it->second.dim; const float step = (std::max)(fabsf(1 - goal), 0.25f) / 30; dim = dim < to ? (dim + step < to ? dim + step : to) : (dim - step > to ? dim - step : to);
             was[keys[i]] = { now, dim, cls[i], skip };
             if (LampSmooth() && dim != to && to > 0) for (int k = 0; k < 3; ++k) lights[i].color[k] *= dim / to;   // (the fill mode below multiplies by `to`)
         }
