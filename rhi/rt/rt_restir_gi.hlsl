@@ -254,7 +254,7 @@ void rg_sample_packed(uint3 id : SV_DispatchThreadID, uint me : SV_GroupIndex)
     GroupMemoryBarrierWithGroupSync();
     GSurf s = (GSurf)0; Reservoir prev = Empty(); RtHit h = (RtHit)0;
     bool inside = all(hp < r_traceSize), surface = false, have = false, traces = false, validate = false, hit = false, same = false;
-    uint seed = Seed(hp, 1), sd = 0; float3 from = 0, d = 0, base = 0;
+    uint seed = Seed(hp, 1), sd = 0; float3 from = 0, d = 0, base = 0, albedo = 0;
     if (inside) surface = GBuffer(hp * r_ratio, s);
     if (surface) {
         from = s.pos + s.n * Bias(s.dist);
@@ -275,12 +275,13 @@ void rg_sample_packed(uint3 id : SV_DispatchThreadID, uint me : SV_GroupIndex)
             float3 p = from + d * h.t; uint2 sp = uint2(sd & 63, (sd >> 6) & 63); uint k = sd >> 12; bool lit;
             base = ShadeUnlit(sp, k, p, h, lit);
             if (lit) {
+                albedo = Thrown(h.albedo);
                 gs_slot[me].from = p + h.normal * g_rayBias; gs_slot[me].body = g_rtBody; gs_slot[me].seed = sd;
                 float nl = (g_flags & RT_FLAG_SUN) ? dot(h.normal, g_toSun) : 0;
-                if (nl > 0) { gs_slot[me].sun = PackC(h.albedo * g_sunColor * nl); InterlockedAdd(gs_front, 1, at); gs_list[at] = me; }
+                if (nl > 0) { gs_slot[me].sun = PackC(g_sunColor * nl); InterlockedAdd(gs_front, 1, at); gs_list[at] = me; }
                 uint first, lights; bool grid;
                 if (LightList(p, first, lights, grid)) {
-                    float3 to; float tMax; float3 c = h.albedo * LocalLightPick(p, h.normal, Rand(sp, k, 4), Rand(sp, k, 5), first, lights, grid, to, tMax);
+                    float3 to; float tMax; float3 c = albedo * LocalLightPick(p, h.normal, Rand(sp, k, 4), Rand(sp, k, 5), first, lights, grid, to, tMax);
                     if (tMax < 0) base += c;
                     else if (any(c > 0)) { gs_slot[me].lamp = PackC(c); gs_slot[me].to = to; gs_slot[me].tMax = tMax; InterlockedAdd(gs_back, 1, at); gs_list[2 * GN - 1 - at] = me; }
                 }
@@ -300,7 +301,9 @@ void rg_sample_packed(uint3 id : SV_DispatchThreadID, uint me : SV_GroupIndex)
     if (!surface) { StoreReservoir(hp, Empty()); return; }
     if (!traces) { StoreReservoir(hp, prev); return; }
     // from here as rg_sample
-    float3 lo = ClampLuma(base + UnpackC(gs_slot[me].sun) + UnpackC(gs_slot[me].lamp));
+    float3 sunlight = UnpackC(gs_slot[me].sun);
+    if (any(sunlight > 0)) sunlight = albedo * SunTint(sunlight, 1, d);
+    float3 lo = ClampLuma(base + sunlight + UnpackC(gs_slot[me].lamp));
     if (validate) { if (!same) { prev.seed = sd; prev.sky = !hit; prev.pos = hit ? from + d * h.t : d; prev.n = HIT_FACE(h); } prev.Lo = lo; prev.age = 0; StoreReservoir(hp, prev); return; }
     Reservoir r = Empty(); float wSum = Luma(lo) * 3.14159265;
     r.seed = sd; r.sky = !hit; r.pos = hit ? from + d * h.t : d; r.n = HIT_FACE(h); r.Lo = lo; r.M = 1;
