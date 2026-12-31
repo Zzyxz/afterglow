@@ -11,7 +11,7 @@ with DLSS or FSR upscaling, frame generation and fixes for high frame rates.
 </p>
 
 <p align="center">
-<a href="https://github.com/local-ai-demon/afterglow/releases/latest"><img alt="version: 0.8.0" src="https://img.shields.io/badge/version-0.8.0-E8A33D?style=flat-square"></a>
+<a href="https://github.com/local-ai-demon/afterglow/releases/latest"><img alt="version: 0.8.1" src="https://img.shields.io/badge/version-0.8.1-E8A33D?style=flat-square"></a>
 <a href="#requirements"><img alt="game: Fallout 4 1.10.163 and 1.11.240" src="https://img.shields.io/badge/game-Fallout%204%201.10.163%20%7C%201.11.240-3B6EA5?style=flat-square"></a>
 <a href="#how-it-works"><img alt="renderer: Direct3D 12 + DXR 1.1" src="https://img.shields.io/badge/renderer-Direct3D%2012%20+%20DXR%201.1-3B6EA5?style=flat-square"></a>
 <a href="#licence"><img alt="licence: MIT and CC0" src="https://img.shields.io/badge/licence-MIT%20and%20CC0-4C9A5B?style=flat-square"></a>
@@ -21,18 +21,18 @@ with DLSS or FSR upscaling, frame generation and fixes for high frame rates.
 <a href="https://www.nexusmods.com/fallout4/mods/113483"><img alt="Download on Nexus Mods" height="48" src="https://img.shields.io/badge/Download%20on-Nexus%20Mods-E6832B?style=for-the-badge&labelColor=1D1D21"></a>
 </p>
 
-<p align="center"><b>Afterglow 0.8.0</b> &nbsp;·&nbsp; Choose the file that matches your game version</p>
+<p align="center"><b>Afterglow 0.8.1</b> &nbsp;·&nbsp; Choose the file that matches your game version</p>
 
 <div align="center">
 
 | Fallout 4 | F4SE | Download |
 |---|---|---|
-| **1.10.163** | 0.6.23 | [Afterglow v0.8.0 - 1.10.163.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.8.0/Afterglow.v0.8.0.-.1.10.163.zip) |
-| **1.11.240** | 0.7.9 | [Afterglow v0.8.0 - 1.11.240.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.8.0/Afterglow.v0.8.0.-.1.11.240.zip) |
+| **1.10.163** | 0.6.23 | [Afterglow v0.8.1 - 1.10.163.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.8.1/Afterglow.v0.8.1.-.1.10.163.zip) |
+| **1.11.240** | 0.7.9 | [Afterglow v0.8.1 - 1.11.240.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.8.1/Afterglow.v0.8.1.-.1.11.240.zip) |
 
 </div>
 
-<p align="center"><a href="https://github.com/local-ai-demon/afterglow/releases/tag/v0.8.0">Release notes</a> &nbsp;·&nbsp; <a href="https://www.nexusmods.com/fallout4/mods/113483?tab=description">Nexus Mods</a></p>
+<p align="center"><a href="https://github.com/local-ai-demon/afterglow/releases/tag/v0.8.1">Release notes</a> &nbsp;·&nbsp; <a href="https://www.nexusmods.com/fallout4/mods/113483?tab=description">Nexus Mods</a></p>
 
 <p align="center">
 <a href="#side-by-side"><b>Screenshots</b></a> &nbsp;·&nbsp;
@@ -54,7 +54,7 @@ Ray tracing needs a **DXR 1.1** graphics card (GeForce RTX, Radeon RX 6000 or ne
 The [plugin](plugin/README.md) leaves `Fallout4.exe` untouched. To uninstall, remove Afterglow in your mod manager.
 
 > [!IMPORTANT]
-> Testing for 0.8.0 so far covers one PC with an AMD card running Linux and Proton.
+> Testing for 0.8.1 so far covers one PC with an AMD card running Linux and Proton.
 > See [compatibility and testing](#compatibility-and-testing) for Windows, other graphics cards and other mods.
 
 > [!NOTE]
@@ -136,6 +136,8 @@ come from these 4K runs.</sub>
 
 ## Features
 
+**Version 0.8.1** is a hotfix: it fixes a crash after loading with some mod lists and calms the lamps' glow.
+
 **Version 0.8.0** adds path tracing and DLSS 5 neural rendering on AMD cards, both experimental, and a new settings window.
 
 **Version 0.6.0** adds wet streets, volumetric clouds, ground fog, rainbows, first-person shadows, HDR10 and NVIDIA Reflex.
@@ -208,7 +210,7 @@ Both fixes still need confirmation from affected players. If either problem pers
 
 ### Compatibility and testing
 
-- **Afterglow 0.8.0** was tested on both supported game versions with a Radeon RX 7900 XTX under Linux with Proton.
+- **Afterglow 0.8.1** was tested on both supported game versions with a Radeon RX 7900 XTX under Linux with Proton.
   Testing on Windows and on NVIDIA and Intel cards is still pending, including Reflex, HDR on Windows, and neural rendering on RX 9000 cards and on Windows.
   DLSS and Ray Reconstruction worked in **0.4.0** on a GeForce RTX 3070 Ti Laptop running Windows 11.
 - **[Fallout 4 Community Shaders 0.6.0](plugin/README.md#fallout-4-community-shaders)** takes priority for effects both mods provide.
@@ -376,7 +378,7 @@ AMD's FSR SDK, NVIDIA's DLSS SDK if you want DLSS, each from its owner, and no g
 | `Afterglow.dll` | `Data\F4SE\Plugins\` |
 | `amd_fidelityfx_*.dll` or the other files of your card's maker | `Data\F4SE\Plugins\Afterglow\` |
 
-Or install the archive for your game version from the [0.8.0 release](https://github.com/local-ai-demon/afterglow/releases/tag/v0.8.0) with your mod manager; `plugin/package.sh` makes the same archives from your own build. To go back, remove the mod: nothing else was changed. Coming from an
+Or install the archive for your game version from the [0.8.1 release](https://github.com/local-ai-demon/afterglow/releases/tag/v0.8.1) with your mod manager; `plugin/package.sh` makes the same archives from your own build. To go back, remove the mod: nothing else was changed. Coming from an
 earlier Afterglow: put your original `Fallout4.exe` back and delete `f4rhi.dll`.
 
 <details>
@@ -442,6 +444,7 @@ need an NVIDIA card; some need files made from your game data in `.local\`.
   Direct3D 12 renderer, the ray tracing and everything else this version starts from, up to version 1.3.
 - [momusdigital/f4_decomp](https://github.com/momusdigital/f4_decomp), by momusdigital and the contributors named in
   [`CREDITS.md`](CREDITS.md): the decompiled source.
+- Zzyxz: the fixes for texture writes past a texture's end, water level with algae and the lamps' glow (0.8.1).
 - StarMrGamer: the idea of one shared ray query for all rays of a shader (Fallout4-RT 1.3), used here in our own form.
 - NVIDIA for DLSS and Reflex, AMD for FSR and Anti-Lag 2, and the F4SE team for the script extender.
   Neither NVIDIA nor AMD sponsors or endorses Afterglow.
