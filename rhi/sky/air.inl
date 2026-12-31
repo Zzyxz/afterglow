@@ -6,7 +6,7 @@ static void GodraysTraceDesc(D3D12_GRAPHICS_PIPELINE_STATE_DESC& p, ID3D12RootSi
 struct LampAir {
     enum { kMax = 64, kSlots = 6 }; bool tried = false, ok = false; ComPtr<ID3D12PipelineState> pso; ComPtr<ID3D12DescriptorHeap> rtvHeap; ComPtr<ID3D12Resource> upload, tex12; float* uploadAt = nullptr; int slot = 0;
     ComPtr<ID3D11Texture2D> tex11, kept[2]; ComPtr<ID3D11RenderTargetView> keptTo[2]; ComPtr<ID3D11ShaderResourceView> srv, depthSrv, keptFrom[2]; ComPtr<ID3D11PixelShader> keep, lay; ComPtr<ID3D11BlendState> blend; ComPtr<ID3D11Buffer> cb;
-    UINT width = 0, height = 0; int now = 0; UINT64 keptAt = 0, readAt = 0, said = 0; float before[16], pos[3], on = 0; double inv[16]; long frames = 0; double ms = 0;
+    UINT width = 0, height = 0; int now = 0; UINT64 keptAt = 0, readAt = 0, said = 0; float before[16], pos[3], on = 0, rays = 2; double inv[16]; long frames = 0; double ms = 0;
 };
 static LampAir la;
 static const char kLampAirText[] =
@@ -62,7 +62,8 @@ static float LampAirPlace(rtp::Light& l, const float* posAdjust, UINT64 frame)
 }
 static void LampAirPrepare(void* a, void* b, float ground, const float* drift, float base, float height)   // ground: how much the ground fog adds to the dust (0: none)
 {
-    lad.due = false; g_traceAlso.due = false; if (!la.readAt || g_presentIndex + 1 - la.readAt >= 30) { la.readAt = g_presentIndex + 1; char e[16]; const float v = f4opt::Env("F4RHI_LAMPAIR", e, sizeof e) ? (float)atof(e) : 0, on = v > 0 && v <= 10 ? v : 0; if (on != la.on) { la.on = on; Log("lamps in the air (F4RHI_LAMPAIR): %.2f", on); } }
+    lad.due = false; g_traceAlso.due = false; if (!la.readAt || g_presentIndex + 1 - la.readAt >= 30) { la.readAt = g_presentIndex + 1; char e[16]; const float v = f4opt::Env("F4RHI_LAMPAIR", e, sizeof e) ? (float)atof(e) : 0, on = v > 0 && v <= 10 ? v : 0; if (on != la.on) { la.on = on; Log("lamps in the air (F4RHI_LAMPAIR): %.2f", on); }
+        const int n = f4opt::Env("F4RHI_LAMPAIR_RAYS", e, sizeof e) ? atoi(e) : 2; const float rays = n >= 4 ? 4.0f : n >= 2 || n < 1 ? 2.0f : 1.0f; if (rays != la.rays) { la.rays = rays; Log("lamps in the air: %.0f shadow rays a cell (F4RHI_LAMPAIR_RAYS)", rays); } }
     if (!(la.on > 0) || !a || !b || g.mode != 3 || !Bridged() || dv.failed || !scene.ok || !scene.root || classic::NoHaze()) return;
     LightRead2 lr; if (!ReadSunAndAmbient(&lr)) return; const UINT64 frame = g_presentIndex + 1; CameraRead cam = {}; CameraPick pick = {}; RayViewArgs ray = {}; ray.fromGame = true; ray.depthMin = GameDepthMin(); ray.bias = 1.0f;
     if (!ReadCameraCache(&cam, &pick) || !ClipToWorld(cam.viewProj, cam.viewDir, ray.clipToWorld, nullptr)) return; memcpy(ray.posAdjust, cam.posAdjust, sizeof ray.posAdjust); if (!ReadSun(ray.toSun)) { ray.toSun[0] = ray.toSun[1] = 0; ray.toSun[2] = 1; }
@@ -87,7 +88,7 @@ static void LampAirPrepare(void* a, void* b, float ground, const float* drift, f
     }
     rtp::Light* to = (rtp::Light*)la.uploadAt + la.slot * LampAir::kMax; const UINT64 address = la.upload->GetGPUVirtualAddress() + (UINT64)la.slot * LampAir::kMax * sizeof(rtp::Light); la.slot = (la.slot + 1) % LampAir::kSlots; for (size_t i = 0; i < list.size(); ++i) to[i] = list[i].l;
     const float sigma = (lr.interior ? 0.95e-4f : 0.8e-4f) * la.on; float c[32] = {}; memcpy(c, ray.clipToWorld, 64); const UINT size = (RenderW() & 0xffff) | (RenderH() << 16), count = (UINT)list.size(); memcpy(&c[16], &size, 4); memcpy(&c[17], &count, 4); c[18] = (float)(g_presentIndex % 64); c[19] = ray.depthMin; memcpy(&c[20], cam.posAdjust, 12); c[23] = sigma;
-    c[24] = drift ? drift[0] : (float)fmod(NowMs() * 0.004, 43520.0); c[25] = drift ? drift[1] : 0; c[26] = base; c[27] = height > 1 ? height : 3000; c[28] = lr.interior ? 0 : ground; c[29] = reach; c[30] = 2;
+    c[24] = drift ? drift[0] : (float)fmod(NowMs() * 0.004, 43520.0); c[25] = drift ? drift[1] : 0; c[26] = base; c[27] = height > 1 ? height : 3000; c[28] = lr.interior ? 0 : ground; c[29] = reach; c[30] = 2; c[31] = la.rays;
     const D3D12_RECT run = { 0, 0, (LONG)((RenderW() + 3) / 4), (LONG)((RenderH() + 3) / 4) }; TraceAlso& t = g_traceAlso; t.due = lad.due = true; t.pso = la.pso.Get(); t.target = la.tex12.Get(); t.rtv = la.rtvHeap->GetCPUDescriptorHandleForHeapStart(); memcpy(t.c, c, sizeof c); t.extra = address; t.run = run; t.name = "lamps in the air";
     lad.ray = ray; lad.room = lr.interior; memcpy(lad.amb, lr.amb[3], 12); lad.reach = reach; memcpy(la.inv, inv, sizeof inv); la.ms += NowMs() - t0;
     if (++la.frames && g_presentIndex - la.said > 1200) { la.said = g_presentIndex; Log("lamps in the air: %u of %zu lamps (%.1f a frame at their bulbs, %.1f fill lights left out), %s, ground fog adds %.2f, daylight %.3f, %.2f ms a frame on the main thread", count, g_airLamps.size(), (double)g_airMoved / la.frames, (double)g_airLeft / la.frames, lr.interior ? "a room" : "outdoors", c[28], day, la.ms / la.frames); la.ms = 0; la.frames = 0; g_airMoved = g_airLeft = 0; }

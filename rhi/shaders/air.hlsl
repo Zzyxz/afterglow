@@ -1,11 +1,11 @@
 // Lamps in the air (F4RHI_LAMPAIR; rhi\sky\air.inl): what dust and fog between the eye and the surface send of the lamps' light, one pixel in sixteen. Every lamp whose
 // reach the view ray crosses is weighed at two points of it (closer together near the lamp); one of all those points is picked by its weight and gets one
-// shadow ray. The mean of four such picks, a quarter of a step apart: one alone flickered. rgb: that light; alpha: how far the ray went. Compiled by rhi\build.ps1 with dxc into out\air_ps.h.
+// shadow ray. The mean of 1, 2 or 4 such picks (F4RHI_LAMPAIR_RAYS), evenly apart: 0.19, 0.35 and 0.65 ms in Diamond City (RX 7900 XTX, 1440p Quality), each calmer than the one before. rgb: that light; alpha: how far the ray went. Compiled by rhi\build.ps1 with dxc into out\air_ps.h.
 Texture2D<float> depthTex : register(t0);
 RaytracingAccelerationStructure scene : register(t1);
 #include "cutout.hlsli"
 StructuredBuffer<float4> lamps : register(t5);   // four rows a lamp, as rtp::Light: place, reach; colour, flags; axis, the cone's cosine; three numbers of its falloff, the cone's exponent
-cbuffer c : register(b0) { row_major float4x4 clipToWorld; uint sizePacked; uint count; float frame; float depthMin; float3 origin; float sigma; float2 drift; float base; float height; float ground; float reach; float peak; float pad; }
+cbuffer c : register(b0) { row_major float4x4 clipToWorld; uint sizePacked; uint count; float frame; float depthMin; float3 origin; float sigma; float2 drift; float base; float height; float ground; float reach; float peak; float rays; }
 #define GODRAY_LIT(p, s) 0
 #include "../rt/rt_godrays.hlsli"
 float3 Unproject(float2 ndc, float d) { float4 p = mul(clipToWorld, float4(ndc, d, 1)); return p.xyz / p.w; }
@@ -16,7 +16,7 @@ float Thick(float3 p)   // of the air at a place, 1: plain dust. Outdoors the gr
 float3 LampSample(uint2 cell, float3 eye, float3 dir, float len, float phase)
 {
     float r1 = frac(52.9829189 * frac(dot(float2(cell) + 5.588238 * frame, float2(0.06711056, 0.00583715)))), r2 = frac(r1 * 7.13 + frame * 0.61803399 + float(cell.x & 3) * 0.25 + float(cell.y & 3) * 0.0625);
-    r1 = frac(r1 + phase * 0.25); r2 = frac(r2 + phase * 0.61803399);
+    r1 = frac(r1 + phase / rays); r2 = frac(r2 + phase * 0.61803399);
     float sum = 0; float3 hue = 0, from = 0, to = 0; float dist = 0, skip = 0;
     [loop] for (uint i = 0; i < count; ++i) {
         float4 l = lamps[i * 4]; float3 o = l.xyz - eye; float m = dot(o, dir), h = l.w * l.w - (dot(o, o) - m * m); if (h <= 0) continue; h = sqrt(h); float t0 = max(m - h, 0), t1 = min(m + h, len); if (t1 <= t0) continue;
@@ -40,6 +40,6 @@ float4 main(float4 pos : SV_Position) : SV_Target
     px = GodRayPicksFar(cell) ? high : low; float2 at = float2(px) + 0.5, ndc = float2(at.x / size.x * 2 - 1, 1 - at.y / size.y * 2); float3 eye = Unproject(ndc, 0), dir = normalize(Unproject(ndc, 1) - eye);
     float raw = depthTex.Load(int3(px, 0)), len = reach; if (raw < 0.99999) len = min(len, length(Unproject(ndc, saturate((raw - depthMin) / (1 - depthMin))) - eye));
     float3 light = 0;
-    [loop] for (uint j = 0; j < 4; ++j) light += LampSample(cell, eye, dir, len, float(j));
-    return float4(light * 0.25, len);
+    [loop] for (uint j = 0; j < uint(rays); ++j) light += LampSample(cell, eye, dir, len, float(j));
+    return float4(light / rays, len);
 }
