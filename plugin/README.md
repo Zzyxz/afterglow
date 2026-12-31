@@ -107,6 +107,16 @@ a mod of its own; without it nothing opens. With it: End, *Community Shaders > A
 
 `Afterglow.log` says what was found: the lines begin with `community shaders:`. How it works: [`docs/port/community_shaders.md`](../docs/port/community_shaders.md).
 
+### Atmospheric Rendering Overhaul (ARO)
+
+Nothing needs to be set. When `AtmosphereP0.dll` is installed, Afterglow leaves clouds, cloud shadows, rainbow, sunbeams, light in the air, fog, bounced light
+and water to it for that session, and keeps sun shadows, lamps, reflections on metal, skin, wet ground, upscaling and frame generation. `Afterglow.log` says so
+in a line that begins with `other mods:`. Tested outdoors by day with r1.0M1-beta on game version 1.10.163, the only one ARO supports.
+
+### Another mod's upscaler
+
+Set Afterglow's own Upscaling to Off (F10); two upscalers at once do not work. Tested with "FSR3 DLSS XeSS - Upscaling" 1.5.3 with FSR.
+
 ## How it is made
 
 `sites.txt` lists the places; `sites.py <your Fallout4.exe>` measures them (length, checksum) into `sites.inc`, which holds no bytes of the

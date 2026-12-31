@@ -1,0 +1,56 @@
+# Afterglow 0.8.2 (hotfix)
+
+**Choose the download for your game version**
+
+| Fallout 4 | F4SE | Download |
+|---|---|---|
+| **1.10.163** | 0.6.23 | [Afterglow v0.8.2 - 1.10.163.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.8.2/Afterglow.v0.8.2.-.1.10.163.zip) |
+| **1.11.240** | 0.7.9 | [Afterglow v0.8.2 - 1.11.240.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.8.2/Afterglow.v0.8.2.-.1.11.240.zip) |
+
+### Fixed
+
+- **Crash when the Pip-Boy opens with upscaling on** ([#6](https://github.com/local-ai-demon/afterglow/pull/6)). Found by a player, fixed by **[Zzyxz](https://github.com/Zzyxz)**. The Pip-Boy opened and closed without trouble in our tests on both game versions.
+- **Another mod's upscaler beside Afterglow.** Shadows and bounced light lay in the wrong place, shade turned black, and the picture could be enlarged from its upper left corner. Afterglow now follows the other mod's render size and leaves its finished picture alone. Two functions of Direct3D 11 that such mods use were missing and are there now. Tested with "FSR3 DLSS XeSS - Upscaling" 1.5.3 (FSR). Set Afterglow's own Upscaling to Off when you use another one.
+- **Held at 60 FPS on 120, 144 and 240 Hz displays.** With VSync on, the game asked for every second to fourth refresh. It now gets every one: 188 FPS instead of 60 in our test at 240 Hz.
+- **Crashes when Windows runs short of memory.** A player's log ended with less than 1 GB left of RAM and page file together. Afterglow now holds textures back before that, and the log says so with advice ("memory: SHORT"). If you see it, let Windows manage the page file or make it larger.
+- **Overlays on skin, such as tattoos, losing patches at most angles.** A layer drawn exactly on a surface no longer loses that tie. We could not reproduce the report, so please tell us if it is gone.
+- **The view no longer jumps at door sills** in first person.
+- **Invalid texture views are refused** as Direct3D 11 does, instead of reaching the graphics driver.
+
+### Works together
+
+- **Atmospheric Rendering Overhaul (ARO)** is recognised at the start. Afterglow leaves the sky, clouds, fog, sunbeams, bounced light and water to it and keeps sun shadows, lamps, wet ground and upscaling. Nothing to set, and your choices return when ARO is removed. Tested outdoors by day with r1.0M1-beta.
+- **True PBR of Community Shaders** (its development builds after 0.6.0): Afterglow steps aside for its materials. Not tested yet.
+- The log now names the other F4SE plugins, and a `dxgi.dll` or `d3d11.dll` in the game's folder.
+
+### New settings (F10)
+
+- **Picture brightness, contrast and saturation** (Colour). For a picture that looks washed out, try contrast 30 to 50. Menus are not changed. Off at first.
+- **Half the bounced rays** (off at first): saves 0.4 ms a frame in Sanctuary by day and 0.6 ms in Diamond City at night.
+- **FSR version**: FSR 3.1 takes 0.3 ms a frame where FSR 4 takes 1.1 ms. For Radeon cards that run FSR 4; needs a restart.
+
+### Faster and better looking
+
+- Indoors, where the sun gives no light, its shadows are no longer traced: 4.1 instead of 4.6 ms in Vault 111.
+- The filters for lamps and bounced light are narrower: 0.13 ms less in Diamond City, and a little sharper.
+- Metal on weapons reflects like metal.
+
+(All times: Radeon RX 7900 XTX, 2560 x 1440, FSR Quality.)
+
+### Thanks
+
+Zzyxz for the Pip-Boy fix, and the player who sent the crash report. Several changes follow **[Fallout4-RT 1.4.4](https://github.com/theSchizz92/Fallout4-RT)** by theSchizz92 and its contributors warny and StarMrGamer.
+
+### From 0.8.0
+
+Path tracing and neural rendering are still **experimental** and off by default. What they do and which cards they need is in the [0.8.0 notes](https://github.com/local-ai-demon/afterglow/releases/tag/v0.8.0).
+
+**Install:** add the archive to your mod manager, or unpack it into the game's `Data` folder. Start the game with `f4se_loader.exe`. A graphics card with DXR 1.1 is needed. `Fallout4.exe` is never changed. Updating: replace the older version. If you use neural rendering and your mod manager empties the folder, put your `nvngx_dlssnr.dll` back in.
+
+**Remove:** disable the mod, or delete `Data\F4SE\Plugins\Afterglow.dll` and the `Afterglow` folder beside it.
+
+**Tested on** a Radeon RX 7900 XTX (Linux with Proton), on both game versions. **Not tested by us:** Windows, RX 9000, and NVIDIA and Intel cards. ENB and ReShade are not expected to work.
+
+**Reporting a problem:** attach `Data\F4SE\Plugins\Afterglow\Afterglow.log` before starting the game again. Each start overwrites it. With Mod Organizer 2 it is in the "overwrite" folder. The log contains folder paths.
+
+<sub>Neural rendering runs through Mochi (MIT) by mochizuki0323, RX 7000 version by mauri870. DLSS is by NVIDIA (NVIDIA RTX™), FSR by AMD; their licences are in the archives. Afterglow is not sponsored or endorsed by either.</sub>
