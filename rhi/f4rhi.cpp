@@ -6057,7 +6057,7 @@ static bool PathRender(const rtp::Frame& f, rtp::Frame& used, const double* clip
     c.flags &= ~(rtp::FLAG_LIT | rtp::FLAG_ALL_LIGHTS); if (!p.tail) c.flags &= ~(rtp::FLAG_FEEDBACK | rtp::FLAG_CACHE);
     rtp::RestirSettings& s = rn.path.settings; const bool refine = p.still && p.stillFrames > 12;
     s.temporal = p.reuse >= 1; s.spatial = p.reuse >= 2; s.maxHistory = p.history; s.spatialCount = p.neighbours; s.debug = p.view > 1 ? p.view - 1 : 0;
-    s.denoise = p.denoise && !RrActive(); s.atrous = refine && p.stillFrames > 90 ? (std::max)(1u, p.filter - 2) : p.filter; s.history = refine ? (std::max)(p.smooth, (std::min)(p.stillFrames, 250u)) : p.smooth;
+    s.denoise = p.denoise && !RrActive(); s.atrous = refine && p.stillFrames > 90 ? (std::max)(3u, p.filter) - 2 : p.filter; s.history = refine ? (std::max)(p.smooth, (std::min)(p.stillFrames, 250u)) : p.smooth;
     rtp::RestirView v; v.jitter[0] = c.jitter[0]; v.jitter[1] = c.jitter[1]; v.clipHasJitter = true;
     rn.path.Render(rt.list.Get(), used, v); c.ptBounces = p.reflBounces;
     return true;
