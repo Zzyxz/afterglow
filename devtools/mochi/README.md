@@ -71,7 +71,7 @@ For the RDNA3 fork select `NR_GPU=rdna3` throughout, including shader generation
 
 - Sanctuary: 9.5 ms a frame without, 14.3 ms with one pass, 18.8 with two, 22.8 with three. At 75 % in Diamond City about 20.5 ms against 16.5 at 50 %.
 - Every setting switched live, path tracing and Mochi together, 50 to 75 % and back: no error, no device lost.
-- The network is made at startup beside the shaders (`agmochi::Prepare`, `N11_SetAlsoPrepare`), only with Mochi on and FSR in use, with
+- The network is made at startup beside the shaders (`agmochi::Prepare`, `N11_SetAlsoPrepare`), also with Mochi off, where the companion is installed and FSR in use, with
   its own bar and Esc to skip. With nothing cached 21 to 43 s in all; from the second start about a second. Switched on in
   play, or with another window size, it is made in the background and frames pass through until then.
 - Known: where new sky comes into the picture during a turn, a very faint weave shows for a moment.
