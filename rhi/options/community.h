@@ -36,6 +36,14 @@ inline const char* const kDevice[] = { "Upscaling", "FrameGeneration", "HDRDispl
 // from it (1.10.163, 0.6.0), so half a minute at the first start and up to 1.2 GB would be for nothing. F4RHI_PSOPLAN=1 prepares them all the same.
 inline void NoPlan() { if (!GetEnvironmentVariableA("F4RHI_PSOPLAN", nullptr, 0)) SetEnvironmentVariableA("F4RHI_PSOPLAN", "0"); }
 
+// Other mods that draw the same things, known by the DLL beside ours. As above: theirs wins, for the session, and the log says so.
+struct Mod { const char* dll; const char* name; Rule rules[20]; };
+inline const Mod kMods[] = {
+    { "AtmosphereP0.dll", "Atmospheric Rendering Overhaul (ARO)", {   // its own sky, clouds, fog, light in the air, bounced light and water reflections; its fog and soft shadows read the game's shadow maps
+        { "", "F4RHI_CLOUDS", "0" }, { "", "F4RHI_CLOUDSHADOWS", "0" }, { "", "F4RHI_RAINBOW", "0" }, { "", "F4RHI_GODRAYS", "0" }, { "", "F4RHI_LAMPAIR", "0" }, { "", "F4RHI_AIR", "0" }, { "", "F4RHI_FOG_BRIGHT", "1" }, { "", "F4RHI_FOG_FAR", "1" },
+        { "", "F4RHI_GI", "0" }, { "", "F4RHI_RTREFLECT_WATER", "0" }, { "", "F4RHI_WAVES", "0" }, { "", "F4RHI_FOAM", "0" }, { "", "F4RHI_WATER_COLOUR", "0" }, { "", "F4RHI_SUNCASCADES", "0" }, { "", "F4RHI_UMBRA_NOSHADOW", "0" } } },
+};
+
 struct State { bool installed = false, shaders = true, device = false; char dll[MAX_PATH] = ""; char on[512] = ""; char held[512] = ""; };
 inline State& S() { static State s; return s; }
 
@@ -51,6 +59,19 @@ inline void Feature(const char* name)
 {
     Add(S().on, sizeof S().on, name);
     for (const char* d : kDevice) if (!strcmp(d, name)) S().device = true;
+}
+
+// Before Start(). AFTERGLOW_MODS=0: as if none were there (tests). `found`: their names, `gave`: what was held for them.
+inline char* Found() { static char s[256]; return s; }
+inline char* Gave() { static char s[512]; return s; }
+inline void Mods(const char* folder)
+{
+    char e[8]; if (GetEnvironmentVariableA("AFTERGLOW_MODS", e, sizeof e) && e[0] == '0') return;
+    for (const Mod& m : kMods) {
+        char path[MAX_PATH + 64]; sprintf_s(path, "%s%s", folder, m.dll); if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) continue;
+        Add(Found(), 256, m.name); for (const Rule& r : m.rules) if (r.option) Hold(r.option, r.value);
+    }
+    strcpy_s(Gave(), 512, S().held); S().held[0] = 0;
 }
 
 // `folder`: Afterglow's own, with the last backslash: Data\F4SE\Plugins\. AFTERGLOW_COMMUNITY=0: as if it were not there (tests).

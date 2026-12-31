@@ -8701,11 +8701,12 @@ void F4Rhi_Start()
     // Before anything else reads a switch. g_frameTimeFlags was initialised from the environment before DllMain ran:
     // read again now that F4RHI_FRAMETIME may have been given its play value.
     char folder[MAX_PATH] = ""; { const DWORD got = GetModuleFileNameA(F4Self(), folder, MAX_PATH); char* slash = got && got < MAX_PATH ? strrchr(folder, '\\') : nullptr; if (slash) slash[1] = 0; else folder[0] = 0; }
-    const bool plugin = F4IsPlugin() && folder[0], speedGiven = GetEnvironmentVariableA("F4RHI_FRAMETIME", nullptr, 0) != 0; if (plugin) community::Start(folder);
+    const bool plugin = F4IsPlugin() && folder[0], speedGiven = GetEnvironmentVariableA("F4RHI_FRAMETIME", nullptr, 0) != 0; if (plugin) { community::Mods(folder); community::Start(folder); }
     if (community::S().device) SetEnvironmentVariableA("F4RHI_FRAMETIME", "0x8bf");   // the repairs of the game's speed need no renderer (as in f4opt::PlaySwitches)
     const bool defaults = f4opt::StartDefaults(); if (plugin) speedfix::Start(folder, speedGiven); g_frameTimeFlags.store(FrameTimeEnv());
     hangwatch::Start(); Log("f4rhi loaded"); Log(defaults ? "defaults: the play configuration is built in (a switch set in the environment or in f4rhi.ini wins; F4RHI_DEFAULTS=0: everything off unless set)"
                                       : "defaults: none (F4RHI_DEFAULTS=0, or F4RHI_MODE names a mode other than native): only what is set is on");
+    if (*community::Found()) Log("other mods: %s: Afterglow leaves its part of the picture to it for this session: %s", community::Found(), community::Gave());
     if (const community::State& cs = community::S(); cs.installed) {
         Log("community shaders: installed; features on: %s%s", cs.on[0] ? cs.on : "none", cs.shaders ? "" : " (its shaders are switched off)");
         if (cs.device) Log("community shaders: one of them needs the graphics device to itself. Afterglow's renderer stays off (no ray tracing, upscaling or frame generation of ours); the repairs of the game's speed stay on");
