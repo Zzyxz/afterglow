@@ -35,12 +35,16 @@ float3 Signal(int2 q) { float4 v = t_a.Load(int3(q, 0)); return (p_d & 16) ? v.a
 // a surface, 0 on the sky and outside the picture. (The lamps' shares with p_d bit 5: a = the unshadowed lamp light there, t_d.
 // Where no lamp reaches, the share says 1 and multiplies nothing; it must not tell a dark neighbour that it is lit.)
 #define TW 12
-groupshared float4 gs_tap[TW * TW]; groupshared float4 gs_geo[TW * TW];
+groupshared float4 gs_tap[TW * TW]; groupshared float4 gs_geo[TW * TW]; groupshared float gs_sq[TW * TW];
+// The mean square of a ray's brightness at a pixel, after spots_take has handed the surplus e of the bright ones round (after: with what it got, lum: as traced):
+// the 25 that share it are told of e * e / 25 each. They all got the same, so by their own spread they look like a light that has come on, and that is what the
+// history took them for: a faint square of 5 x 5, a dot in a dark room.
+float Square(float after, float lum) { const float moved = after - lum, e = moved > 0 ? moved * 25 : moved * (-25.0 / 24), low = min(after, lum); return low * low + e * e / 25; }
 [numthreads(8, 8, 1)]
 void temporal(uint3 id : SV_DispatchThreadID, uint3 inGroup : SV_GroupThreadID, uint me : SV_GroupIndex)
 {
     { int2 from = int2(id.xy - inGroup.xy) - 2, all = PassSize();
-      for (uint i = me; i < TW * TW; i += 64) { int2 q = from + int2(i % TW, i / TW); float4 gg = !any(q < 0) && !any(q >= all) ? t_geo.Load(int3(q, 0)) : 0; bool on = gg.w > 0; gs_geo[i] = gg; gs_tap[i] = on ? float4(Signal(q), (p_d & 40) == 40 ? Luma(t_d.Load(int3(q * p_a, 0)).rgb) + 1e-6 : 1) : 0; } }
+      for (uint i = me; i < TW * TW; i += 64) { int2 q = from + int2(i % TW, i / TW); float4 gg = !any(q < 0) && !any(q >= all) ? t_geo.Load(int3(q, 0)) : 0; bool on = gg.w > 0; gs_geo[i] = gg; gs_tap[i] = on ? float4(Signal(q), (p_d & 40) == 40 ? Luma(t_d.Load(int3(q * p_a, 0)).rgb) + 1e-6 : 1) : 0; gs_sq[i] = on && (p_d & 64) ? Square(Luma(gs_tap[i].rgb), t_a.Load(int3(q, 0)).a) : 0; } }
     GroupMemoryBarrierWithGroupSync();
     int2 px = id.xy; int2 size = PassSize(); if (px.x >= size.x || px.y >= size.y) return;
     float4 geo = t_geo.Load(int3(px, 0)); float3 raw = Signal(px);
@@ -55,11 +59,11 @@ void temporal(uint3 id : SV_DispatchThreadID, uint3 inGroup : SV_GroupThreadID, 
     }
 
     // this frame's neighbourhood: mean and spread, of the colour (for the clamp) and of the luma (variance while the history is short)
-    float3 m1 = 0, m2 = 0; float n = 0, alike = 0;   // alike: at the pixel's distance and facing the same way (the pixel itself counts)
+    float3 m1 = 0, m2 = 0; float n = 0, alike = 0, sq = 0;   // alike: at the pixel's distance and facing the same way (the pixel itself counts)
     for (int y = -2; y <= 2; ++y) for (int x = -2; x <= 2; ++x) {
         const uint at = (inGroup.y + 2 + y) * TW + inGroup.x + 2 + x; float4 c = gs_tap[at]; if (c.a <= 0) continue;
         const float4 gq = gs_geo[at]; if (abs(gq.w - geo.w) < 0.06 * geo.w && dot(gq.xyz, geo.xyz) > 0.85) alike += 1;
-        m1 += c.rgb; m2 += c.rgb * c.rgb; n += 1;
+        m1 += c.rgb; m2 += c.rgb * c.rgb; sq += gs_sq[at]; n += 1;
     }
     const bool scatter = (p_d & 128) && alike < 0.5 * n;   // (beside a straight edge it is 15 of 25)
     // p_d bits 3 and 5 together (the lamps' shares): in deep shadow one ray in dozens reaches a lamp and says "all of its light",
@@ -76,6 +80,7 @@ void temporal(uint3 id : SV_DispatchThreadID, uint3 inGroup : SV_GroupThreadID, 
         m1 += held - raw; m2 += held * held - raw * raw; raw = held;
     }
     m1 /= n; m2 /= n; float3 sd = sqrt(max(0, m2 - m1 * m1));
+    if (p_d & 64) { const float l1 = Luma(m1); sd = max(sd, sqrt(max(0, sq / n - l1 * l1)) * m1 / max(l1, 1e-4)); }
 
     // where this surface was last frame
     // The motion vector is the surface point's previous position minus its present one, both without the projection's

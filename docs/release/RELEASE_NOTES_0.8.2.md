@@ -14,6 +14,7 @@
 - **Held at 60 FPS on 120, 144 and 240 Hz displays.** With VSync on, the game asked for every second to fourth refresh. It now gets every one: 188 FPS instead of 60 in our test at 240 Hz.
 - **Crashes when Windows runs short of memory.** A player's log ended with less than 1 GB left of RAM and page file together. Afterglow now holds textures back before that, and the log says so with advice ("memory: SHORT"). If you see it, let Windows manage the page file or make it larger.
 - **Overlays on skin, such as tattoos, losing patches at most angles.** A layer drawn exactly on a surface no longer loses that tie. We could not reproduce the report, so please tell us if it is gone.
+- **Faint square dots in dark rooms**, best seen in Vault 111 (also in 0.8.1). A single bright bounced ray could pass for a change of light and showed as a dot for a moment. In our test in Vault 111 the dots fell by 85%, to the level without bounced light. Real changes of light are followed as fast as before.
 - **The view no longer jumps at door sills** in first person.
 - **Invalid texture views are refused** as Direct3D 11 does, instead of reaching the graphics driver.
 
