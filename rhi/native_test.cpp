@@ -744,6 +744,30 @@ static void S07d_ArrayUpdateSubresource(D dev, C ctx)
     ctx->PSSetShaderResources(1, 1, srvOne.GetAddressOf()); td.Draw("PSArr", 0, 0, 64, 0, 16, 16); td.Draw("PSArr", 1, 0, 64, 16, 16, 16);
     CapTex(dev, ctx, "four slices, two mips, and a one-slice view", t.tex.Get());
 }
+static void S07d2_UpdatePastTheLastSlice(D dev, C ctx)   // Direct3D 11 leaves such a write out
+{
+    ComPtr<ID3D11Texture2D> tex = Tex2D(dev, 16, 16, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_SHADER_RESOURCE, 1, 4); auto srv = SRV(dev, tex.Get());
+    for (UINT s : { 0u, 4u, 1u, 9u, 2u, 3u, 14u }) { MipData m; m.Add(16, 16, 40 + s * 4, 3); ctx->UpdateSubresource(tex.Get(), s, nullptr, m.levels[0].data(), m.pitch[0], 0); }
+    Target t = MakeTarget(dev, 64, 16); Clear(ctx, t.rtv.Get(), 0, 0, 0, 1); SetRT(ctx, t.rtv.Get());
+    auto point = Samp(dev, D3D11_FILTER_MIN_MAG_MIP_POINT, D3D11_TEXTURE_ADDRESS_CLAMP); ctx->PSSetSamplers(0, 1, point.GetAddressOf()); TexDraw td(dev, ctx);
+    ctx->PSSetShaderResources(1, 1, srv.GetAddressOf()); for (int s = 0; s < 4; ++s) td.Draw("PSArr", 0, (float)s, (float)s * 16, 0, 16, 16);
+    CapTex(dev, ctx, "the four slices there are", t.tex.Get());
+}
+static void S07d3_UpdateBoxes(D dev, C ctx)   // Direct3D 11 leaves out a box that is turned round or that cuts through a block; in a mip smaller than a block the box is a whole block
+{
+    struct Case { DXGI_FORMAT f; UINT mip; D3D11_BOX box; }; const DXGI_FORMAT rgba = DXGI_FORMAT_R8G8B8A8_UNORM, bc1 = DXGI_FORMAT_BC1_UNORM;
+    const Case k[] = { { rgba, 0, { 2, 2, 0, 9, 7, 1 } }, { rgba, 0, { 7, 0, 0, 6, 8, 1 } }, { rgba, 1, { 0, 6, 0, 8, 2, 1 } }, { bc1, 0, { 4, 4, 0, 12, 8, 1 } }, { bc1, 3, { 0, 0, 0, 4, 4, 1 } }, { bc1, 4, { 0, 0, 0, 4, 4, 1 } },
+        { bc1, 3, { 0, 0, 0, 2, 2, 1 } }, { bc1, 0, { 2, 2, 0, 10, 10, 1 } }, { bc1, 0, { 0, 0, 0, 6, 6, 1 } } };
+    std::vector<unsigned char> was(1024), now(1024); for (size_t i = 0; i < 1024; ++i) { was[i] = i % 8 < 4 ? (i & 1 ? 0x07 : 0xe0) : 0; now[i] = i % 8 < 4 ? (i & 1 ? 0xf8 : 0x00) : 0; }   // a green and a red block; as RGBA two colours each
+    const UINT n = sizeof k / sizeof *k; Target t = MakeTarget(dev, 80, 16 * n); Clear(ctx, t.rtv.Get(), 0, 0, 0, 1); SetRT(ctx, t.rtv.Get());
+    auto point = Samp(dev, D3D11_FILTER_MIN_MAG_MIP_POINT, D3D11_TEXTURE_ADDRESS_CLAMP); ctx->PSSetSamplers(0, 1, point.GetAddressOf()); TexDraw td(dev, ctx);
+    for (UINT i = 0; i < n; ++i) {
+        ComPtr<ID3D11Texture2D> tex = Tex2D(dev, 16, 16, k[i].f, D3D11_BIND_SHADER_RESOURCE, 5); for (UINT m = 0; m < 5; ++m) ctx->UpdateSubresource(tex.Get(), m, nullptr, was.data(), k[i].f == bc1 ? 32 : 64, 0);
+        ctx->UpdateSubresource(tex.Get(), k[i].mip, &k[i].box, now.data(), k[i].f == bc1 ? 32 : 64, 0);
+        auto srv = SRV(dev, tex.Get()); ctx->PSSetShaderResources(0, 1, srv.GetAddressOf()); for (UINT m = 0; m < 5; ++m) td.Draw("PS2D", (float)m, 0, (float)m * 16, (float)i * 16, 16, 16);
+    }
+    CapTex(dev, ctx, "nine boxes, five mips each", t.tex.Get());
+}
 static void S07e_Texture3DInitData(D dev, C ctx)
 {
     D3D11_TEXTURE3D_DESC d = {}; d.Width = 8; d.Height = 8; d.Depth = 4; d.MipLevels = 2; d.Format = DXGI_FORMAT_R8G8B8A8_UNORM; d.Usage = D3D11_USAGE_DEFAULT; d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
@@ -3106,7 +3130,7 @@ static const Scenario kScenarios[] = {
     SC(S04a_CbDiscardBetweenDrawsNoRebind), SC(S04b_CbSlots0_1_2_12VsPs), SC(S04c_Cb65520Bytes), SC(S04d_CbDefaultUpdateSubresource), SC(S04e_CbUnboundReadsZero),
     SC(S05a_Mrt4FormatsDepth), SC(S05b_BlendStates), SC(S05c_DepthStates), SC(S05d_StencilStates), SC(S05e_RasterCullFrontCcw), SC(S05f_DepthBiasAndClip), SC(S05g_ScissorRects),
     SC(S06a_ReadOnlyDsvWithDepthSrv), SC(S06b_ReadOnlyDsvAfterWritableSameStates), SC(S06c_SrvThenBoundAsRenderTargetReadsZero), SC(S06d_HazardUnbindsPersistently), SC(S06e_ComputeReadsOneMipWritesTheNext),
-    SC(S07a_InitDataFullMipChain), SC(S07b_BlockCompressedMipChains), SC(S07c_CubeMap), SC(S07d_ArrayUpdateSubresource), SC(S07e_Texture3DInitData), SC(S07f_DynamicTextureMapDiscard),
+    SC(S07a_InitDataFullMipChain), SC(S07b_BlockCompressedMipChains), SC(S07c_CubeMap), SC(S07d_ArrayUpdateSubresource), SC(S07d2_UpdatePastTheLastSlice), SC(S07d3_UpdateBoxes), SC(S07e_Texture3DInitData), SC(S07f_DynamicTextureMapDiscard),
     SC(S07g_StagingMapWriteCopyRegion), SC(S07h_StagingReusedBetweenCopies), SC(S07i_CopySubresourceRegionBox), SC(S07j_ResolveMsaa4x), SC(S07k_GenerateMips), SC(S07m_SrgbViews),
     SC(S08a_FilterAndAddressModes), SC(S08b_LodClampAndBias), SC(S08c_ComparisonSampler), SC(S08d_DefaultSamplerAndHighSlots), SC(S08e_ManySamplerCombinations),
     SC(S09a_InstancedIndexed), SC(S09b_DrawInstancedStepRate), SC(S09c_TwoStreamsAppendAligned), SC(S09d_IndexedInstancedPerVertexLayout), SC(S09e_VertexShaderReadsBuffersAndTexture), SC(S09f_DynamicStructuredBufferSrv), SC(S09g_Topologies),
