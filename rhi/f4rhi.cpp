@@ -2611,13 +2611,14 @@ static const void* PipboyRead(bool* third)
 }
 static UINT64 g_armAt = 0; static float g_armPlace[3] = {}; static bool g_armBody = false;   // classic/armlight.inl: the last frame a light of ours on the player was in the pass, and where; whether his own body throws a shadow in it (if not, it is left out in the same way)
 static bool PipboyTaken() { return pip.p.mode > 0 && pip.takenAt && g_presentIndex + 1 - pip.takenAt <= 2; }
-static bool PipboyTagging() { return PipboyTaken() || (!g_armBody && g_armAt && g_presentIndex + 1 - g_armAt <= 2); }   // the light was in the pass a frame ago
+static std::atomic<bool> g_lightProbe{ false }; static float g_lightProbeAt[3] = {};   // rt/rt_player.inl: the light on the player is being measured, and where he is: his own body is not to stand in the way of those rays
+static bool PipboyTagging() { return PipboyTaken() || g_lightProbe || (!g_armBody && g_armAt && g_presentIndex + 1 - g_armAt <= 2); }   // the light was in the pass a frame ago
 // Whether the instance of `geometry` at `at` (world space; null: not known) is the player's own: under one of the
 // player's two roots. Only what is near the light, or near the origin (where the first-person tree lives: its nodes
 // are placed from the player's Location, 0x140ebe600), is looked at.
 static bool PipboyOwn(const void* geometry, const float* at)
 {
-    if (at) { const float* const near_ = PipboyTaken() ? pip.world : g_armPlace; float a = 0, b = 0; for (int k = 0; k < 3; ++k) { const float d = at[k] - near_[k]; a += d * d; b += at[k] * at[k]; } if (a > 300.f * 300.f && b > 300.f * 300.f) return false; }
+    if (at) { const float* const near_ = PipboyTaken() ? pip.world : g_lightProbe ? g_lightProbeAt : g_armPlace; float a = 0, b = 0; for (int k = 0; k < 3; ++k) { const float d = at[k] - near_[k]; a += d * d; b += at[k] * at[k]; } if (a > 300.f * 300.f && b > 300.f * 300.f) return false; }
     if (!MovedUnderPlayer(geometry)) return false;
     g_pipTagged.fetch_add(1, std::memory_order_relaxed); return true;
 }
@@ -5727,6 +5728,13 @@ static unsigned char LightClassOf(const void* bl, bool shadow, LightRaw* rawOut 
     if (rawOut) *rawOut = raw; if (ruleOut) *ruleOut = rule; if (glowOut) *glowOut = f.emissiveDistance;
     return cls;
 }
+// What is known of a lamp without looking at it, for one that may be gone by now (rt/rt_player.inl).
+static unsigned char LightClassKnown(const void* bl, unsigned char* skip, float* radius)
+{
+    *skip = 0; *radius = 0; if (!LightClassWanted()) return rtp::LC_UNKNOWN;
+    std::lock_guard<std::mutex> hold(lcls.lock); auto it = lcls.cache.find(bl); if (it == lcls.cache.end() || g_presentIndex - it->second.seen > 600) return rtp::LC_UNKNOWN;
+    *skip = it->second.skip; *radius = it->second.facts.radius; return it->second.cls;
+}
 // ---- F4RHI_EMISSIVE_LIGHTS: this frame's lights from the glowing shapes (the frame thread) ------------------------------
 // The game's own lights that can be a shape's lamp (l[i].pos is relative to posAdjust; cls: their classes when they are
 // not in the flags). A muzzle flash, the Pip-Boy's light or a fill is nobody's lamp.
@@ -5877,6 +5885,8 @@ static int ClassicBounces()
 }
 static float ClassicBright() { static float v = 3; static UINT64 at = 0; if (g_presentIndex - at >= 30) { char e[16]; at = g_presentIndex; const float f = f4opt::Env("F4RHI_CLASSIC_BOUNCES_BRIGHT", e, sizeof e) ? (float)atof(e) : 3.0f; v = f >= 1 && f <= 10 ? f : 3.0f; } return v; }   // F4RHI_CLASSIC_BOUNCES=2: the further bounces times this (live, 3)
 static float GiIndoorsBright() { static const float v = [] { char e[16]; const float f = GetEnvironmentVariableA("F4RHI_GI_INDOORS_BRIGHT", e, sizeof e) ? (float)atof(e) : 2.0f; return f >= 1 && f <= 10 ? f : 2.0f; }(); return v; }
+#include "rt_player_cs.h"
+#include "rt/rt_player.inl"   // the light that reaches the player (F4RHI_PLAYER_LIGHT)
 // The world's local lights for the indirect light's hits (docs/port/rt_next.md 4.4; offsets from the decompiled source,
 // none compared with the running game yet). ShadowSceneNode (the pointer at 0x146721b70): BSTArray<BSLight*> at +0x158
 // (lights the game draws without shadows) and +0x170 (shadow-casting ones) - data +0, count +0x10; ambient lights
@@ -6367,6 +6377,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
         static const bool cacheList = !EnvIs("F4RHI_GI_CACHE_LIST", "0"); rn.cache.settings.list = cacheList != ((g_rtTune & 2048) != 0);   // ("rttune 2048": the other way round)
         if (cacheNow) rn.cache.Update(rt.list.Get(), rn.passes);   // before either indirect pass shades a hit
         if (own) glasslight::Run(rt.list.Get(), rn.passes, !lr.interior && (want & 2), cam.posAdjust);
+        if (own) playerlight::Run(rt.list.Get(), rn.passes, cam.posAdjust, (want & 2) != 0);
         if (want & 1) rn.passes.Shadow(rt.list.Get());
         rtp::Frame pathFrame; const bool path = (want & 2) && PathOn() && PathRender(f, pathFrame, nowClip, eye, continued && !jumped);
         if ((want & 2) && !path && !rn.useRestir) rn.passes.Gi(rt.list.Get());
@@ -6475,7 +6486,7 @@ enum { kLsMaxLights = 1000, kLsBoxBase = kLsMaxLights + 24, kLsBufferLights = kL
 enum { LW_NONE, LW_NO_NILIGHT, LW_NEGATIVE, LW_GOBO, LW_OVER, LW_RANGE, LW_SHAPE, LW_RADIUS, LW_POSITION, LW_ATTEN, LW_SPOT, LW_BOX, LW_FAULT, LW_COUNT };
 struct LightShadows {
     bool read = false, failed = false; int maps = 0; UINT view = 0, candidates = 32, lsFlags = 0, denoise = 2, history = 24, atrous = 3; bool half = true; float lightNear = 16, lightSize = 0, bodySize = 8, range = 8000; bool rays = true; int box = 1;
-    UINT64 planAt = 0; int plan = 0;
+    UINT64 planAt = 0, okAt = 0; int plan = 0;   // okAt: the last frame the pass took the lamps over (+ 1)
     struct Rec { const void* light; UINT technique; unsigned char cls, skip; rtp::Light l, box; }; Rec recs[kLsMaxLights]; UINT count = 0;   // l, box: as read when the light was taken (stage 2 uses them: a light the game no longer draws cannot drop out)
     long kind[4][2] = {}, declinedShadow[LW_COUNT] = {}, shapeSeen[8] = {}; int fpSource = -1; long fpBy[3] = {};   // kind: taken point / spot / hemisphere / box lights, without and with a shadow in the game; shapeSeen: declined for their shape, by its value (7: any other)
     // the census (docs/port/rt_lights.md 8): asked in one frame, read and logged in the next
@@ -6489,6 +6500,7 @@ struct LightShadows {
     long frames = 0, taken = 0, declined[LW_COUNT] = {}, shadowTaken = 0, mostCell = 0, estimateFrames = 0, fpFrames = 0; double ms = 0;
 };
 static LightShadows ls;
+static bool LampsShown(float* stop) { *stop = ls.lightNear; return !ls.failed && ls.rays && ls.okAt && g_presentIndex + 1 - ls.okAt <= 30; }
 // A BSLight as the pass's light. The shapes (BSLight +0x180, set by TESObjectLIGH::GenDynamic through BSLight::SetShape
 // 0x14285cd80): 2 sphere (a point light), 3 hemisphere, 6 cone (a spot), 5 box - a point light for a reference that is
 // linked to a box primitive: the game draws it with the point light's shader through a box-shaped stencil volume, and
@@ -6739,7 +6751,7 @@ __declspec(dllexport) int __cdecl F4RHI_LightShadows(int stage, void* light, uns
         RtNextRun(rd, rtIds, dsIds);                                    // the scene, the geometry texture and this frame's constants (and the sun's and the indirect light's passes if they are on and have not run)
         if (rn.preparedAt != g_presentIndex + 1 || rn.failed) return 0;
         if (!LightShadowsReady(rd, rd->renderTargets[alb].texture, rd->renderTargets[mat].texture)) return 0;
-        ls.plan = 1 | ((ls.maps & 1) ? 2 : 0) | ((ls.maps & 2) && CasterFeedActive() ? 4 : 0);
+        ls.okAt = g_presentIndex + 1; ls.plan = 1 | ((ls.maps & 1) ? 2 : 0) | ((ls.maps & 2) && CasterFeedActive() ? 4 : 0);
         return ls.plan;
     }
     if (ls.planAt != g_presentIndex + 1 || !ls.plan) return 0;

@@ -265,7 +265,7 @@ bool F4CutBack()
     if (way > 1u && rest > 0.0 && rest < 72.0) { if (way == 4u && f4cut_at.z < f4cut_end - 6.0) f4cut_own = 0.35; return f4cut_at.z > ground - 4.0; }
     if (way == 2u || !f4cut_rim || (f4cut_asks & 128u) == 0u) return false;
     RayDesc r; r.Origin = float3(f4cut_at.xy, f4cut_end - f4cut_edge - 4.0); r.Direction = f4cut_toEye.xyz; r.TMin = 0.5; r.TMax = min(64.0, (f4cut_edge + 4.0) / max(f4cut_toEye.z, 0.05)); const float3 from = r.Origin; r.Origin += f4cut_from;
-    RayQuery<RAY_FLAG_CULL_FRONT_FACING_TRIANGLES | RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q; q.TraceRayInline(f4cut_scene, RAY_FLAG_NONE, 0x01, r);   // (what faces the camera is met from behind)
+    RayQuery<RAY_FLAG_CULL_FRONT_FACING_TRIANGLES | RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q; q.TraceRayInline(f4cut_scene, RAY_FLAG_NONE, 0x41, r);   // (what faces the camera is met from behind)
     while (q.Proceed()) if (F4CutDrawn(from + r.Direction * q.CandidateTriangleRayT())) return true;
     return false;
 }

@@ -409,6 +409,14 @@ MID(EffectLight)
     F4RHI_GlassLight(geo, (const float*)(geo + 0xb0), *(const unsigned char*)(mat + 0xb5) / 255.0f, (float*)VER(c.rbx, c.rdi));
 }
 
+// How brightly the player is lit, for his enemies' eyes: where the game adds up the lamps at his torso (others have a call of their own)
+CALL(PlayerLamps, float, (const char* node, const float* at, int* count, float* room, float* direct, const void* without, const char* seen))
+{
+    float lamps = o_PlayerLamps(node, at, count, room, direct, without, seen);
+    F4RHI_PlayerLight(node, at, without, seen, &lamps, room, *direct);
+    return lamps;
+}
+
 // The two lists of places: that of the version that runs is used
 #define CALLSITE(n, g, rva)
 #define IMM(n, g, rva, size, from, to)

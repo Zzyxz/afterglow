@@ -113,3 +113,4 @@ mid   ShadowLampDraw      0x1421f7dc4 lights
 mid   LampsEnd            0x1421f81c1 lights
 mid   DrawCommands        0x141820d97 packets
 mid   EffectLight         0x142226648 glass
+call  PlayerLamps         0x140d38c65 playerlight

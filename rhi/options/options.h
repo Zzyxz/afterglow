@@ -76,7 +76,7 @@ inline const PlayValue* PlayOptions(int* count)
         { "F4RHI_DLSS", "quality" }, { "F4RHI_DLSS_RR", "1" }, { "F4RHI_HDR", "1" },
         { "F4RHI_SHADOWS", "1" }, { "F4RHI_SOFTSHADOWS", "1" }, { "F4RHI_SUNCASCADES", "95" }, { "F4RHI_CASTERS", "1" }, { "F4RHI_PLAYERSHADOW", "1" }, { "F4RHI_LOWSUN", "12" }, { "F4RHI_CONTACTSHADOWS", "1" },   // (F4RHI_CASTER_RANGE stays at the code's 10000: a longer range is a choice for f4rhi.ini)
         { "F4RHI_GI", "1" }, { "F4RHI_GODRAYS", "1" }, { "F4RHI_GODRAYS_SCALE", "20" }, { "F4RHI_GGX", "1" },   // (F4RHI_RTREFLECT stays at the code's 0: reflections are a choice in the Display menu, Off / On / Lite)
-        { "F4RHI_LIGHTSHADOWS", "1" }, { "F4RHI_LIGHTFILL", "2" }, { "F4RHI_LIGHTFILL_SCALE", "0.5" }, { "F4RHI_LIGHTSHADOWS_SHADE", "40" },
+        { "F4RHI_LIGHTSHADOWS", "1" }, { "F4RHI_LIGHTFILL", "2" }, { "F4RHI_LIGHTFILL_SCALE", "0.5" }, { "F4RHI_LIGHTSHADOWS_SHADE", "40" }, { "F4RHI_PLAYER_LIGHT", "1" },
         { "F4RHI_RTREFLECT_WATER", "1" },   // water mirrors the shore, the far land and the sky; nothing where no water is in view
         { "F4RHI_PIPBOYLIGHT_MODE", "1" },   // the player's own light casts shadows; the Display row offers Game's own / Shadows / Flashlight
         { "F4RHI_AIR", "1" }, { "F4RHI_LAMPAIR", "1" }, { "F4RHI_WETGROUND", "1" }, { "F4RHI_RAINBOW", "1" }, { "F4RHI_CLOUDS", "1" }, { "F4RHI_CLOUDSHADOWS", "0.6" }, { "F4RHI_SMOKE", "1" }, { "F4RHI_SKIN", "1" }, { "F4RHI_HAIR", "1" }, { "F4RHI_FIRE", "1" }, { "F4RHI_FIRE_LIGHT", "1" }, { "F4RHI_FG", "2" }, { "F4RHI_LOWLATENCY", "auto" }, { "F4RHI_WAVES", "1" }, { "F4RHI_FOAM", "1" }, { "F4RHI_WATER_COLOUR", "1" }, { "F4RHI_MIRROR_MOTION", "1" }, { "F4RHI_FOG_BRIGHT", "0.6" }, { "F4RHI_FOG_FAR", "0.12" },
@@ -124,7 +124,7 @@ inline const MenuPlace* MenuOrder(int* count)
         { "F4RHI_FG", "" }, { "F4RHI_LOWLATENCY", "" }, { "F4RHI_FPSCAP", "" }, { "F4RHI_SPEEDFIX", "" }, { "F4RHI_COUNTER", "" }, { "F4RHI_OPTIONS_KEY", "" },
         { "F4RHI_SHADOWS", "" }, { "F4RHI_SOFTSHADOWS", "F4RHI_SHADOWS" }, { "F4RHI_CASTER_RANGE", "F4RHI_SHADOWS" }, { "F4RHI_PLAYERSHADOW", "F4RHI_SHADOWS" }, { "F4RHI_LOWSUN", "F4RHI_SHADOWS" },
         { "F4RHI_GI", "" }, { "F4RHI_GI_SUNSCALE", "F4RHI_GI" }, { "F4RHI_GI_SHADE", "F4RHI_GI" }, { "F4RHI_GI_SKY", "F4RHI_GI" }, { "F4RHI_GLASS_LIGHT", "F4RHI_GI" }, { "F4RHI_GI_INDOORS", "F4RHI_GI" }, { "F4RHI_GI_COLOUR", "F4RHI_GI" },
-        { "F4RHI_LIGHTSHADOWS", "" }, { "F4RHI_LIGHTFILL_SCALE", "F4RHI_LIGHTSHADOWS" }, { "F4RHI_PIPBOYLIGHT_MODE", "F4RHI_LIGHTSHADOWS" }, { "F4RHI_LIGHTSHADOWS_SHADE", "F4RHI_LIGHTSHADOWS" },
+        { "F4RHI_LIGHTSHADOWS", "" }, { "F4RHI_LIGHTFILL_SCALE", "F4RHI_LIGHTSHADOWS" }, { "F4RHI_PLAYER_LIGHT", "F4RHI_LIGHTSHADOWS" }, { "F4RHI_PIPBOYLIGHT_MODE", "F4RHI_LIGHTSHADOWS" }, { "F4RHI_LIGHTSHADOWS_SHADE", "F4RHI_LIGHTSHADOWS" },
         { "F4RHI_AO", "" },
         { "F4RHI_WETGROUND", "" }, { "F4RHI_RAINBOW", "" }, { "F4RHI_CLOUDS", "" }, { "F4RHI_CLOUDSHADOWS", "F4RHI_CLOUDS" }, { "F4RHI_SMOKE", "" }, { "F4RHI_FIRE", "" }, { "F4RHI_FIRE_LIGHT", "" }, { "F4RHI_GODRAYS", "" }, { "F4RHI_GODRAYS_SCALE", "F4RHI_GODRAYS" }, { "F4RHI_FOG_STYLE", "F4RHI_GODRAYS" }, { "F4RHI_AIR", "F4RHI_GODRAYS" }, { "F4RHI_AIR_WARM", "F4RHI_AIR" }, { "F4RHI_LAMPAIR", "" }, { "F4RHI_LAMPAIR_RAYS", "F4RHI_LAMPAIR" },
         { "F4RHI_FOV_FIRST", "" }, { "F4RHI_FOV_THIRD", "" }, { "F4RHI_FOV_HANDS", "" },
@@ -172,6 +172,7 @@ struct Table
         F4OPT("F4RHI_GODRAYS_SCALE", "God ray strength", "Ray tracing", SLIDER, LIVE, 0, 100, 1, "", "", "1", "How bright the shafts of sunlight are."),
         F4OPT("F4RHI_LIGHTSHADOWS", "Lamp shadows", "Ray tracing", TOGGLE, RESTART, 0, 1, 1, "", "", "0", "Ray-traced shadows for lamps and other local lights."),
         F4OPT("F4RHI_LIGHTSHADOWS_SHADE", "Fitting-shadow distance", "Ray tracing", SLIDER, LIVE, 0, 252, 4, "", "", "64", "How far a lamp's own housing may shadow its light. Seen on lamps you come to after the change."),
+        F4OPT("F4RHI_PLAYER_LIGHT", "RT Light Level", "Ray tracing", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "The light level the game works with for you, for example when it decides how well enemies see you. On: measured with rays, from the light that reaches you in the picture. Off: the game's own count, which misses some lamps and takes others through walls. Needs ray-traced indirect light and lamp shadows."),
         F4OPT("F4RHI_LIGHTFILL", "Fill lights", "Ray tracing", CHOICE, RESTART, 0, 0, 0, "0|1|2|3|4", "As any light|Lit, not shadowed|Dimmed|Removed|Shadowed softly", "3", "What happens to the game's invisible fill lights under lamp shadows."),
         F4OPT("F4RHI_LIGHTFILL_SCALE", "Fill-light level", "Ray tracing", SLIDER, LIVE, 0, 4, 0.05, "", "", "0.25", "Brightness of the game's invisible helper lights, which light rooms without a lamp to be seen. Lower is darker and truer."),
         F4OPT("F4RHI_RTTRANSMIT", "Light through thin surfaces", "Ray tracing", CHOICE, RESTART, 0, 0, 0, "0|1|2", "Off|Foliage|Foliage and sheets", "0", "Leaves and thin sheets let part of the light through."),

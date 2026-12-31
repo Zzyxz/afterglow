@@ -6,6 +6,7 @@ int __cdecl F4RHI_DlssHdr(int stage, void* rendererData, void* renderTargetManag
 int __cdecl F4RHI_DlssGame(void* rendererData, void* renderTargetManager, unsigned sourceId, unsigned destId, float offsetX, float offsetY);
 int __cdecl F4RHI_FlareScale(void* renderTargetManager, float* ratios);
 void __cdecl F4RHI_GlassLight(const void* geometry, const float* bound, float influence, float* light);
+void __cdecl F4RHI_PlayerLight(const char* node, const float* at, const void* without, const char* seen, float* lamps, float* room, float direct);
 int __cdecl F4RHI_LoadReady(void);
 int __cdecl F4RHI_TaaWanted(int was, int fxaa);
 int __cdecl F4RHI_LoadScale(int stage, void* renderTargetManager);
