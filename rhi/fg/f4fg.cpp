@@ -102,7 +102,7 @@ struct State {
     double lastPresentTime = 0; bool trim = false; int lastGenerated = 0; std::atomic<HRESULT> presentResult{ S_OK };
     std::atomic<unsigned long long> presents{ 0 }, generated{ 0 }, evaluateFailed{ 0 }, presentFailed{ 0 };
     std::atomic<double> display{ 0 }; double blockTest = 0, blockSum = 0, blockMost = 0, fenceSum = 0; int blockCount = 0, fenceCount = 0; std::mutex blockLock;   // SetDisplayRate; what the log tells
-    double watchBlock = 0, watchFrom = 0, retryAt = 0, retryGap = 10; int watchCount = 0; std::atomic<bool> throttled{ false };   // the presenting thread's: is somebody outside holding the pictures up?
+    double watchBlock = 0, watchFrom = 0, retryAt = 0, retryGap = 10, resumedAt = 0, stuckAfter = 0; int stuckCount = 0; bool freeLies = false, stuckGenerated = false; int watchCount = 0; std::atomic<bool> throttled{ false };   // the presenting thread's: is somebody outside holding the pictures up?
     std::mutex timesLock; std::vector<double> times; std::vector<unsigned char> timesGenerated; int lastSet = 0;
     HANDLE timer = nullptr, hostTimer = nullptr;
     std::atomic<double> gpuBusy{ 0 }, softHeld{ 0 }; std::atomic<UINT64> lastJobFence{ 0 }, prevJobFence{ 0 }; std::atomic<double> lastDone{ 0 }; double startWaitSum = 0, startWaitMs = 0;
@@ -340,6 +340,22 @@ int CaptureCopy(ID3D12GraphicsCommandList* l, ID3D12Resource* picture)
 }
 void CaptureSent(int i) { if (i < 0) return; cap.fenceOf[i] = ++cap.value; s.queue->Signal(cap.fence.Get(), cap.value); { std::lock_guard<std::mutex> hold(cap.m); cap.full.push_back(i); } cap.cv.notify_one(); }
 
+// Generation pauses. That rendered pictures alone then come through freely says nothing when it was so before and the hold-up came back with the first
+// generated ones (0.7.0 switched back and forth every four seconds, two of them at a few pictures a second): from then on only time counts, each wait twice the last.
+void Pause(double now)
+{
+    if (s.resumedAt > 0 && now - s.resumedAt < 10) s.freeLies = true;
+    s.throttled = true; s.retryAt = now + s.retryGap; s.retryGap = s.retryGap < 320 ? s.retryGap * 2 : 320; s.stuckCount = 0;
+}
+// Five presents running, generated ones among them, each stuck for over 60 ms: no display and no frame limit does that. Found within half a second.
+void Stuck(double block, double now, bool generated)
+{
+    if (block < 0.06) { s.stuckCount = 0; s.stuckGenerated = false; return; }
+    s.stuckGenerated |= generated; if (++s.stuckCount < 5 || !s.stuckGenerated || s.throttled || now < s.stuckAfter) return;
+    static int said = 0; const bool cured = s.d.stuck && s.d.stuck();
+    if (said++ < 20) Log("fg: presents are stuck for %.0f ms each while pictures are generated: %s", block * 1000, cured ? "the driver's low latency mode is switched off, generation goes on" : "generation pauses");
+    s.stuckCount = 0; s.stuckGenerated = false; s.watchCount = 0; s.watchBlock = 0; if (cured) s.stuckAfter = now + 1; else Pause(now);
+}
 // Forty-eight presents at a time: when most of their time went by inside Present and fewer than 0.7 of the display's rate came through, the pace is somebody else's.
 void Watch(double block, double now)
 {
@@ -347,8 +363,9 @@ void Watch(double block, double now)
     const double display = s.display.load(); if (display <= 0) return; if (!s.watchCount) s.watchFrom = now - block; s.watchBlock += block; if (++s.watchCount < 48) return;
     const double all = now - s.watchFrom, rate = s.watchCount / (all > 0 ? all : 1), share = s.watchBlock / (all > 0 ? all : 1); s.watchCount = 0; s.watchBlock = 0; if (all > 12) return;   // (a loading screen)
     static int said = 0;
-    if (!s.throttled && share > 0.6 && rate < 0.7 * display && s.multiplier.load() > 1) { s.throttled = true; s.retryAt = now + s.retryGap; if (said++ < 20) Log("fg: only %.0f pictures a second get through (%.1f ms inside each present, a display of %.0f): a frame limit or vertical sync outside this program. Generated pictures pause, so that rendered ones get the places", rate, block * 1000, display); s.retryGap = s.retryGap < 160 ? s.retryGap * 2 : 160; }
-    else if (s.throttled && (share < 0.3 || now > s.retryAt)) { if (share < 0.3) s.retryGap = 10; s.throttled = false; if (said++ < 20) Log("fg: generated pictures again (%.0f a second, %.0f%% of the time inside present)", rate, share * 100); }
+    if (!s.throttled && share > 0.6 && rate < 0.7 * display && s.multiplier.load() > 1) { if (said++ < 20) Log("fg: only %.0f pictures a second get through (%.1f ms inside each present, a display of %.0f): a frame limit or vertical sync outside this program. Generated pictures pause, so that rendered ones get the places", rate, block * 1000, display); Pause(now); }
+    else if (s.throttled && ((share < 0.3 && !s.freeLies) || now > s.retryAt)) { if (share < 0.3 && !s.freeLies) s.retryGap = 10; s.throttled = false; s.resumedAt = now; if (said++ < 20) Log("fg: generated pictures again (%.0f a second, %.0f%% of the time inside present)", rate, share * 100); }
+    else if (!s.throttled && s.freeLies && now - s.resumedAt > 60) { s.freeLies = false; s.retryGap = 10; }
 }
 void PresentOne(ID3D12Resource* picture, UINT sync, bool generatedFrame, unsigned long long tag)
 {
@@ -362,9 +379,9 @@ void PresentOne(ID3D12Resource* picture, UINT sync, bool generatedFrame, unsigne
     const unsigned long long id = ++s.presentId;
     if (s.d.presentMarker) s.d.presentMarker(0, tag, id, generatedFrame);
     const double before = Now(); HRESULT hr = s.swap->Present(sync, (!sync && s.d.tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0);
-    if (s.blockTest > 0) SleepUntil(before + s.blockTest * 0.001, s.timer);
+    if (s.blockTest > 0 || (s.blockTest < 0 && s.chosen > 1 && !s.throttled && !(s.blockTest > -1000 && s.stuckAfter > 0))) SleepUntil(before + fmod(fabs(s.blockTest), 1000) * 0.001, s.timer);   // (below 0: only while pictures are generated, until the host has switched something off; below -1000: also after that)
     if (s.d.presentMarker) s.d.presentMarker(1, tag, id, generatedFrame);
-    double t = Now(); s.lastPresentTime = t; Watch(t - before, t);
+    double t = Now(); s.lastPresentTime = t; Stuck(t - before, t, generatedFrame); Watch(t - before, t);
     if (FAILED(hr)) { ++s.presentFailed; s.presentResult = hr; }
     ++s.presents; if (generatedFrame) ++s.generated;
     std::lock_guard<std::mutex> hold(s.timesLock);

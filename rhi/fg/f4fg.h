@@ -33,6 +33,9 @@ struct InitDesc {
     // `tag` is Frame::tag of the rendered frame the picture belongs to, `presentId` counts every picture presented.
     // For latency markers (rhi\fg\f4reflex); must not call back into this module.
     void (*presentMarker)(int phase, unsigned long long tag, unsigned long long presentId, bool generated) = nullptr;
+    // Optional, on the presenting thread: with pictures being generated, one Present after another is stuck for many times a refresh. The host switches off
+    // what of its own may be the cause (a driver's low latency mode) and says true; false: there is nothing (left) to switch off, and generation pauses.
+    bool (*stuck)() = nullptr;
 };
 
 struct Resource {                                 // a texture and the state the host leaves it in; it is returned in that state

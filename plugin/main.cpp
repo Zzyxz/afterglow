@@ -46,10 +46,10 @@ extern "C" __declspec(dllexport) bool F4SEPlugin_Query(const F4SEInterface* f4se
 extern "C" __declspec(dllexport) bool F4SEPlugin_Load(const F4SEInterface* f4se)
 {
     g_exe = (char*)GetModuleHandleA(nullptr);
-    SetProcessDPIAware();   // 3840 x 2160 is that many pixels whatever Windows' display scaling is
     if (f4se->runtimeVersion != (uint32_t)(GameIs() == kGame163 ? kRuntime : GameIs() == kGame240 ? kRuntime240 : 0)) return false;   // no address fits another program
     F4Rhi_Start();
     Log("plugin: F4SE %u.%u.%u, game at %p", f4se->f4seVersion >> 24, f4se->f4seVersion >> 16 & 255, f4se->f4seVersion >> 4 & 0xfff, g_exe);
+    if (!community::S().device) SetProcessDPIAware();   // 3840 x 2160 is that many pixels whatever Windows' display scaling is (where Community Shaders has the device, the window is its business too)
     if (community::S().device) HooksOnly(",frametime,");   // the device, and all that draws, belongs to Community Shaders
     if (!speedfix::S().on) HooksLeaveOut("frametime");   // High FPS Physics Fix does it, or the player switched it off
     if (!PatchesInstall()) return false;

@@ -836,6 +836,14 @@ New in the log, every 600 frames: the card's whole frame (`rhi/native/n11_framet
 - Tried and left out: the indirect light's rays sent while the sun's are still out (0.07 ms by day, nothing at night).
 - `F4RHI_SCENECHECK=1` costs about 45 ms of processor time a frame in Goodneighbor: never measure frame times with it. Path tracing at full size there is 20.7 ms, not 57.
 
+### Frame generation: presents that are stuck (0.8.0)
+
+- A player's log (RX 9070 XT, Windows, FSR 4 frame generation, Anti-Lag 2, HDR; 0.7.0): after a loading screen every present took 100 ms while pictures were generated. Generation paused and came back every four seconds, because rendered pictures alone passed freely.
+- Now: five such presents running and Anti-Lag 2 goes off for the session (our own frame start takes over); if that was not it, generation pauses, and each retry waits twice as long (10 s to 320 s).
+- Anti-Lag 2 is told about generated pictures only while it is on. Its part in the 100 ms is a guess: not reproduced (no Windows AMD machine here).
+- Test: `F4RHI_FG_BLOCKTEST=-100` (stuck until Anti-Lag is off), `-1100` (stuck whatever is done).
+- With Community Shaders in charge of the device Afterglow no longer makes the process DPI aware.
+
 ### Dry under a roof (0.8.0)
 
 The game's own wet look (`bEnableWetnessMaterials:Display`, one level for the whole world at ShadowSceneNode +0x2f8) knows no shelter. While `F4RHI_WETGROUND`

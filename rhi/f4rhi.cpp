@@ -7720,7 +7720,7 @@ static HRESULT FgPresentHook(ID3D12Resource* picture, UINT sync)
     fg.reset = !world; fg.making = world && fg.on && fg.asked > 1;   // the frame after one without the world starts afresh
     if (fg.startedAt > 0) { fg.buildSum += NowMs() - fg.startedAt; ++fg.buildCount; fg.startedAt = 0; }
 #ifdef F4_ANTILAG2
-    if (lowLat.Driver()) AMD::AntiLag2DX12::MarkEndOfFrameRendering(&g_antiLag);
+    if (lowLat.Driver() && lowLat.told) AMD::AntiLag2DX12::MarkEndOfFrameRendering(&g_antiLag);
 #endif
     const HRESULT hr = f4fg::Present(f, sync);
     FgShotAfter();
@@ -7782,12 +7782,15 @@ static double FgCeiling(HWND window)
 #endif
 #endif
 static struct LowLatency {
-    enum Kind { NONE, OWN, ANTILAG, REFLEX, XELL }; Kind kind = NONE; std::atomic<bool> on{ false }; bool told = false;   // told: what the driver was last told
+    enum Kind { NONE, OWN, ANTILAG, REFLEX, XELL }; Kind kind = NONE; std::atomic<bool> on{ false }; std::atomic<bool> told{ false }, drop{ false };   // told: what the driver was last told; drop: its mode goes for the rest of the session (AntiLagStuck)
     bool Early() const { return kind == OWN && on; } bool Driver() const { return kind == ANTILAG; } bool Paced() const { return kind == ANTILAG || kind == XELL; }
 } lowLat;
 #ifdef F4_ANTILAG2
 static AMD::AntiLag2DX12::Context g_antiLag;
-static void AntiLagPresent(int phase, unsigned long long, unsigned long long, bool generated) { if (phase == 0) AMD::AntiLag2DX12::SetFrameGenFrameType(&g_antiLag, generated); }
+static void AntiLagPresent(int phase, unsigned long long, unsigned long long, bool generated) { if (phase == 0 && lowLat.told) AMD::AntiLag2DX12::SetFrameGenFrameType(&g_antiLag, generated); }   // (nothing while it is off: menus, loading)
+// A player's log (RX 9070 XT, Windows, FSR 4 frame generation, HDR; 0.7.0): after a loading screen, with it switched off and on again for that, every present with
+// generated pictures among them took 100 ms. Whether it is the driver's mode cannot be told from here, so it is tried: off, and our own frame start in its place.
+static bool AntiLagStuck() { if (!lowLat.Driver() || !lowLat.told || lowLat.drop) return false; lowLat.drop = true; return true; }
 #endif
 static void LowLatencyInit()
 {
@@ -7813,6 +7816,7 @@ static void LowLatencyStart()
 {
 #ifdef F4_ANTILAG2
     // Only while the world is drawn: in the menus, at some 2,000 frames a second, vkd3d-proton's Present waited for ever in about one start of eight (never without).
+    if (lowLat.Driver() && lowLat.drop) { AMD::AntiLag2DX12::Update(&g_antiLag, false, 0); lowLat.told = false; lowLat.kind = LowLatency::OWN; Log("low latency: AMD Anti-Lag 2 is off until the game is started again: with it, presents were stuck; frames start just in time for the card instead"); }
     if (lowLat.Driver()) { const bool on = lowLat.on && g_presentIndex - g_worldLitAt.load() <= 2; if (on || lowLat.told) AMD::AntiLag2DX12::Update(&g_antiLag, on, 0); lowLat.told = on; }
 #endif
     if (lowLat.kind == LowLatency::XELL) { const bool on = lowLat.on; if (on != lowLat.told) { f4xell::SetMode(on); lowLat.told = on; } f4xell::FrameStart(); }
@@ -7828,7 +7832,7 @@ static void FgInit(IDXGISwapChain* layerChain, HWND window, int late = 0)
     f4fg::InitDesc d; d.device = g.device12.Get(); d.queue = g.queue.Get(); d.swapChain = real; d.width = sd.Width; d.height = sd.Height; d.format = sd.Format;
     d.ngxReady = g_ngx != nullptr; d.ngxMissing = !g_ngx;
 #ifdef F4_ANTILAG2
-    if (lowLat.Driver()) d.presentMarker = AntiLagPresent;
+    if (lowLat.Driver()) { d.presentMarker = AntiLagPresent; d.stuck = AntiLagStuck; }
 #endif
     d.tearing = N11_Tearing(layerChain) != 0; d.log = FgLogLine; d.hdr = HdrOutOn();
     const int most = f4fg::Init(d);
