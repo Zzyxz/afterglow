@@ -113,3 +113,13 @@ mid   ShadowLampDraw      0x1421f7dc4 lights
 mid   LampsEnd            0x1421f81c1 lights
 mid   DrawCommands        0x141820d97 packets
 mid   EffectLight         0x142226648 glass
+
+# the world outdoors kept while the player is in a building
+wrap  LoadInterior        0x1402d06f0 extcache
+wrap  LeaveInterior       0x1402d0e00 extcache
+wrap  CellDetach          0x1404d6e30 extcache
+mid   DetachRefKeep3D     0x1404db5e9 extcache
+wrap  DetachCombinedArt   0x1404ca350 extcache
+wrap  UnloadCell          0x1402e4aa0 extcache
+wrap  PurgeBufferedCells  0x1402cf710 extcache
+wrap  SetWorldSpace       0x1402d0430 extcache

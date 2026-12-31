@@ -409,6 +409,16 @@ MID(EffectLight)
     F4RHI_GlassLight(geo, (const float*)(geo + 0xb0), *(const unsigned char*)(mat + 0xb5) / 255.0f, (float*)VER(c.rbx, c.rdi));
 }
 
+// --- the world outdoors kept while the player is in a building (rhi/hitch/ext_cell_cache.inl; Fallout4-RT pull request 35 by iowispy) -------
+WRAP(LoadInterior, void, (void* tes, void* cell, const void* pos)) { F4RHI_ExtCacheLoadInterior(0, tes, cell); o_LoadInterior(tes, cell, pos); F4RHI_ExtCacheLoadInterior(1, tes, cell); }
+WRAP(LeaveInterior, void, (void* tes, const void* pos)) { F4RHI_ExtCacheLeaveInterior(0, tes); o_LeaveInterior(tes, pos); F4RHI_ExtCacheLeaveInterior(1, tes); }
+WRAP(CellDetach, void, (void* cell, uint8_t detachHavok, uint8_t duringUnload)) { F4RHI_ExtCacheCellDetach(cell, detachHavok, duringUnload, o_CellDetach); }
+MID(DetachRefKeep3D) { if (F4RHI_ExtCacheKeepRef3D((void*)c.rbx)) c.Goto(AT(0x1403c3f7f)); }
+WRAP(DetachCombinedArt, void, (void* cell)) { if (!F4RHI_ExtCacheSkipCombinedDetach(cell)) o_DetachCombinedArt(cell); }
+WRAP(UnloadCell, void, (void* dh, void* cell)) { F4RHI_ExtCacheOnUnloadCell(cell); o_UnloadCell(dh, cell); }
+WRAP(PurgeBufferedCells, void, (void* tes)) { F4RHI_ExtCacheOnPurge(tes); o_PurgeBufferedCells(tes); }
+WRAP(SetWorldSpace, void, (void* tes, void* world, uint8_t initPos)) { F4RHI_ExtCacheOnSetWorldSpace(tes, world); o_SetWorldSpace(tes, world, initPos); }
+
 // The two lists of places: that of the version that runs is used
 #define CALLSITE(n, g, rva)
 #define IMM(n, g, rva, size, from, to)
@@ -436,4 +446,8 @@ static const HookSite kSites[] = {
 static const HookSite kSites240[] = {
 #include "sites_240.inc"
 };
-bool PatchesInstall() { return GameNew() ? HooksInstall(kSites240, sizeof kSites240 / sizeof *kSites240) : HooksInstall(kSites, sizeof kSites / sizeof *kSites); }
+bool PatchesInstall()
+{
+    const bool ok = GameNew() ? HooksInstall(kSites240, sizeof kSites240 / sizeof *kSites240) : HooksInstall(kSites, sizeof kSites / sizeof *kSites);
+    if (ok && o_DetachCombinedArt) F4RHI_ExtCacheBind(o_DetachCombinedArt); return ok;
+}

@@ -7,6 +7,15 @@ int __cdecl F4RHI_DlssGame(void* rendererData, void* renderTargetManager, unsign
 int __cdecl F4RHI_FlareScale(void* renderTargetManager, float* ratios);
 void __cdecl F4RHI_GlassLight(const void* geometry, const float* bound, float influence, float* light);
 int __cdecl F4RHI_LoadReady(void);
+void __cdecl F4RHI_ExtCacheBind(void (*origDetachCombined)(void*));
+void __cdecl F4RHI_ExtCacheLoadInterior(int stage, void* tes, void* cell);
+void __cdecl F4RHI_ExtCacheLeaveInterior(int stage, void* tes);
+void __cdecl F4RHI_ExtCacheCellDetach(void* cell, unsigned char detachHavok, unsigned char duringUnload, void (*orig)(void*, unsigned char, unsigned char));
+int __cdecl F4RHI_ExtCacheKeepRef3D(void* cell);
+int __cdecl F4RHI_ExtCacheSkipCombinedDetach(void* cell);
+void __cdecl F4RHI_ExtCacheOnUnloadCell(void* cell);
+void __cdecl F4RHI_ExtCacheOnPurge(void* tes);
+void __cdecl F4RHI_ExtCacheOnSetWorldSpace(void* tes, void* world);
 int __cdecl F4RHI_TaaWanted(int was, int fxaa);
 int __cdecl F4RHI_LoadScale(int stage, void* renderTargetManager);
 int __cdecl F4RHI_PipboyScale(int stage, void* renderTargetManager);

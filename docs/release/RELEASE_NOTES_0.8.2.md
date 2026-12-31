@@ -32,6 +32,7 @@
 
 ### Faster and better looking
 
+- **Leaving a building loads much faster.** The world outside stays in memory while you are indoors. Leaving Faneuil Hall took 0.7 s of loading screen instead of 3.3 s on game version 1.10.163, and 0.7 s instead of 3.0 s on 1.11.240. The first visit to a place takes as long as before. With little free memory Afterglow leaves it out by itself. On at first; F10, "Keep the outdoors in memory", needs a restart.
 - Indoors, where the sun gives no light, its shadows are no longer traced: 4.1 instead of 4.6 ms in Vault 111.
 - The filters for lamps and bounced light are narrower: 0.13 ms less in Diamond City, and a little sharper.
 - Metal on weapons reflects like metal.
@@ -40,7 +41,7 @@
 
 ### Thanks
 
-Zzyxz for the Pip-Boy fix, and the player who sent the crash report. Several changes follow **[Fallout4-RT 1.4.4](https://github.com/theSchizz92/Fallout4-RT)** by theSchizz92 and its contributors warny and StarMrGamer.
+Zzyxz for the Pip-Boy fix, and the player who sent the crash report. Several changes follow **[Fallout4-RT 1.4.4](https://github.com/theSchizz92/Fallout4-RT)** by theSchizz92 and its contributors warny and StarMrGamer, and the faster way out of buildings comes from iowispy's pull request 35 there.
 
 ### From 0.8.0
 

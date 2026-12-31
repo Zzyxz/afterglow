@@ -751,7 +751,7 @@ static void SweepList() { for (auto& e : scene.blas) if (e.second.lastSeen + 600
 // Every frame: some of the listed structures are freed, for SweepMs at most (16 at least). A mesh that was used again
 // since it was listed stays.
 static void SweepStep()
-{
+{ if (extcache::HoldExteriorBlas()) return;
     if (g_sweepAt >= g_sweep.size()) { if (!g_sweep.empty()) { g_sweep.clear(); g_sweepAt = 0; } return; }
     hitch::Scope hs(hitch::kRtFree, 0); const double t0 = NowMs(), budget = SweepMs(); ++g_sweepFrames;
     std::lock_guard<SceneLock> hold(scene.lock); size_t n = 0;

@@ -106,7 +106,7 @@ static const IngameLook kIngameLook[] = {
     { "F4RHI_AO",                 "Ray-traced ambient occlusion",        0, 0, 0, nullptr, nullptr },
     { "F4RHI_CONTACTSHADOWS",     "Contact shadows",                     0, 0, 0, nullptr, nullptr },
 };
-static const char* const kIngameRestart[] = { "F4RHI_DLSS", "F4RHI_UPSCALER", "F4RHI_FSR_VERSION", "F4RHI_DLSS_RR", "F4RHI_SHADOWS", "F4RHI_SOFTSHADOWS", "F4RHI_GI", "F4RHI_CONTACTSHADOWS", "F4RHI_AO", "F4RHI_LIGHTSHADOWS", "F4RHI_METAL", "F4RHI_RTREFLECT", "F4RHI_RTREFLECT_WATER", "F4RHI_GODRAYS", "F4RHI_HDR", "F4RHI_SPEEDFIX" };
+static const char* const kIngameRestart[] = { "F4RHI_EXTCACHE", "F4RHI_DLSS", "F4RHI_UPSCALER", "F4RHI_FSR_VERSION", "F4RHI_DLSS_RR", "F4RHI_SHADOWS", "F4RHI_SOFTSHADOWS", "F4RHI_GI", "F4RHI_CONTACTSHADOWS", "F4RHI_AO", "F4RHI_LIGHTSHADOWS", "F4RHI_METAL", "F4RHI_RTREFLECT", "F4RHI_RTREFLECT_WATER", "F4RHI_GODRAYS", "F4RHI_HDR", "F4RHI_SPEEDFIX" };
 static bool IngameAsked() { static int v = -1; if (v < 0) v = EnvIs("F4RHI_OPTIONS_INGAME", "1") ? 1 : 0; return v == 1; }
 
 // gameplay: the rows of the Gameplay page (the group of that name; classic/gamemenu.inl puts them there), else those of the Display page.
