@@ -90,7 +90,9 @@ switched off again or the mod is removed.
 | Screen Space Shadows | contact shadows |
 | Light Limit Fix | lamp shadows |
 | Vanilla PBR | GGX lighting, metal surfaces, reflections |
-| True PBR (development builds after 0.6.0; not tested yet) | GGX lighting, metal surfaces, reflections, realistic skin and hair |
+| True PBR (development builds after 0.6.0; tested with 0.6.1-dev.373) | GGX lighting, metal surfaces, reflections, realistic skin and hair, lamp light and its ray-traced shadows |
+| Hair Specular, Skin (after 0.6.0) | realistic hair, realistic skin |
+| Wetness Effects (after 0.6.0) | wet ground and puddles |
 | Dynamic Cubemaps | reflections |
 | Subsurface Scattering | realistic skin |
 | Water Effects, Unified Water | better water: reflections, waves, foam, depth |

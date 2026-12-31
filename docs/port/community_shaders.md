@@ -37,4 +37,12 @@ Sanctuary, the lake, the river bridge and Valentine's office, by screenshot: Com
 features alone; the lighting features alone; Upscaling (FSR 3, Quality) with Frame Generation (FSR 3). Unified Water needs loose files enabled
 in the game's ini (`[Archive]` `bInvalidateOlderFiles=1`, `sResourceDataDirsFinal=`); without that it reports `Failed to load Unified Water mesh`.
 
+## True PBR (0.6.1-dev.373, checked 2026-12-31)
+
+Its pixels are marked in the material target's alpha (class 128 to 131). On them the diffuse light target holds light with the surface's colour already
+in it, and the composite does not multiply again. Whatever we add to that target has to carry the colour too: the bounced light does (`kAdd` in
+`f4rhi.cpp`); our lamps would also need its metal and gloss, so `F4RHI_LIGHTSHADOWS` is held at 0. Without this the ground was bare light: one flat pale colour.
+Checked at the Red Rocket with Fallout 4 Vanilla PBR - Landscape on both game versions, by day, at night and with path tracing. That mod's archive is
+version 8, which 1.10.163 does not open by itself (purple ground without Afterglow's doing). Not checked: PBR objects, metal, lamps close to PBR ground.
+
 Not checked: NVIDIA and Intel cards, Windows, HDR Display, RenderDoc, a long play session, and versions of Community Shaders after 0.6.0.

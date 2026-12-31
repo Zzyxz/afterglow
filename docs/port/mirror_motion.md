@@ -11,4 +11,7 @@ picture, the surface with foam, or the bed), and the upscaler and frame generati
 The water's rays also follow the frame's jitter now. Held still, they gave the upscaler the same ray a pixel for ever,
 and it drew the blocks.
 
+On a solid surface the mirror's motion is taken only where the mirror is more of the picture than the surface: its share is above 0.4 and above 1.5 x the
+albedo's brightness. A bright floor with a pattern keeps the floor's motion.
+
 Not used with Ray Reconstruction, which is told how far each reflection ray went instead.

@@ -21,7 +21,9 @@
 ### Works together
 
 - **Atmospheric Rendering Overhaul (ARO)** is recognised at the start. Afterglow leaves the sky, clouds, fog, sunbeams, bounced light and water to it and keeps sun shadows, lamps, wet ground and upscaling. Nothing to set, and your choices return when ARO is removed. Tested outdoors by day with r1.0M1-beta.
-- **True PBR of Community Shaders** (its development builds after 0.6.0): Afterglow steps aside for its materials. Not tested yet.
+- **True PBR of Community Shaders** (its development builds after 0.6.0): PBR ground showed one flat pale colour, with only its relief left. Bounced light now takes the surface's own colour there. While True PBR is on, Afterglow leaves gloss, metal, reflections, skin, hair and lamp light to it. Tested with build 0.6.1-dev.373 and Fallout 4 Vanilla PBR - Landscape on both game versions.
+- **Newer features of Community Shaders**: Afterglow leaves hair to Hair Specular, skin to Skin, and wet ground to Wetness Effects when they are on.
+- **Walking over bright, shiny floors with upscaling on**: the upscaler follows the floor's own pattern now where that is most of what you see, not the reflection in it. A player reported textures that shift while walking; this is a possible cause, not a confirmed one.
 - The log now names the other F4SE plugins, and a `dxgi.dll` or `d3d11.dll` in the game's folder.
 
 ### New settings (F10)
