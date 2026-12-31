@@ -23,6 +23,13 @@ NVIDIA Reflex needs no file of its own: it is part of the display driver (from A
 Everything the plugin writes is in `Data\F4SE\Plugins\Afterglow\`: `Afterglow.ini` (the settings, changed in the game under
 Settings > Display), `Afterglow.log`, and the caches. The optional `f4rhi_grass.bin` and `f4rhi_shaders.bin` go there too.
 
+## Two common questions
+
+**The picture looks washed out.** F10 > *Colour*: *Picture contrast* 30 to 50 is a good start; brightness and saturation are beside it. Menus are not changed.
+
+**The game ends without a message, or the log says `memory: SHORT`.** Windows ran out of memory it can promise (RAM and page file together). Let Windows manage the
+page file (System > Advanced system settings > Performance > Advanced > Virtual memory > *Automatically manage*), or make it larger, and leave room on that drive.
+
 ## Neural rendering (DLSS 5), experimental
 
 Off by default. Everything is in the download except NVIDIA's `nvngx_dlssnr.dll` (version 310.9.16), which you add yourself:
@@ -33,7 +40,7 @@ Off by default. Everything is in the download except NVIDIA's `nvngx_dlssnr.dll`
 
 Mods made of game files (textures, meshes, `.esp`, `.esl`, `.esm`) are not touched by any of this. For other F4SE plugins:
 
-- Afterglow hooks the game at the 110 places listed in [`sites.txt`](sites.txt) (113 in 1.11.240, [`sites_240.txt`](sites_240.txt)): some at the start of a function, some at one call or
+- Afterglow hooks the game at the places listed in [`sites.txt`](sites.txt) (about 120; for 1.11.240 [`sites_240.txt`](sites_240.txt)): some at the start of a function, some at one call or
   instruction inside. The game's own functions keep running, so other plugins' hooks on them and on what they call keep working.
 - Before a place is touched, the game's code there is compared with a checksum. If another plugin changed it first, a hook at the start of a
   function or on a call is chained (both run); any other place is left alone together with the rest of its group, and that one feature is off.
