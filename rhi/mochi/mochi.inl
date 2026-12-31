@@ -1,5 +1,7 @@
 // Included by f4rhi.cpp in the native FSR path. World frames only. HDR is bypassed.
 #include "abi.h"
+#include "neutral_see_cs.h"   // neutral.hlsl, by build.ps1
+#include "neutral_cs.h"
 namespace agmochi {
 static std::atomic<const char*> told{ nullptr };   // why the pass does nothing, for the options window
 static std::atomic<UINT64> askedAt{ 0 };           // the frame Record last ran in
@@ -97,6 +99,36 @@ static void Style(Frame& f)
     f.worldDetail = Number("F4RHI_MOCHI_WORLD_DETAIL", 1, 0, 1); f.worldColour = Number("F4RHI_MOCHI_WORLD_COLOUR", 1, 0, 1);
 }
 
+// "Neutral colours": the picture the network is given, without the weather's tint and darkness (neutral.hlsl). In place of
+// the plain copy into the scratch picture; `in` is readable for compute, `out` writable. False: nothing was recorded.
+static bool Neutral(ID3D12GraphicsCommandList* l, ID3D12Resource* in, ID3D12Resource* out, float strength, bool cut)
+{
+    static struct { ID3D12Device* device = nullptr; ComPtr<ID3D12RootSignature> root; ComPtr<ID3D12PipelineState> see, turn; ComPtr<ID3D12DescriptorHeap> heap; ComPtr<ID3D12Resource> seen; UINT at = 0; UINT64 last = 0; double before = 0; } s;
+    ID3D12Device* const device = g.device12.Get(); const auto id = in->GetDesc(), od = out->GetDesc(); enum { kKept = 8 };
+    if (s.device != device) {
+        s = {}; s.device = device; D3D12_DESCRIPTOR_HEAP_DESC h = { D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 2 * kKept, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0 };
+        D3D12_HEAP_PROPERTIES heap = {}; heap.Type = D3D12_HEAP_TYPE_DEFAULT; heap.CreationNodeMask = heap.VisibleNodeMask = 1;
+        D3D12_RESOURCE_DESC d = {}; d.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; d.Width = 32; d.Height = d.DepthOrArraySize = d.MipLevels = 1; d.SampleDesc.Count = 1; d.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR; d.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        D3D12_COMPUTE_PIPELINE_STATE_DESC c = {}; HRESULT hr = device->CreateRootSignature(0, kNeutralCs, sizeof kNeutralCs, IID_PPV_ARGS(&s.root)); c.pRootSignature = s.root.Get();
+        c.CS = { kNeutralSeeCs, sizeof kNeutralSeeCs }; if (SUCCEEDED(hr)) hr = device->CreateComputePipelineState(&c, IID_PPV_ARGS(&s.see)); c.CS = { kNeutralCs, sizeof kNeutralCs }; if (SUCCEEDED(hr)) hr = device->CreateComputePipelineState(&c, IID_PPV_ARGS(&s.turn));
+        if (SUCCEEDED(hr)) hr = device->CreateDescriptorHeap(&h, IID_PPV_ARGS(&s.heap)); if (SUCCEEDED(hr)) hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&s.seen));
+        if (FAILED(hr)) s.seen.Reset(); Log("Mochi: neutral colours: %s (0x%08lx)", s.seen ? "ready" : "not available", hr);
+    }
+    if (!s.seen || (id.Flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE)) return false;
+    const DXGI_FORMAT format = id.Format == DXGI_FORMAT_R8G8B8A8_TYPELESS ? DXGI_FORMAT_R8G8B8A8_UNORM : id.Format;
+    const double now = NowMs(); const bool fresh = cut || s.last + 1 != g_presentIndex; const float follow = float(1 - exp(-(std::min)(now - s.before, 100.0) / 600)); s.last = g_presentIndex; s.before = now;
+    const UINT step = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV), at = s.at++ % kKept * 2 * step;   // (as many lists as f4fg.cpp's HudOver allows for)
+    D3D12_CPU_DESCRIPTOR_HANDLE c = s.heap->GetCPUDescriptorHandleForHeapStart(); c.ptr += at; D3D12_GPU_DESCRIPTOR_HANDLE t = s.heap->GetGPUDescriptorHandleForHeapStart(); t.ptr += at;
+    D3D12_SHADER_RESOURCE_VIEW_DESC v = {}; v.Format = format; v.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D; v.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING; v.Texture2D.MipLevels = 1; device->CreateShaderResourceView(in, &v, c); c.ptr += step;
+    D3D12_UNORDERED_ACCESS_VIEW_DESC u = {}; u.Format = format; u.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D; device->CreateUnorderedAccessView(out, nullptr, &u, c);
+    struct { UINT w, h, reset; float follow, strength; } k = { (UINT)id.Width, id.Height, fresh, follow, strength }; ID3D12DescriptorHeap* const heaps = s.heap.Get();
+    l->SetDescriptorHeaps(1, &heaps); l->SetComputeRootSignature(s.root.Get()); l->SetComputeRoot32BitConstants(0, 5, &k, 0); l->SetComputeRootDescriptorTable(1, t); l->SetComputeRootUnorderedAccessView(2, s.seen->GetGPUVirtualAddress());
+    D3D12_RESOURCE_BARRIER b = {}; b.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV; b.UAV.pResource = s.seen.Get();
+    l->ResourceBarrier(1, &b); l->SetPipelineState(s.see.Get()); l->Dispatch(1, 1, 1); l->ResourceBarrier(1, &b);
+    l->SetPipelineState(s.turn.Get()); l->Dispatch((k.w + 7) / 8, (k.h + 7) / 8, 1); b.UAV.pResource = out; l->ResourceBarrier(1, &b);
+    return od.Width == id.Width && od.Height == id.Height;
+}
+
 // This runs on the same thread and queue as FsrNative. The only image the companion may write
 // is a scratch texture. Commit the result only when the whole pass was recorded successfully.
 static void Record(const f4dlss::Inputs& in, D3D12_RESOURCE_STATES read, UINT64 previousFence)
@@ -177,9 +209,16 @@ static void Record(const f4dlss::Inputs& in, D3D12_RESOURCE_STATES read, UINT64 
     Style(f);
     const auto write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
     const auto src = D3D12_RESOURCE_STATE_COPY_SOURCE, dst = D3D12_RESOURCE_STATE_COPY_DEST;
-    Transition(in.output, write, src);
-    f.list->CopyResource(f.target, in.output);
-    Transition(f.target, dst, write);
+    const float neutral = Percent("F4RHI_MOCHI_NEUTRAL", 0.0f, 0); const auto look = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    if (neutral > 0 && !f.view) {
+        Transition(in.output, write, look); Transition(f.target, dst, write);
+        const bool turned = Neutral(f.list, in.output, f.target, neutral, resize || in.reset); Transition(in.output, look, src);
+        if (!turned) { Transition(f.target, write, dst); f.list->CopyResource(f.target, in.output); Transition(f.target, dst, write); }
+    } else {
+        Transition(in.output, write, src);
+        f.list->CopyResource(f.target, in.output);
+        Transition(f.target, dst, write);
+    }
     char why[256] = {};
     const int result = s.fn(&f, why, sizeof why);
     why[sizeof why - 1] = 0;

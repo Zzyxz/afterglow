@@ -73,6 +73,7 @@ static const Place kPlaces[] = {
     { "F4RHI_MOCHI_SCALE",         2, "Network", "F4RHI_DLSS&F4RHI_MOCHI", "At 4K on an RX 7900 XTX, by its makers: 56 ms at 100 %, 34 at 75 %, 16 at 50 %, 11 at 37.5 %, 8 at 25 %." },
     { "F4RHI_MOCHI_STRENGTH",      2, "Network", "F4RHI_DLSS&F4RHI_MOCHI", "None." },
     { "F4RHI_MOCHI_NETWORK",       2, "Network", "F4RHI_DLSS&F4RHI_MOCHI", "The large network takes about 1.6 times as long." },
+    { "F4RHI_MOCHI_NEUTRAL",       2, "Network", "F4RHI_DLSS&F4RHI_MOCHI", "Next to nothing." },
     { "F4RHI_MOCHI_STYLE",         2, "Network", "F4RHI_DLSS&F4RHI_MOCHI", "None." },
     { "F4RHI_MOCHI_PASSES",        2, "Network", "F4RHI_DLSS&F4RHI_MOCHI", "Nothing with Fast passes on; without, each pass costs as much as the first." },
     { "F4RHI_MOCHI_FAST",          2, "Network", "F4RHI_DLSS&F4RHI_MOCHI", "Two or three passes for little more than the price of one." },
@@ -403,6 +404,7 @@ static void Draw()
     }
     if (scrollMost) { const RECT bar = { right - S(10), view.top + S(6), right, view.bottom - S(6) }; const int h = bar.bottom - bar.top, k = (std::max)(S(60), (int)((INT64)h * room / tall)), t = bar.top + (int)((INT64)(h - k) * scroll / scrollMost); Shape(bar, (float)S(5), cPit, cPit); Shape({ bar.left, t, bar.right, t + k }, (float)S(5), cFire, cHot); Catch({ bar.left - S(12), bar.top, bar.right, bar.bottom }, 6, 0, k); }
     Clip(all);
+    if (kLead[tab]) { const char* const t = "Experimental: heavy, may show glitches"; const int w = Wide(fHead, t) + S(36); const RECT b = Box(right - S(40) - w, S(kRowsTop) + S(8), w, S(42)); if (scroll < S(20)) { Shape(b, (float)S(21), cPit, cPit); Shape(b, (float)S(21), cNote, cNote, 0.9f, false, (float)(S(2) > 1 ? S(2) : 1)); Put(fHead, cNote, b, t, DT_CENTER); } }   // these two pages
     // what the chosen row does
     const RECT box = Box(left, S(kRowsEnd + 18), right - left, S(kFoot - kRowsEnd - 36)); Shape(box, (float)S(16), RGB(22, 15, 11), RGB(28, 19, 14), 0.94f); Shape(box, (float)S(16), cEdge, cEdge, 0.6f, false, (float)(S(2) > 1 ? S(2) : 1)); const int bx = box.left + S(26), bw = box.right - box.left - S(52);
     if (row < n) {

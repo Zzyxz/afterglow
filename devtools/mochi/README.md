@@ -76,6 +76,11 @@ Left to itself the network greys coloured light and darkens the night. With colo
 its brightness (38.4 against 38.3) and colour (16.2 against 16.9; 12.0 before) with 17 % more fine detail.
 The defaults: 60 %, strength 100, 2 fast passes (Stretched), highlight guard 4. The companion and Afterglow must come from the same build (the frame record grew).
 
+"Neutral colours" (`F4RHI_MOCHI_NEUTRAL`, 0 to 100, off at first; `rhi/mochi/neutral.hlsl`): the network keeps the colours it is given, and the game's
+overcast picture is dark and blue. This takes the tint out and lifts dull days before the network. Sanctuary at 100: overcast 96.7 to 128.2 mean brightness
+and blue over red from 26.6 to 11.5; night 32.2 to 32.0; clear day 135.0 to 135.6. No cost that could be measured (14.7 against 14.8 ms a frame).
+"Network" (`F4RHI_MOCHI_NETWORK`): Fast is `dlssnr-small.bin`, Full is `dlssnr.bin`; both come from the 310.9.16 file. At 100 % 33.4 ms a frame against 23.3.
+
 ## What was measured (RX 7900 XTX, Proton, 2560x1440, FSR Quality, network at 50 %)
 
 - Sanctuary: 9.5 ms a frame without, 14.3 ms with one pass, 18.8 with two, 22.8 with three. At 75 % in Diamond City about 20.5 ms against 16.5 at 50 %.
