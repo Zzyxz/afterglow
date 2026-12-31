@@ -63,11 +63,16 @@ cbuffer Tuning : register(b11) { float4 tuning[3]; }   // the module's own (N11_
 #define DC_LIGHT_SUM 1          // reads specular t4 and emissive t6
 #endif
 
-#if defined(DC_FOG)
+#if defined(DF_AE)
+cbuffer PerGeometry : register(b2) { float4 c2[6]; }
+#elif defined(DC_FOG)
 cbuffer PerGeometry : register(b2) { float4 c2[3]; }
-cbuffer PerFrame : register(b12) { float4 c12[47]; }
 #else
 cbuffer PerGeometry : register(b2) { float4 c2[1]; }
+#endif
+#if defined(DC_FOG)
+cbuffer PerFrame : register(b12) { float4 c12[47]; }
+#else
 cbuffer PerFrame : register(b12) { float4 c12[31]; }
 #endif
 #if defined(DC_SSR)
@@ -224,6 +229,9 @@ float3 SkinBlur(float2 uv, float3 centre, bool firstPerson)
     [unroll] for (int i = 0; i < 10; ++i)
     {
         float2 at = uv + step * kSssOffset[i];
+#if defined(DF_AE) && DF_MODEL != 0
+        at = min(at, rcp(c2[0].zw) - 0.5 * c2[0].xy);      // not past the part of the targets in use
+#endif
         float3 tap = centre;
         if (IsMaterial(tMaterial.SampleLevel(s3, at, 0).w, 5.0))
         {
@@ -251,6 +259,9 @@ float3 SkinSpread(float2 uv, float3 centre, float3 albedo, bool firstPerson)
         float at = 3.0 * i * abs(i) / 64.0, wide = max(6.0 * abs(i) / 64.0, 0.047), r2 = -0.5 * at * at;   // closer together near the middle; wide: the stretch each stands for
         float3 w = wide * (float3(0.45, 0.70, 0.85) * exp(r2 / float3(0.30, 0.12, 0.07)) / sqrt(float3(0.30, 0.12, 0.07)) + float3(0.55, 0.30, 0.15) * exp(r2 / float3(1.90, 0.80, 0.45)) / sqrt(float3(1.90, 0.80, 0.45)));
         float2 q = uv + step * at; float3 tap = light;
+#if defined(DF_AE)
+        q = min(q, rcp(c2[0].zw) - 0.5 * c2[0].xy);        // not past the part of the targets in use
+#endif
         if (i != 0 && IsMaterial(tMaterial.SampleLevel(s3, q, 0).w, 5.0))
         {
             float3 c = tScene.SampleLevel(s10, q, 0).xyz / (tAlbedo.SampleLevel(s0, q, 0).xyz + e);
@@ -270,6 +281,11 @@ float4 main(float4 svPosition : SV_Position
             ) : SV_Target
 {
     float2 uv = svPosition.xy * c2[0].xy;
+#if defined(DF_AE) && (defined(DC_SSR) || defined(DC_AO))
+    const float2 uvInside = min(uv, c2[5].xy);   // the targets read with a filter: not past the part in use
+#else
+    const float2 uvInside = uv;
+#endif
     float4 material = tMaterial.SampleLevel(s3, uv, 0);
     float3 diffuse = tDiffuse.SampleLevel(s5, uv, 0).xyz;
 #if defined(DC_EXTRA)
@@ -282,8 +298,17 @@ float4 main(float4 svPosition : SV_Position
     float depth = tDepth.SampleLevel(s7, uv, 0).x;
     bool firstPerson = depth <= 0.01;
     float4 ndc;
+#if defined(DF_AE)
+    ndc.x = uv.x * c2[0].z * 2.0 - 1.0;   // 1.11.240: uv is in the part of the targets in use, zw takes it back to the whole view
+    ndc.y = (1.0 - uv.y * c2[0].w) * 2.0 - 1.0;
+#elif defined(DC_PLAIN) && DF_MODEL != 0
+    const float2 view = tuning[2].y > 0.0 ? uv * c2[0].zw : uv;           // (one build for both versions: see DF_AE; [2].y 1: the game is 1.11.240)
+    ndc.x = view.x * 2.0 - 1.0;
+    ndc.y = (1.0 - view.y) * 2.0 - 1.0;
+#else
     ndc.x = uv.x * 2.0 - 1.0;
     ndc.y = (1.0 - svPosition.y * c2[0].y) * 2.0 - 1.0;
+#endif
     ndc.w = 1.0;
     float4 m0, m1, m2, m3;
     if (firstPerson) { ndc.z = depth * 100.0; m0 = c12[24]; m1 = c12[25]; m2 = c12[26]; m3 = c12[27]; }
@@ -330,7 +355,7 @@ float4 main(float4 svPosition : SV_Position
     }
 #if defined(DC_SSR)
     {
-        float4 hit = tReflection.Sample(s14, uv);
+        float4 hit = tReflection.Sample(s14, uvInside);
         env = lerp(env, hit.xyz * c0[1].x, min(hit.w * c0[2].z, 1.0));
     }
 #endif
@@ -393,7 +418,7 @@ float4 main(float4 svPosition : SV_Position
     lit += reflection;
 #endif
 #if defined(DC_AO)
-    lit *= tOcclusion.Sample(s9, uv).x;
+    lit *= tOcclusion.Sample(s9, uvInside).x;
 #endif
 #if defined(DC_FOG)
     lit = Fog(lit, P);

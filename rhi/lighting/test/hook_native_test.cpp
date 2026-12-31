@@ -29,12 +29,13 @@ int main(int argc, char** argv)
     SetEnvironmentVariableA("F4RHI_GGX_PACKS", argc > 4 ? argv[4] : nullptr);
     SetEnvironmentVariableA("F4RHI_GGX_SET", nullptr);
     ComPtr<IDXGIFactory1> factory; CreateDXGIFactory1(IID_PPV_ARGS(&factory)); ComPtr<IDXGIAdapter1> pick;
+    const char* asked = getenv("N11_TEST_ADAPTER"); const std::wstring part = Wide(asked ? asked : "NVIDIA");
     for (UINT i = 0; factory; ++i)
     {
         ComPtr<IDXGIAdapter1> a; if (factory->EnumAdapters1(i, &a) == DXGI_ERROR_NOT_FOUND) break;
-        DXGI_ADAPTER_DESC1 d; a->GetDesc1(&d); if (wcsstr(d.Description, L"NVIDIA")) { pick = a; Say("adapter %u: %ls", i, d.Description); break; }
+        DXGI_ADAPTER_DESC1 d; a->GetDesc1(&d); if (wcsstr(d.Description, part.c_str())) { pick = a; Say("adapter %u: %ls", i, d.Description); break; }
     }
-    if (!pick) { Say("no adapter whose name contains NVIDIA"); return 1; }
+    if (!pick) { Say("no adapter whose name contains %ls", part.c_str()); return 1; }
     N11_SetLog(LayerLine);
     ID3D11Device* device = nullptr; ID3D11DeviceContext* context = nullptr; D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
     HRESULT hr = N11_Create(pick.Get(), 0, nullptr, nullptr, &device, &level, &context);

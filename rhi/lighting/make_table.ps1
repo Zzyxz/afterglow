@@ -8,7 +8,8 @@
 #                                                                     another set -> ggx_oren.pack, for F4RHI_GGX_PACKS
 #   powershell -File rhi\lighting\make_table.ps1 -Presets             the default set and every preset below
 #   powershell -File rhi\lighting\make_table.ps1 -Refresh             rewrite ggx_originals.tsv from the manifest of
-#                                                                     the extracted game shaders (.local\ggx\sh)
+#                                                                     the extracted game shaders (.local\ggx\sh,
+#                                                                     and .local\ggx\sh_ae for 1.10.984 and later)
 #
 # A pack: "GGXPACK1", uint32 count, count rows { uint64 hash of the original, uint32 size of the original,
 # uint32 compute, uint32 offset, uint32 size, char name[40] }, then the replacement bytecode. Hashes of the game's
@@ -32,14 +33,15 @@ function Read-Variants {
 }
 
 if ($Refresh) {
-    $manifest = @{}
+    $manifest = @{}; $manifestAe = @{}
     foreach ($line in Get-Content (Join-Path $repo '.local\ggx\sh\manifest.tsv')) { $f = $line -split "`t"; $manifest["$($f[0])|$($f[1])|$($f[2])"] = $f }
+    foreach ($line in Get-Content (Join-Path $repo '.local\ggx\sh_ae\manifest.tsv')) { $f = $line -split "`t"; $manifestAe["$($f[0])|$($f[1])|$($f[2])"] = $f }
     $lines = @('# The game shaders the GGX replacement builds stand in for: build name, stage, family, first technique id,',
-               '# 64-bit FNV-1a hash of the game''s bytecode, its size in bytes. Written by make_table.ps1 -Refresh.')
+               '# 64-bit FNV-1a hash of the game''s bytecode and its size in bytes for 1.10.163, then both again for 1.10.984 and later. Written by make_table.ps1 -Refresh.')
     foreach ($v in Read-Variants) {
         $key = "$($v.Family)|$($v.Stage)|$($v.Ids[0])"
-        if (-not $manifest.ContainsKey($key)) { throw "no original for $key" }
-        $lines += "$($v.Name)`t$($v.Stage)`t$($v.Family)`t$($v.Ids[0])`t$($manifest[$key][5])`t$($manifest[$key][3])"
+        if (-not $manifest.ContainsKey($key) -or -not $manifestAe.ContainsKey($key)) { throw "no original for $key" }
+        $lines += "$($v.Name)`t$($v.Stage)`t$($v.Family)`t$($v.Ids[0])`t$($manifest[$key][5])`t$($manifest[$key][3])`t$($manifestAe[$key][5])`t$($manifestAe[$key][3])"
     }
     [IO.File]::WriteAllText($originalsFile, ($lines -join "`n") + "`n")
     "$($lines.Count - 2) rows -> $originalsFile"
@@ -60,15 +62,19 @@ function Build-Set([string]$tag, [string[]]$more) {
     $blob = New-Object System.IO.MemoryStream
     foreach ($v in $variants) {
         if (-not $originals.ContainsKey($v.Name)) { throw "$($v.Name) is not in ggx_originals.tsv (run make_table.ps1 -Refresh)" }
-        $d = @('/DDF_MODEL=1')
+        $o = $originals[$v.Name]
+        # 1.10.984 and later lay out the constants of the pixel shaders differently (DF_AE); a shader both games share needs one build
+        foreach ($ae in @(0, 1)) {
+        if ($ae -and $o[6] -eq $o[4]) { continue }
+        $d = @('/DDF_MODEL=1'); if ($ae -and $v.Stage -eq 'ps') { $d += '/DDF_AE=1' }
         foreach ($define in @($v.Defines) + @($more)) { if ($define) { $d += if ($define.Contains('=')) { "/D$define" } else { "/D$define=1" } } }
-        $cso = Join-Path $dir "$($v.Name).cso"
+        $cso = Join-Path $dir "$($v.Name)$(if ($ae) { '_ae' }).cso"
         & $fxc.FullName /nologo /T "$($v.Stage)_5_0" /E main /O3 @d /Fo $cso (Join-Path $lighting $v.Source) | Out-Null
         if ($LASTEXITCODE) { throw "fxc failed: $($v.Name) [$tag]" }
         $bytes = [IO.File]::ReadAllBytes($cso)
-        $o = $originals[$v.Name]
-        $rows.Add([pscustomobject]@{ Hash = [Convert]::ToUInt64($o[4], 16); OriginalSize = [uint32]$o[5]; Compute = [uint32]($v.Stage -eq 'cs'); Offset = [uint32]$blob.Length; Size = [uint32]$bytes.Length; Name = $v.Name })
+        $rows.Add([pscustomobject]@{ Hash = [Convert]::ToUInt64($o[4 + 2 * $ae], 16); OriginalSize = [uint32]$o[5 + 2 * $ae]; Compute = [uint32]($v.Stage -eq 'cs'); Offset = [uint32]$blob.Length; Size = [uint32]$bytes.Length; Name = $v.Name })
         $blob.Write($bytes, 0, $bytes.Length)
+        }
     }
     $head = 12 + 64 * $rows.Count
     $pack = New-Object System.IO.MemoryStream
