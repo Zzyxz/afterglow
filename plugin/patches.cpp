@@ -59,11 +59,11 @@ WRAP(MenuPrepasses, void, (char* self))
     o_MenuPrepasses(self);
     if (own) PipboyScale(2);
 }
-WRAP(TargetRatios, void, (char* self, void* b, void* c, void* d))
+WRAP(TargetRatios, void, (char* self, void* b, void* c, void* d, void* e))
 {
     unsigned& force = *(unsigned*)(self + VER(0xfb4, 0xfe8)); const unsigned was = force;        // "full resolution": not while the Pip-Boy keeps the render scale
-    if (was && PipboyScale(0)) { force = 0; o_TargetRatios(self, b, c, d); force = was; }
-    else o_TargetRatios(self, b, c, d);
+    if (was && PipboyScale(0)) { force = 0; o_TargetRatios(self, b, c, d, e); force = was; }
+    else o_TargetRatios(self, b, c, d, e);
 }
 
 // --- game speed and frame rate apart -----------------------------------------------------------------------------------------------------
