@@ -829,6 +829,13 @@ Two reports (RX 9070 XT, RTX 3060) and one of "120 in menus, 60 in the game". Th
 
 New in the log, every 600 frames: the card's whole frame (`rhi/native/n11_frametime.h`) and its idle time, and the time inside the system's Present.
 
+### Neural rendering: the look it starts with, and the lamps' denoiser (0.8.0)
+
+- Fast passes (`F4RHI_MOCHI_FAST`) and new starting values: see `devtools/mochi/README.md`. A frame goes from 9.7 to 15.6 ms at 1440p Quality on an RX 7900 XTX.
+- The lamps' denoiser skips what no lamp reaches (`F4RHI_RTSKIPFLAT`, on for AMD): 0.42 to 0.18 ms in Sanctuary by day, 0.52 to 0.49 in Goodneighbor at night. "rttune 1024" compares within one run.
+- Tried and left out: the indirect light's rays sent while the sun's are still out (0.07 ms by day, nothing at night).
+- `F4RHI_SCENECHECK=1` costs about 45 ms of processor time a frame in Goodneighbor: never measure frame times with it. Path tracing at full size there is 20.7 ms, not 57.
+
 ### Dry under a roof (0.8.0)
 
 The game's own wet look (`bEnableWetnessMaterials:Display`, one level for the whole world at ShadowSceneNode +0x2f8) knows no shelter. While `F4RHI_WETGROUND`
