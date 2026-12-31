@@ -19,7 +19,7 @@ float SunReaches(float3 p, float3 s)
     // `steps` bit 22: where the last point was in shadow, the solid things first and then the cut-outs (rt_common.hlsli, Visibility).
     const bool two = g_shaded > 1 && (steps & 0x480000) == 0x400000; RayQuery<RAY_FLAG_NONE> q;
     [loop] for (uint round = two ? 0 : 1; round < 2; ++round) {
-        q.TraceRayInline(scene, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | ((steps & 0x80000) ? RAY_FLAG_FORCE_OPAQUE : 0), round == 0 ? 0xc9 : two ? 0x22 : 0xeb, r); TRACE(q)
+        q.TraceRayInline(scene, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | ((steps & 0x80000) ? RAY_FLAG_FORCE_OPAQUE : 0), round == 0 ? 0xc1 : two ? 0x22 : 0xe3, r); TRACE(q)
         if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) { ++g_shaded; return 0; }
     }
     g_shaded = 0; return 1;

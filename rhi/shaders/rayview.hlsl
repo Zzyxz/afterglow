@@ -34,7 +34,7 @@ float4 main(float4 pos : SV_Position) : SV_Target
         if (sky) return float4(1, 1, 1, 1);
         float3 dir5 = (f - o) / reach;
         RayDesc s5; s5.Origin = o + dir5 * tDepth - dir5 * bias * (1 + tDepth * 0.001); s5.Direction = toSun; s5.TMin = bias * 0.5; s5.TMax = 1e6;
-        RayQuery<RAY_FLAG_NONE> q5; q5.TraceRayInline(scene, 0, 0xeb, s5); TRACE(q5)
+        RayQuery<RAY_FLAG_NONE> q5; q5.TraceRayInline(scene, 0, 0xe3, s5); TRACE(q5)
         if (q5.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return float4(1, 1, 1, 1);
         uint id = q5.CommittedInstanceID();
         return float4(float((id >> 16) & 255) / 255.0, float((id >> 8) & 255) / 255.0, float(id & 255) / 255.0, 1);
@@ -42,7 +42,7 @@ float4 main(float4 pos : SV_Position) : SV_Target
     // mode 6, the traced scene itself: the first object along the view ray, a colour per object, shaded per triangle; black: no hit
     if (mode == 6) {
         RayDesc r6; r6.Origin = o; r6.Direction = (f - o) / reach; r6.TMin = 0; r6.TMax = reach;
-        RayQuery<RAY_FLAG_NONE> q6; q6.TraceRayInline(scene, 0, 0xeb, r6); TRACE(q6)
+        RayQuery<RAY_FLAG_NONE> q6; q6.TraceRayInline(scene, 0, 0xe3, r6); TRACE(q6)
         if (q6.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return float4(0, 0, 0, 1);
         uint id6 = q6.CommittedInstanceID(), h6 = q6.CommittedPrimitiveIndex() * 2654435761u;
         float shade6 = 0.6 + 0.4 * float((h6 >> 16) & 255) / 255.0;
@@ -53,14 +53,14 @@ float4 main(float4 pos : SV_Position) : SV_Target
         float3 dir = (f - o) / reach, p = o + dir * tDepth;
         float3 n = normalize(cross(ddx(p), ddy(p))); if (dot(n, dir) > 0) n = -n;
         RayDesc s; s.Origin = p - dir * bias * (1 + tDepth * 0.001); s.Direction = toSun; s.TMin = bias * 0.5; s.TMax = 1e6;
-        RayQuery<RAY_FLAG_NONE> sq; sq.TraceRayInline(scene, 0, 0xeb, s); TRACE(sq)
+        RayQuery<RAY_FLAG_NONE> sq; sq.TraceRayInline(scene, 0, 0xe3, s); TRACE(sq)
         float facing = dot(n, toSun);
         if (sq.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return facing < 0 ? float4(0.6, 1, 0.6, 1) : float4(1, 1, 1, 1);
         float t = sq.CommittedRayT();
         if (facing < 0) return float4(0, 0.45, 0, 1);
         if (t < 16) {   // red: stopped by the object seen at this pixel; magenta: by another object
             RayDesc pr; pr.Origin = o; pr.Direction = dir; pr.TMin = 0; pr.TMax = reach;
-            RayQuery<RAY_FLAG_NONE> pq; pq.TraceRayInline(scene, 0, 0xeb, pr); TRACE(pq)
+            RayQuery<RAY_FLAG_NONE> pq; pq.TraceRayInline(scene, 0, 0xe3, pr); TRACE(pq)
             bool same = pq.CommittedStatus() == COMMITTED_TRIANGLE_HIT && pq.CommittedInstanceID() == sq.CommittedInstanceID();
             return same ? float4(0.9, 0, 0, 1) : float4(0.9, 0, 0.9, 1);
         }
@@ -72,7 +72,7 @@ float4 main(float4 pos : SV_Position) : SV_Target
         float3 dir = (f - o) / reach;
         RayDesc s; s.Origin = o + dir * tDepth - dir * bias * (1 + tDepth * 0.001); s.Direction = toSun; s.TMin = bias * 0.5; s.TMax = 1e6;
         RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> sq;
-        sq.TraceRayInline(scene, 0, 0xeb, s);
+        sq.TraceRayInline(scene, 0, 0xe3, s);
         TRACE(sq)
         bool lit = sq.CommittedStatus() != COMMITTED_TRIANGLE_HIT;
         if (mode == 2) return lit ? float4(1, 1, 1, 1) : float4(0, 0, 0, 1);
@@ -84,7 +84,7 @@ float4 main(float4 pos : SV_Position) : SV_Target
     if (mode == 4) {
         if (sky) return float4(0, 0, 0, 1);
         RayDesc pr; pr.Origin = o; pr.Direction = (f - o) / reach; pr.TMin = 0; pr.TMax = reach;
-        RayQuery<RAY_FLAG_NONE> pq; pq.TraceRayInline(scene, 0, 0xeb, pr); TRACE(pq)
+        RayQuery<RAY_FLAG_NONE> pq; pq.TraceRayInline(scene, 0, 0xe3, pr); TRACE(pq)
         if (pq.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return float4(0, 0, 0.6, 1);
         float dt = pq.CommittedRayT() - tDepth;
         if (bias > 100) return float4(saturate(-dt / tDepth * 50), saturate(-dt / 64), saturate(tDepth / 8192), 1);   // numbers for reading back from a capture
@@ -94,7 +94,7 @@ float4 main(float4 pos : SV_Position) : SV_Target
     }
     RayDesc ray; ray.Origin = o; ray.Direction = (f - o) / reach; ray.TMin = 0; ray.TMax = reach;
     RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(scene, 0, 0xeb, ray);
+    q.TraceRayInline(scene, 0, 0xe3, ray);
     TRACE(q)
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return sky ? float4(0, 0, 0, 1) : float4(0, 0, 0.6, 1);
 

@@ -42,7 +42,7 @@ cbuffer RtCb : register(b0)
     // spatial reuse: how far a neighbour may be, in pixels; most frames a reservoir counts for; a denoised share above 1 - snap is 1; the source radius the player's own body is shadowed with (0: as everything else)
     // ---- the path tracer alone (rt_path.hlsli) ----
     uint   g_ptBounces;     uint  g_ptLamps;       uint  g_ptFlags;    float g_ptGlow;       // surfaces a path visits; lamps asked at each; PT_*; what glowing surfaces give, times this
-    float  g_ptLamp;        float g_ptPad0;        float g_ptPad1;     float g_ptPad2;       // the same for lamps
+    float  g_ptLamp;        uint g_ptGlowCount;    float g_ptPad1;     float g_ptPad2;       // the same for lamps
 };
 cbuffer PassCb : register(b1) { uint p_a, p_b, p_c, p_d; }   // per dispatch; meaning in each shader
 
@@ -376,12 +376,17 @@ struct RtHit { float t; float3 normal; float3 albedo; float3 emissive; uint inst
 #define HIT_FACE(h) (h).normal
 #endif
 //   // back: the ray met the back of a one-sided surface
+#ifdef RT_PATH
+#define RT_CLOSEST_ALSO RT_MASK_PARTICLE   // neon and lit screens (rt_glow_game.inl)
+#else
+#define RT_CLOSEST_ALSO 0
+#endif
 // The nearest surface along a ray (glass is passed through unseen: the mask leaves it out).
 bool Closest(float3 o, float3 d, float tMin, float tMax, out RtHit h)
 {
     RayDesc r; r.Origin = o; r.Direction = d; r.TMin = tMin; r.TMax = tMax;
     RT_QUERY;
-    q.TraceRayInline(g_scene, 0, RT_MASK_OPAQUE | RT_MASK_CUTOUT | g_rtBody, r);
+    q.TraceRayInline(g_scene, 0, RT_MASK_OPAQUE | RT_MASK_CUTOUT | RT_CLOSEST_ALSO | g_rtBody, r);
     while (q.Proceed()) {
         if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
         RtInstance c = g_instances[q.CandidateInstanceIndex()];

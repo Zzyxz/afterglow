@@ -218,12 +218,16 @@ void rg_sample(uint3 id : SV_DispatchThreadID)
     for (uint k = validate ? 0 : 1; k <= spp; ++k) {
         bool v = k == 0; uint n = g_frame * spp + (v ? 0 : k - 1);
         float3 d = dv; if (!v) d = CosineSample(s.n, float2(Rand(hp, n, 0), Rand(hp, n, 1)));
+        float much = 1;
+#ifdef RT_PATH
+        if (!v && g_ptGlowCount) { const float u0 = Next(seed), u1 = Next(seed), u2 = Next(seed); much = GlowDirection(from, s.n, s.n, u0, u1, u2, d); }   // (0: into the surface; it counts as a sample that found nothing)
+#endif
         RtHit h; bool hit = Closest(from, d, 0, g_giRayLength, h);
         bool same = v && (prev.sky ? !hit : (hit && abs(h.t - lenv) < r_validateTol * lenv + 2 * g_rayBias));
         uint sd = same ? prev.seed : MakeSeed(hp, n);
         float3 lo = ClampLuma(hit ? ShadeSeeded(sd, from + d * h.t, d, h) : Sky(d));
         if (v) { if (!same) { prev.seed = sd; prev.sky = !hit; prev.pos = hit ? from + d * h.t : d; prev.n = HIT_FACE(h); } prev.Lo = lo; prev.age = 0; StoreReservoir(hp, prev); return; }
-        float w = Luma(lo) * 3.14159265; wSum += w;
+        float w = Luma(lo) * 3.14159265 * much; wSum += w;
         if (k == 1 || Next(seed) * wSum < w) { r.seed = sd; r.sky = !hit; r.pos = hit ? from + d * h.t : d; r.n = HIT_FACE(h); r.Lo = lo; }
     }
     r.M = spp; r.age = 0;

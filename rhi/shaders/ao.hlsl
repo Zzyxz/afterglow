@@ -39,7 +39,7 @@ float4 main(float4 pos : SV_Position) : SV_Target
         float phi = turn + float(i) * 2.3999632, cosT = sqrt(1 - a), sinT = sqrt(a);
         float3 w = t * (cos(phi) * sinT) + b * (sin(phi) * sinT) + n * cosT;
         RayDesc s; s.Origin = from; s.Direction = w; s.TMin = 0; s.TMax = radius;
-        RayQuery<RAY_FLAG_NONE> q; q.TraceRayInline(scene, flags, 0xeb, s); TRACE(q)
+        RayQuery<RAY_FLAG_NONE> q; q.TraceRayInline(scene, flags, 0xe3, s); TRACE(q)
         if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) { open += 1; continue; }
         open += q.CommittedRayT() / radius;                              // a far blocker counts for less
     }

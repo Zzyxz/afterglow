@@ -6,6 +6,7 @@
 //   PathTail(px, k, at, h, d)                  light that arrives at the last surface by still more bounces
 #ifndef RT_PATH_HLSLI
 #define RT_PATH_HLSLI
+#include "rt_glow.hlsli"
 #define PT_ROULETTE 1u   // paths that carry little light are ended early at random, the others count for them
 #define PT_TAIL     2u   // the last surface takes what last frame's result knows of further bounces
 float PathRnd(inout uint s) { s = s * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28) + 4)) ^ s) * 277803737u; w ^= w >> 22; return (w >> 8) * (1.0 / 16777216.0); }
@@ -61,7 +62,9 @@ float3 PathLight(uint2 px, uint k, float3 at, float3 d, RtHit h, uint bounces)
         } else through *= colour / (1 - byShine);
         if (b && (g_ptFlags & PT_ROULETTE)) { const float p = clamp(max(through.r, max(through.g, through.b)) * 1.5, 0.05, 1.0); if (PathRnd(seed) >= p) break; through /= p; }
         if (any(next_ != 0)) d = next_;
-        else { const float v0 = PathRnd(seed), v1 = PathRnd(seed); d = CosineSample(h.normal, float2(v0, v1)); const float up = dot(HIT_FACE(h), d); if (up < 0) d -= 2 * up * HIT_FACE(h); }
+        else { const float v0 = PathRnd(seed), v1 = PathRnd(seed); d = CosineSample(h.normal, float2(v0, v1));
+            if (g_ptGlowCount) { const float u0 = PathRnd(seed), u1 = PathRnd(seed), u2 = PathRnd(seed), much = GlowDirection(from, h.normal, HIT_FACE(h), u0, u1, u2, d); if (much <= 0) break; through *= much; }
+            const float up = dot(HIT_FACE(h), d); if (up < 0) d -= 2 * up * HIT_FACE(h); }
         RtHit next; if (!Closest(from, d, 0, g_giRayLength, next)) { sum += through * Sky(d); break; }
         at = from + d * next.t; h = next;
     }

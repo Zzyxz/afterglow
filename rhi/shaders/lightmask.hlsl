@@ -31,7 +31,7 @@ uint main(float4 pos : SV_Position) : SV_Target
         if (dist >= lights[i].w || dist <= lightNear + bias) continue;
         RayDesc s; s.Origin = from; s.Direction = toLight / dist; s.TMin = bias * 0.5; s.TMax = dist - lightNear;   // (stripes on corrugated ceilings under a lamp level with them are real: the ridges are modelled)
         RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-        q.TraceRayInline(scene, 0, 0xeb, s); TRACE(q)
+        q.TraceRayInline(scene, 0, 0xe3, s); TRACE(q)
         if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) lit &= ~(1u << i);
     }
     return lit;

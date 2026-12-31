@@ -1155,7 +1155,7 @@ struct MeshKey {
 struct MeshKeyHash { size_t operator()(const MeshKey& k) const { return std::hash<const void*>()(k.shape) ^ (std::hash<const void*>()(k.data) * 31) ^ ((size_t)k.vertices << 20) ^ k.indices; } };
 struct MeshCpu { MeshKey key; DXGI_FORMAT format; UINT stride; std::vector<unsigned char> positions; std::vector<unsigned short> indices; std::vector<UINT> triUv; std::vector<UINT> triAlpha /* the corners' vertex alpha, three bytes a triangle, where the game multiplies it into the alpha test (CornerAlpha) */; bool glass = false, once = false, mat = false /* solid, with coordinates for the path tracer (rt/rt_mat_game.inl) */; std::vector<UINT> attr; bool attrDone = false, boundDone = false; float at[3] = {}, bound[4] = {}; float shape[10] = {}; bool shapeDone = false; /* F4RHI_EMISSIVE_LIGHTS: MeshGlowShape */ };   // hitch: attr (when attrDone): the mesh's attributes worked out ahead by the worker; at: where its object stands (nearest first); bound: of the positions, mesh space (hitch\scene_jobs.inl)   // triUv: for cut-out meshes, three texture coordinates per triangle (two halves each)
 struct MeshGpu { ComPtr<ID3D12Resource> blas; UINT64 lastSeen; D3D12_GPU_VIRTUAL_ADDRESS address; UINT uvBase = ~0u, uvCount = 0; UINT attrBase = ~0u, attrCount = 0; bool attrUv = false, mat = false; UINT uvPre = 0, attrPre = 0; /* corner alpha: words that lie in FRONT of uvBase / attrBase, last triangle first (included in uvCount / attrCount) */ UINT poolChunk = ~0u; UINT64 poolOffset = 0, bytes = 0; float bound[4] = {}; float shape[10] = {}; /* F4RHI_EMISSIVE_LIGHTS: MeshGlowShape (centre, half extents, area, mean normal; area 0 unknown) */ UINT64 builtAt = 0; /* w3-tlas: the scene frame its build was recorded in (F4RHI_SCENECHECK) */ };   // hitch: bound: centre and radius in mesh space, radius 0 unknown (F4RHI_CASTERCULL)   // poolChunk: with F4RHI_BLASPOOL the structure lives in a chunk of BlasPool (blas is then null); bytes: its size either way   // attr*: the mesh's stretch of the attribute pool of the rhi\rt passes (only with F4RHI_SOFTSHADOWS / F4RHI_GI)   // uvBase: where the mesh's texture coordinates start in the pool, in uints
-struct SceneInstance { MeshKey key; float xf[16]; UINT64 lastSeen; UINT hints; UINT id; UINT64 mainSeen = 0, depthHintAt = 0; float radius = 0; unsigned char type = 0; UINT64 flags = 0; const void* vtable = nullptr; UINT tile = 0, mat = 0; float alphaRef = 0; bool glass = false; float tint[3] = {}; bool caster = false, playerBody = false, lod = false, player = false; UINT color = 0, glow = 0; float emissive[3] = {}; float backLight = 0; const void* own = nullptr; /* the player's body: which geometry it is */ };   // caster: the caster feed knows it as a shadow caster (sun\casters.inl)   // color, glow: 1 + the colour-table entry of the diffuse texture / the glow map (0 none); emissive: the property's emit colour x scale, linear (F4RHI_GI only)   // glass, tint: a blended surface taken in as glass (F4RHI_RTGLASS; alphaRef is then its opacity)   // tile: 1 + the atlas tile of the object's cut-out texture, 0 solid   // mainSeen: frame of the last registration from the main view; radius: of the model bound   // hints: one bit per accumulation hint among the geometry's passes   // xf: the game's NiTransform (3 rotation rows of 4 floats, translation, scale)
+struct SceneInstance { MeshKey key; float xf[16]; UINT64 lastSeen; UINT hints; UINT id; UINT64 mainSeen = 0, depthHintAt = 0; float radius = 0; unsigned char type = 0; UINT64 flags = 0; const void* vtable = nullptr; UINT tile = 0, mat = 0; float alphaRef = 0; bool glass = false, neon = false /* a lit thing drawn as an effect: rt/rt_glow_game.inl */; float tint[3] = {}; bool caster = false, playerBody = false, lod = false, player = false; UINT color = 0, glow = 0; float emissive[3] = {}; float backLight = 0; const void* own = nullptr; /* the player's body: which geometry it is */ };   // caster: the caster feed knows it as a shadow caster (sun\casters.inl)   // color, glow: 1 + the colour-table entry of the diffuse texture / the glow map (0 none); emissive: the property's emit colour x scale, linear (F4RHI_GI only)   // glass, tint: a blended surface taken in as glass (F4RHI_RTGLASS; alphaRef is then its opacity)   // tile: 1 + the atlas tile of the object's cut-out texture, 0 solid   // mainSeen: frame of the last registration from the main view; radius: of the model bound   // hints: one bit per accumulation hint among the geometry's passes   // xf: the game's NiTransform (3 rotation rows of 4 floats, translation, scale)
 enum { SKIP_OTHER_ACCUMULATOR, SKIP_LOD, SKIP_MERGE_INSTANCED, SKIP_FAULT, SKIP_SKINNED, SKIP_ALPHA, SKIP_TYPE, SKIP_LAYOUT, SKIP_NO_DATA, SKIP_BAD_INDEX, SKIP_COUNT };
 static const char* const kSkipNames[SKIP_COUNT] = { "other accumulator", "distant LOD", "merge-instanced", "unreadable", "skinned", "alpha", "type", "vertex layout", "no CPU data", "bad index" };
 // F4RHI_BLASPOOL=1: the bottom-level structures of static meshes are cut out of 64 MB buffers instead of each getting a
@@ -1304,6 +1304,7 @@ struct LightClasses {
     std::vector<rtp::LightOverride> list;
     struct Entry { const void* ni; UINT refId; rtp::LightFacts facts; unsigned char cls, rule; UINT64 at, seen, first; unsigned char skip; };   // skip: LightClassOf
     std::unordered_map<const void*, Entry> cache; std::mutex lock;
+    std::vector<EmissiveShape> neon;   // those only the path tracer has (rt/rt_glow_game.inl)
     std::vector<EmissiveShape> glow; bool glowKnown = false;   // this frame's shapes that give off light (the frame thread's own)
 };
 static LightClasses lcls;
@@ -1392,7 +1393,8 @@ static bool EmissiveLightsOn()
     em.on = on ? 1 : 0; return on;
 }
 extern "C" { static void EmissiveLightsBuild(const float* eyeWorld, UINT64 now); }   // (defined inside the exports' extern "C" block; rhi\hitch\hitch_test.inl calls it)
-static bool GlowWanted() { return LightClassWanted() || EmissiveLightsOn(); }   // the scene's walk collects the shapes that glow
+static bool GlowAimOn();   // rt/rt_glow_game.inl
+static bool GlowWanted() { return LightClassWanted() || EmissiveLightsOn() || GlowAimOn(); }   // the scene's walk collects the shapes that glow
 // Is this instance's light in the lists (so that the hits of the indirect light leave its own glow out: INST_NOGLOW)? Any thread.
 static bool EmissiveLit(UINT id)
 {
@@ -1673,19 +1675,19 @@ static bool CopyAlpha(const unsigned char* vdata, const unsigned short* idata, U
 static std::atomic<long> g_alphaMeshes{ 0 };
 static long g_uvLost = 0, g_attrLost = 0; static UINT64 g_uvNow = 0, g_uvPeak = 0, g_attrNow = 0, g_attrPeak = 0;   // frame thread: meshes built without their coordinates / attributes because the pool (or the upload buffer) was full, and what the pools hold, in uints
 
-static thread_local struct { bool main; float radius; unsigned char type; UINT64 flags; const void* vtable; UINT tile, mat; float alphaRef; bool glass; float tint[3]; UINT color, glow; float emissive[3]; float backLight; } t_touch = { true, 0, 0, 0, nullptr };   // set by SceneGeometry for the SceneTouch it leads to
+static thread_local struct { bool main; float radius; unsigned char type; UINT64 flags; const void* vtable; UINT tile, mat; float alphaRef; bool glass; float tint[3]; UINT color, glow; float emissive[3]; float backLight; bool neon; } t_touch = { true, 0, 0, 0, nullptr };   // set by SceneGeometry for the SceneTouch it leads to
 // A registration, as the registering thread leaves it for the frame thread. Each thread appends to a buffer of its own
 // (its lock is only ever contended for the moment the frame thread takes the buffer's contents, once a frame): the
 // registering threads, main thread included, no longer wait for one another here. Before, every registration took
 // scene.lock to write the instance table, and about a sixth of the main thread's samples were that wait.
-struct Touch { const void* geometry; MeshKey key; float xf[16]; UINT hints; bool main; float radius; unsigned char type; UINT64 flags; const void* vtable; UINT tile, mat; float alphaRef; bool glass; float tint[3]; UINT color, glow; float emissive[3]; float backLight; };
+struct Touch { const void* geometry; MeshKey key; float xf[16]; UINT hints; bool main; float radius; unsigned char type; UINT64 flags; const void* vtable; UINT tile, mat; float alphaRef; bool glass; float tint[3]; UINT color, glow; float emissive[3]; float backLight; bool neon; };
 struct TouchBuffer { SRWLOCK lock = SRWLOCK_INIT; std::vector<Touch> items; };
 static SRWLOCK g_touchListLock = SRWLOCK_INIT; static std::vector<TouchBuffer*> g_touchBuffers;   // one per thread that ever registered; never freed
 static void SceneTouch(const void* geometry, const MeshKey& key, const float* xf, UINT hints)   // any thread; no lock of the scene's needed
 {
     static thread_local TouchBuffer* mine = nullptr;
     if (!mine) { mine = new TouchBuffer; mine->items.reserve(4096); AcquireSRWLockExclusive(&g_touchListLock); g_touchBuffers.push_back(mine); ReleaseSRWLockExclusive(&g_touchListLock); }
-    Touch t; t.geometry = geometry; t.key = key; memcpy(t.xf, xf, sizeof t.xf); t.hints = hints; t.main = t_touch.main; t.radius = t_touch.radius; t.type = t_touch.type; t.flags = t_touch.flags; t.vtable = t_touch.vtable; t.tile = t_touch.tile; t.mat = t_touch.mat; t.alphaRef = t_touch.alphaRef; t.glass = t_touch.glass; memcpy(t.tint, t_touch.tint, sizeof t.tint); t.color = t_touch.color; t.glow = t_touch.glow; memcpy(t.emissive, t_touch.emissive, sizeof t.emissive); t.backLight = t_touch.backLight;
+    Touch t; t.neon = t_touch.neon; t.geometry = geometry; t.key = key; memcpy(t.xf, xf, sizeof t.xf); t.hints = hints; t.main = t_touch.main; t.radius = t_touch.radius; t.type = t_touch.type; t.flags = t_touch.flags; t.vtable = t_touch.vtable; t.tile = t_touch.tile; t.mat = t_touch.mat; t.alphaRef = t_touch.alphaRef; t.glass = t_touch.glass; memcpy(t.tint, t_touch.tint, sizeof t.tint); t.color = t_touch.color; t.glow = t_touch.glow; memcpy(t.emissive, t_touch.emissive, sizeof t.emissive); t.backLight = t_touch.backLight;
     AcquireSRWLockExclusive(&mine->lock); mine->items.push_back(t); ReleaseSRWLockExclusive(&mine->lock);
 }
 extern "C" { static void CullKeepApply(unsigned long long now); static bool CullStarted(); }   // cull\f4cull_glue.inl: objects the culling hides stay in the scene
@@ -1704,7 +1706,7 @@ static void SceneApplyTouches(std::vector<const void*>* which = nullptr)   // wh
             SceneInstance& i = found != scene.instances.end() ? found->second : scene.instances[t.geometry];
             bool again = found != scene.instances.end() && i.lastSeen == now;   // several views register the same object in one frame: their hints add up
             i.key = t.key; memcpy(i.xf, t.xf, sizeof i.xf); i.lastSeen = now; i.hints = again ? (i.hints | t.hints) : t.hints; if (i.hints & (3u << 25)) i.depthHintAt = now + 1; i.id = (UINT)(((size_t)t.geometry >> 4) * 2654435761u);   // a stable number per object, for the view's shading
-            if (t.main) i.mainSeen = now + 1; i.radius = t.radius; i.type = t.type; i.flags = t.flags; i.vtable = t.vtable; i.tile = t.tile; i.mat = t.mat; i.alphaRef = t.alphaRef; i.glass = t.glass; memcpy(i.tint, t.tint, sizeof i.tint); i.color = t.color; i.glow = t.glow; memcpy(i.emissive, t.emissive, sizeof i.emissive); i.backLight = t.backLight;
+            i.neon = t.neon; if (t.main) i.mainSeen = now + 1; i.radius = t.radius; i.type = t.type; i.flags = t.flags; i.vtable = t.vtable; i.tile = t.tile; i.mat = t.mat; i.alphaRef = t.alphaRef; i.glass = t.glass; memcpy(i.tint, t.tint, sizeof i.tint); i.color = t.color; i.glow = t.glow; memcpy(i.emissive, t.emissive, sizeof i.emissive); i.backLight = t.backLight;
         }
         taken.clear(); AcquireSRWLockExclusive(&b->lock); if (b->items.empty() && b->items.capacity() < taken.capacity()) b->items.swap(taken); ReleaseSRWLockExclusive(&b->lock);   // the storage goes back, so the thread does not allocate again
     }
@@ -1763,6 +1765,7 @@ static UINT ColorFor(const void* key, void* gtex)
 }
 
 static float HalfToFloat(unsigned short h); static UINT OctEncode(const float* n);
+#include "rt/rt_glow_game.inl"   // glowing surfaces as light sources of the path tracer (F4RHI_PT_GLOWAIM)
 #include "rt/rt_mat_game.inl"   // solid surfaces with their textures for the path tracer (F4RHI_PT_MATERIALS)
 // A geometry left out of the scene. With F4RHI_SKIPLOG=1, those within 400 units of the camera are named in the log, once each.
 static float g_cameraPos[3] = {};   // the world camera's PosAdjust, from the last frame
@@ -2334,7 +2337,7 @@ static void SceneGeometry(const void* accumulator, const void* geometry, const v
     // The loaded cells' land (flag 14, a landscape's many textures): always solid. The game marks only some of its pieces with the depth hint (none of
     // those with flag 46), and the others were left out of the structure: no bounce, no shadow, no lake bed there, and a line in the water at the cell's edge.
     if (LandIn() && r.flags >> 14 & 1) hints |= 1u << 25;
-    t_touch.vtable = r.vtable; t_touch.main = !shadowView; t_touch.radius = r.bound[3]; t_touch.type = r.type; t_touch.flags = r.flags; t_touch.tile = 0; t_touch.mat = MatOn() ? MaterialFor(geometry, r.flags) : 0; t_touch.alphaRef = 0; t_touch.glass = false;
+    t_touch.vtable = r.vtable; t_touch.main = !shadowView; t_touch.radius = r.bound[3]; t_touch.type = r.type; t_touch.flags = r.flags; t_touch.tile = 0; t_touch.mat = MatOn() ? MaterialFor(geometry, r.flags) : 0; t_touch.alphaRef = 0; t_touch.glass = false; t_touch.neon = false;
     t_touch.color = t_touch.glow = 0; t_touch.emissive[0] = t_touch.emissive[1] = t_touch.emissive[2] = 0;
     t_touch.backLight = RtTransmit() ? ReadBackLight(static_cast<const char*>(geometry)) : 0;
     if (RtNextFlags() & (2 | 16)) {   // indirect light and reflections (16): the surface's mean colour (its diffuse texture's entry in the colour table) and what it gives off
@@ -2383,9 +2386,10 @@ plain:
     if (r.skinned) { if (r.alpha && (r.alphaFlags & 1)) { Skip(SKIP_ALPHA, geometry, r); return; } SceneSkinned(geometry, r, hints); return; }
     bool glass = false;
     if (r.alpha && (r.alphaFlags & 1) && !(scene.cutouts && (r.alphaFlags & 0x200))) {   // blended surfaces are left out (or, with F4RHI_RTGLASS, taken as glass); alpha-tested ones are cut out by their texture (below)
-        GlassRead gr;
-        if (!(RtNextFlags() & 4) || !ReadGlass(static_cast<const char*>(geometry), r.alphaFlags, &gr)) { Skip(SKIP_ALPHA, geometry, r); return; }
-        glass = true; t_touch.glass = true; memcpy(t_touch.tint, gr.tint, sizeof t_touch.tint); t_touch.alphaRef = gr.opacity; ++scene.glassSeen;
+        GlassRead gr; SurfaceRead nr = {};
+        if (!shadowView && GlowAimOn() && ReadNeon(static_cast<const char*>(geometry), r.alphaFlags, r.bound[3], &nr)) { t_touch.neon = true; t_touch.color = 0; t_touch.glow = ColorFor(nr.glowKey, nr.glowGtex); memcpy(t_touch.emissive, nr.emissive, sizeof nr.emissive); }
+        else if (!(RtNextFlags() & 4) || !ReadGlass(static_cast<const char*>(geometry), r.alphaFlags, &gr)) { Skip(SKIP_ALPHA, geometry, r); return; }
+        if (!t_touch.neon) { glass = true; t_touch.glass = true; memcpy(t_touch.tint, gr.tint, sizeof t_touch.tint); t_touch.alphaRef = gr.opacity; ++scene.glassSeen; }
     }
     if (r.type != 3 && r.type != 8 && r.type != 5) { Skip(SKIP_TYPE, geometry, r); return; }   // BSTriShape, BSSubIndexTriShape, BSMeshLODTriShape
     if (r.type == 5 && r.lod0 && r.lod0 <= r.triangles) r.triangles = r.lod0;   // the finest level's triangles come first
@@ -3264,7 +3268,7 @@ static void RayViewBuild(const RayViewArgs& a)
     const bool pipTag = early ? g_pipTagNow : (g_pipTagNow = PipboyTagging()); if (!early) g_pipTaggedLast = g_pipTagged.exchange(0, std::memory_order_relaxed);
     if (!jobs) {   // (the instance table is this thread's alone)   // hitch: was unconditional
         instances.reserve(scene.instances.size());
-        const bool glowWanted = GlowWanted(); lcls.glow.clear(); lcls.glowKnown = glowWanted;   // (with F4RHI_SCENEJOBS: scenejobs::WalkAndFill collects them)
+        const bool glowWanted = GlowWanted(); lcls.glow.clear(); lcls.neon.clear(); lcls.glowKnown = glowWanted;   // (with F4RHI_SCENEJOBS: scenejobs::WalkAndFill collects them)
         LifeRead life; UINT lifeCount = 0;   // hitch-s1b: no geometry is destroyed while the loop looks at it; a waiting destructor is let through every 256 instances
         for (auto it = scene.instances.begin(); it != scene.instances.end();) {
             if ((++lifeCount & 255) == 0) life.Breath();
@@ -3289,7 +3293,7 @@ static void RayViewBuild(const RayViewArgs& a)
                 }
             } else if (!keep) ++g_dropWhy[i.caster ? 1 : 0][0];
             if (!keep) it = scene.instances.erase(it);
-            else { if (glowWanted && 0.2126f * i.emissive[0] + 0.7152f * i.emissive[1] + 0.0722f * i.emissive[2] > lcls.emitMin) lcls.glow.push_back({ { i.xf[12], i.xf[13], i.xf[14] }, i.radius, it->first });
+            else { if (glowWanted && 0.2126f * i.emissive[0] + 0.7152f * i.emissive[1] + 0.0722f * i.emissive[2] > lcls.emitMin) (i.neon ? lcls.neon : lcls.glow).push_back({ { i.xf[12], i.xf[13], i.xf[14] }, i.radius, it->first });
                    instances.push_back(i); if (!g_playerGeoms.empty() && g_playerGeoms.count(it->first)) { instances.back().playerBody = true; instances.back().own = it->first; } if (pipTag && PipboyOwn(it->first, &i.xf[12])) instances.back().player = true; if (!g_lodGeoms.empty() && g_lodGeoms.count(it->first)) instances.back().lod = true; ++it; }
         }
         table.Release();   // hitch
@@ -3340,7 +3344,7 @@ static void RayViewBuild(const RayViewArgs& a)
             uvCopies.push_back({ (UINT64)made.uvBase * 4, up + used, ub }); used += Align(ub, 16); made.uvPre = pre; made.uvBase += pre;
         } else if (ub) ++g_uvLost;
         if (m.boundDone) memcpy(made.bound, m.bound, sizeof made.bound); else if (scenejobs::CasterCull() || SunLineOn()) scenejobs::MeshBound(m, made.bound);   // hitch: F4RHI_CASTERCULL
-        if (EmissiveLightsOn()) { if (m.shapeDone) memcpy(made.shape, m.shape, sizeof made.shape); else MeshGlowShape(m, made.shape); }
+        if (m.shapeDone || EmissiveLightsOn() || PathWish()) { if (m.shapeDone) memcpy(made.shape, m.shape, sizeof made.shape); else MeshGlowShape(m, made.shape); }
         if (m.attrDone) attr.swap(m.attr);   // hitch: worked out ahead by the worker
         if (scene.attrPool && (m.attrDone ? !attr.empty() : MeshAttributes(m, !m.triUv.empty(), attr))) {   // the rhi\rt passes: a normal a triangle (and the coordinates again, in their layout)   // hitch: attrDone
             if (m.once && !m.triUv.empty()) MarkThin(m, attr);   // (also on attributes the hitch worker made ahead: it leaves the thin bits to this thread)
@@ -3400,7 +3404,8 @@ static void RayViewBuild(const RayViewArgs& a)
     } else   // hitch
     for (size_t k = 0; k < instances.size() && n < scene.instanceCapacity; ++k) {
         // (the depth pre-pass hint counts for 8 frames: with the sun's cascades accumulated only every fourth frame, F4RHI_SUNCASCADES=15, the views that give it do not register every frame)
-        if (scene.depthWritersOnly && !instances[k].glass && !instances[k].caster && !(instances[k].hints & (3u << 25)) && !(instances[k].depthHintAt && scene.frame + 1 - instances[k].depthHintAt <= 8)) continue;   // (glass has no depth pre-pass)
+        if (instances[k].neon && !(GlowAimOn() && NeonOpen(instances[k].id))) continue;
+        if (scene.depthWritersOnly && !instances[k].glass && !instances[k].neon && !instances[k].caster && !(instances[k].hints & (3u << 25)) && !(instances[k].depthHintAt && scene.frame + 1 - instances[k].depthHintAt <= 8)) continue;   // (glass has no depth pre-pass)
         if (geoCheck && !XfSane(instances[k].xf)) { ++g_geoRejected[3]; continue; }   // hitch-s1b: F4RHI_GEOCHECK (the same line is in scene_jobs.inl, FillChunk)
         auto it = scene.blas.find(instances[k].key);
         if (it == scene.blas.end()) continue;
@@ -3421,6 +3426,7 @@ static void RayViewBuild(const RayViewArgs& a)
             memcpy(&info[2], &instances[k].alphaRef, 4); memcpy(scene.infoAt + (size_t)n * 4, info, sizeof info);
             d.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE; ++cutNow;
         }
+        if (instances[k].neon) d.InstanceMask = rtp::MASK_PARTICLE;   // only the path tracer's rays meet it
         if (instances[k].glass) { d.InstanceMask = 0x04; d.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE; ++glassNow; }   // rtp::MASK_GLASS: only the rhi\rt shadow rays meet it (the older shaders trace with 0xfb)
         if (scene.instAt) {
             rtp::Instance rec = {}; rec.attrBase = it->second.attrBase; rec.tex = ~0u; rec.albedo[0] = rec.albedo[1] = rec.albedo[2] = rtAlbedo;
@@ -3438,7 +3444,7 @@ static void RayViewBuild(const RayViewArgs& a)
                 if (rec.tex == ~0u && ready(si.color)) { rec.tex = 1; rec.albedo[0] = rec.albedo[1] = rec.albedo[2] = 1; ++tableNow;
                     rec.uvRect[0] = ((si.color - 1) % kTableSize + 0.5f) / kTableSize; rec.uvRect[1] = ((si.color - 1) / kTableSize + 0.5f) / kTableSize; rec.uvRect[2] = rec.uvRect[3] = 0; }
                 if (rec.tex == 1 && it->second.mat && MatReady(si.mat)) { rec.flags |= rtp::INST_MAT; rec.alphaRef = (float)(si.mat - 1); ++matNow; }
-                if (si.flags >> 36 & 1) rec.flags |= rtp::INST_TWOSIDED;
+                if (si.flags >> 36 & 1 || si.neon) rec.flags |= rtp::INST_TWOSIDED; if (si.neon) rec.albedo[0] = rec.albedo[1] = rec.albedo[2] = 0;
                 if (rtEmissive > 0 && (si.emissive[0] > 0 || si.emissive[1] > 0 || si.emissive[2] > 0) && (!si.glow || ready(si.glow))) {   // (a glow map not in the table yet: dark until it is, rather than the whole surface alight)
                     for (int e = 0; e < 3; ++e) rec.emissive[e] = si.emissive[e] * rtEmissive;
                     if (si.glow) rec.glow = 1 + ((si.glow - 1) % kTableSize | (si.glow - 1) / kTableSize << 8);
@@ -5994,7 +6000,7 @@ static bool PathRender(const rtp::Frame& f, rtp::Frame& used, const double* clip
     bool same = continued; for (int i = 0; same && i < 16; ++i) same = fabs(clip[i] - rn.prevClip[i]) <= 1e-5 * (std::max)(1.0, fabs(clip[i])); for (int i = 0; same && i < 3; ++i) same = fabsf(eye[i] - rn.prevEye[i]) < 0.02f;
     p.stillFrames = same ? (std::min)(p.stillFrames + 1, 100000u) : 0;
     used = f; rtp::Constants& c = used.c;
-    c.giSpp = p.paths; c.ptBounces = p.bounces; c.ptLamps = p.lamps; c.ptFlags = (p.roulette ? rtp::PT_ROULETTE : 0) | (p.tail ? rtp::PT_TAIL : 0); c.ptGlow = p.glow; c.ptLamp = p.lamp;
+    c.giSpp = p.paths; c.ptBounces = p.bounces; c.ptLamps = p.lamps; c.ptFlags = (p.roulette ? rtp::PT_ROULETTE : 0) | (p.tail ? rtp::PT_TAIL : 0); c.ptGlow = p.glow; c.ptLamp = p.lamp; c.ptGlowCount = GlowAimOn() && p.glow > 0 && c.lightCount ? g_glowAim.count : 0;
     for (int i = 0; i < 3; ++i) c.sunColor[i] *= p.sun; c.ambT[3] *= p.sky; c.giClamp = p.firefly; c.pad2 = 1 - p.colour; if (c.offscreenBounce > 0) c.offscreenBounce = p.room;
     c.flags &= ~(rtp::FLAG_LIT | rtp::FLAG_ALL_LIGHTS); if (!p.tail) c.flags &= ~(rtp::FLAG_FEEDBACK | rtp::FLAG_CACHE);
     rtp::RestirSettings& s = rn.path.settings; const bool refine = p.still && p.stillFrames > 12;
@@ -6129,7 +6135,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
             }
         }
         if ((RtNextFlags() & (2 | 16)) && !rn.lightBuf) {   // (a failure leaves the hits without local lights)
-            if (FAILED(Buffer12((UINT64)kRtMaxLights * sizeof(rtp::Light), D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ, rn.lightBuf)) || FAILED(rn.lightBuf->Map(0, nullptr, reinterpret_cast<void**>(&rn.lightAt))) ||
+            if (FAILED(Buffer12((UINT64)(kRtMaxLights + GlowAim::MOST) * sizeof(rtp::Light), D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ, rn.lightBuf)) || FAILED(rn.lightBuf->Map(0, nullptr, reinterpret_cast<void**>(&rn.lightAt))) ||
                 FAILED(Buffer12((UINT64)kRtGridUints * 4, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ, rn.gridBuf)) || FAILED(rn.gridBuf->Map(0, nullptr, reinterpret_cast<void**>(&rn.gridAt)))) {
                 Log("rt passes: no light buffers; hits get no local lights"); rn.lightBuf.Reset(); rn.gridBuf.Reset(); rn.lightAt = nullptr; rn.gridAt = nullptr; }
         }
@@ -6311,11 +6317,12 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
             if (read >= 0 && EmissiveLightsOn()) {   // glowing shapes without a lamp light the hits too (and are found here: this list has every light of the game, in view or not)
                 EmissiveNote(em.gameAll, lights, nullptr, (UINT)read, cam.posAdjust); const float ew[3] = { eye[0] + cam.posAdjust[0], eye[1] + cam.posAdjust[1], eye[2] + cam.posAdjust[2] };
                 EmissiveLightsBuild(ew, g_presentIndex + 1); if (em.gi) read = (int)EmissiveAppend(lights, (UINT)read, kRtMaxLights, cam.posAdjust, nullptr); }
+            UINT balls = 0; static rtp::Light ball[GlowAim::MOST]; if (read >= 0) balls = GlowAimBuild(lights, (UINT)read, cam.posAdjust, eye, g_presentIndex + 1, ball);   // F4RHI_PT_GLOWAIM
             if (read >= 0) { const float ew[3] = { eye[0] + cam.posAdjust[0], eye[1] + cam.posAdjust[1], eye[2] + cam.posAdjust[2] }; read = (int)FireLightsAppend(lights, (UINT)read, kRtMaxLights, cam.posAdjust, ew, nullptr); }   // F4RHI_FIRE_LIGHT
             if (read >= 0) read = (int)armlight::Append(lights, (UINT)read, kRtMaxLights, cam.posAdjust, nullptr);   // classic/armlight.inl: the light the character carries indoors
             if (read >= 0) {
-                LightSetsTake(rn.lightSets, (UINT64)kRtMaxLights * sizeof(rtp::Light), (UINT64)kRtGridUints * 4, rn.lightBuf, rn.lightAt, rn.gridBuf, rn.gridAt);   // hitch-s1d: a set no list in flight reads
-                rn.lightCount = (UINT)read; rn.lightsBox = boxes; g_airLamps.assign(lights, lights + read); g_airLampsAt = g_presentIndex + 1; for (int i = 0; i < read; ++i) lights[i].flags &= ~(LAMPAIR_OWN | LAMPAIR_PLAYER); if (read) memcpy(rn.lightAt, lights, (size_t)read * sizeof(rtp::Light));
+                LightSetsTake(rn.lightSets, (UINT64)(kRtMaxLights + GlowAim::MOST) * sizeof(rtp::Light), (UINT64)kRtGridUints * 4, rn.lightBuf, rn.lightAt, rn.gridBuf, rn.gridAt);   // hitch-s1d: a set no list in flight reads
+                rn.lightCount = (UINT)read; rn.lightsBox = boxes; g_airLamps.assign(lights, lights + read); g_airLampsAt = g_presentIndex + 1; for (int i = 0; i < read; ++i) lights[i].flags &= ~(LAMPAIR_OWN | LAMPAIR_PLAYER); if (read) memcpy(rn.lightAt, lights, (size_t)read * sizeof(rtp::Light)); if (balls) memcpy(rn.lightAt + read, ball, balls * sizeof(rtp::Light));
                 rtp::BuildLightGrid(lights, rn.lightCount, eye, 6000.0f, rn.gridC, rn.grid);
                 if (rn.grid.size() > kRtGridUints) { rn.grid.clear(); rn.gridC.gridDim[0] = rn.gridC.gridDim[1] = rn.gridC.gridDim[2] = 0; }   // (cannot happen with the builder's cap; then every light is a candidate everywhere)
                 if (!rn.grid.empty()) memcpy(rn.gridAt, rn.grid.data(), rn.grid.size() * 4);

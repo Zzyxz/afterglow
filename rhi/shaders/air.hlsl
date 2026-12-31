@@ -33,6 +33,6 @@ float4 main(float4 pos : SV_Position) : SV_Target
         }
     }
     if (sum <= 0) return float4(0, 0, 0, len); float seen = 1, far_ = dist - skip - min(16, 0.25 * dist);
-    [branch] if (far_ > 1) { RayDesc r; r.Origin = from; r.Direction = to; r.TMin = 0; r.TMax = far_; RayQuery<RAY_FLAG_NONE> q; q.TraceRayInline(scene, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xeb, r); TRACE(q) if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) seen = 0; }
+    [branch] if (far_ > 1) { RayDesc r; r.Origin = from; r.Direction = to; r.TMin = 0; r.TMax = far_; RayQuery<RAY_FLAG_NONE> q; q.TraceRayInline(scene, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xe3, r); TRACE(q) if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) seen = 0; }
     return float4(hue * (sum * seen), len);
 }

@@ -13,7 +13,7 @@ static const uint kFires = 8, kHead = kFires * 2 + 2, kNear = 24, kSteps = 20;
 float SunReaches(float3 p)
 {
     RayDesc r; r.Origin = p; r.Direction = toSun; r.TMin = 0; r.TMax = 1e6;
-    RayQuery<RAY_FLAG_NONE> q; q.TraceRayInline(scene, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xeb, r); TRACE(q)
+    RayQuery<RAY_FLAG_NONE> q; q.TraceRayInline(scene, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0xe3, r); TRACE(q)
     return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0 : 1;
 }
 float Hash(int3 p) { uint n = uint(p.x) * 73856093u ^ uint(p.y) * 19349663u ^ uint(p.z) * 83492791u; n = (n ^ (n >> 13)) * 1274126177u; return float((n ^ (n >> 16)) & 0xffff) / 65535.0; }

@@ -44,7 +44,7 @@ struct Constants {                 // rt_common.hlsli: RtCb. Matrices are row-ma
     UINT  lsFlags, lsCandidates; float lsLightNear, lsLightSize;   // LS_*; most lights of a grid cell looked at a pixel (1..128); a shadow ray stops this far short of the light; radius of the light's source (0: a point)
     float lsSpatialRadius; UINT lsMaxM; float lsSnap, lsBodySize; float pad1, contactLen, contactReach, pad2;   // contactLen, contactReach (FLAG_CONTACT): the march's length in units (0: 1.25 x the ray's start offset) and how far from the camera pixels get one. (pad1, pad2: free; rt_test uses pad1. It was beside geoNormalReach until lsFillSize and the thin-surface pair filled that row.)
     // spatial reuse radius in pixels; most frames a reservoir counts for; denoised shares above 1 - lsSnap are 1; the source radius instances of MASK_PLAYERBODY are shadowed with when it is larger than lsLightSize (0: off)
-    UINT  ptBounces, ptLamps, ptFlags; float ptGlow, ptLamp, ptPad[3];   // the path tracer alone (rt_path.hlsli)
+    UINT  ptBounces, ptLamps, ptFlags; float ptGlow, ptLamp; UINT ptGlowCount; float ptPad[2];   // the path tracer alone (rt_path.hlsli)
 };
 enum : UINT { PT_ROULETTE = 1, PT_TAIL = 2 };
 enum : UINT { LS_TEMPORAL = 1, LS_SPATIAL = 2, LS_GGX = 4, LS_FP_TRACE = 8, LS_FP_MATRIX = 16, LS_NOSHADOW = 32, LS_CENTRE = 64, LS_SIGNAL = 128, LS_SKIN = 256, LS_HAIR = 512 };   // (LS_SIGNAL is set by Lights() itself: Settings::lightsSignal)   // rt_common.hlsli: RT_LS_*

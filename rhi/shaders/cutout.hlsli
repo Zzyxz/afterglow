@@ -3,7 +3,7 @@
 //   atlas     one small copy (128 x 128) of each cut-out texture, drawn by Direct3D 11 from the game's own texture
 //   instInfo  per instance of the top-level structure: where its mesh's texture coordinates start in triUv, its tile, its alpha threshold
 //   triUv     per triangle three texture coordinates, each two halves in one uint
-// The shaders that include this trace with instance mask 0xeb: everything but bit 2 (0x04), which marks glass, and bit 4 (0x10), the player's own body in first person (it casts only in the rhi\rt passes, which know a first-person pixel) (F4RHI_RTGLASS;
+// The shaders that include this trace with instance mask 0xe3: everything but bit 2 (0x04), which marks glass, and bit 4 (0x10), the player's own body in first person (it casts only in the rhi\rt passes, which know a first-person pixel) (F4RHI_RTGLASS;
 // only the rhi\rt shadow rays meet it, and glass has no record here). Every other instance carries 0xff, as it always has.
 Texture2D<float4> atlas : register(t2);
 struct InstInfo { uint uvBase; uint tile; float alphaRef; uint corners; };   // corners: 1 the vertices' alpha counts too, three bytes a triangle in front of the coordinates (triangle t at triUv[uvBase - 1 - t])

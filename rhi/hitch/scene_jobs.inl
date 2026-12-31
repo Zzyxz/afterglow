@@ -347,7 +347,7 @@ struct FillOut {
     std::vector<const void*> drop; std::vector<D3D12_RAYTRACING_INSTANCE_DESC> desc; std::vector<rtp::Instance> rec; std::vector<UINT> info;
     long persisted = 0, cut = 0, glass = 0, emit = 0, table = 0, mat = 0, thin = 0, listed = 0, culled = 0, unchecked = 0; unsigned long long why[2][7] = {}; UINT base = 0;
     std::vector<MeshKey> missed;   // instances whose mesh has no structure yet (F4RHI_SCENEEARLY)
-    std::vector<EmissiveShape> glow;   // the kept instances that give off light (the light classes: f4rhi.cpp, lcls.glow)
+    std::vector<EmissiveShape> glow, neon;   // the kept instances that give off light (the light classes: f4rhi.cpp, lcls.glow)
 };
 struct FillJob {
     // a chunk is a run of the instance table's buckets (no list of the instances is made first)
@@ -359,7 +359,7 @@ static void FillChunk(int c, void* p)
 {
     FillJob& j = *static_cast<FillJob*>(p); FillOut& o = j.out[c]; const UINT64 frame = j.frame;   // the frame the scene is built for (frame; one more in the early walk)
     const size_t from = (size_t)c * j.perChunk, to = std::min(j.buckets, from + j.perChunk);
-    o.drop.clear(); o.desc.clear(); o.rec.clear(); o.info.clear(); o.glow.clear(); o.see.clear(); o.missed.clear(); const bool blink = BlinkOn(); o.persisted = o.cut = o.glass = o.emit = o.table = o.mat = o.thin = o.listed = o.culled = o.unchecked = 0; memset(o.why, 0, sizeof o.why);
+    o.drop.clear(); o.desc.clear(); o.rec.clear(); o.info.clear(); o.glow.clear(); o.neon.clear(); o.see.clear(); o.missed.clear(); const bool blink = BlinkOn(); o.persisted = o.cut = o.glass = o.emit = o.table = o.mat = o.thin = o.listed = o.culled = o.unchecked = 0; memset(o.why, 0, sizeof o.why);
     LifeHot life;   // hitch-s1b: no geometry is destroyed while this chunk looks at it (sun\casters.inl, the invariant)
     for (size_t bucket = from; bucket < to; ++bucket) for (auto at = scene.instances.begin(bucket), end = scene.instances.end(bucket); at != end; ++at) {
         const void* const geometry = at->first; const SceneInstance& i = at->second;
@@ -379,9 +379,10 @@ static void FillChunk(int c, void* p)
         if (SceneSkip(geometry, i)) continue;   // F4RHI_SCENE_SKIP (a diagnostic; nothing when unset)
         // (every kept instance, as RayViewBuild's first loop: before anything below leaves one out of the records. Only the
         // table's own copy is read, no game memory.)
-        if (g_fillGlow && 0.2126f * i.emissive[0] + 0.7152f * i.emissive[1] + 0.0722f * i.emissive[2] > g_fillEmitMin) o.glow.push_back({ { i.xf[12], i.xf[13], i.xf[14] }, i.radius, geometry });
+        if (g_fillGlow && 0.2126f * i.emissive[0] + 0.7152f * i.emissive[1] + 0.0722f * i.emissive[2] > g_fillEmitMin) (i.neon ? o.neon : o.glow).push_back({ { i.xf[12], i.xf[13], i.xf[14] }, i.radius, geometry });
         // -- its records (RayViewBuild, second loop) --
-        if (scene.depthWritersOnly && !i.glass && !i.caster && !(i.hints & (3u << 25)) && !(i.depthHintAt && frame + 1 - i.depthHintAt <= 8)) { if (blink) BlinkAdd(o.see, geometry, i, 8); continue; }
+        if (i.neon && !(GlowAimOn() && NeonOpen(i.id))) continue;   // (its lamp is its light)
+        if (scene.depthWritersOnly && !i.glass && !i.neon && !i.caster && !(i.hints & (3u << 25)) && !(i.depthHintAt && frame + 1 - i.depthHintAt <= 8)) { if (blink) BlinkAdd(o.see, geometry, i, 8); continue; }
         if (j.geoCheck && !XfSane(i.xf)) { ++g_geoRejected[3]; if (blink) BlinkAdd(o.see, geometry, i, 9); continue; }   // hitch-s1b: F4RHI_GEOCHECK, as RayViewBuild
         auto it = scene.blas.find(i.key);
         if (it == scene.blas.end()) { if (blink) BlinkAdd(o.see, geometry, i, 10); if (!j.a) o.missed.push_back(i.key); continue; }
@@ -414,6 +415,7 @@ static void FillChunk(int c, void* p)
             memcpy(&info[2], &i.alphaRef, 4); info[3] = it->second.uvPre ? 1u : 0u;
             d.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE; ++o.cut;
         }
+        if (i.neon) d.InstanceMask = rtp::MASK_PARTICLE;   // only the path tracer's rays meet it
         if (i.glass) { d.InstanceMask = 0x04; d.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE; ++o.glass; }
         if (j.records) {
             rtp::Instance rec = {}; rec.attrBase = it->second.attrBase; rec.tex = ~0u; rec.albedo[0] = rec.albedo[1] = rec.albedo[2] = j.rtAlbedo;
@@ -432,7 +434,7 @@ static void FillChunk(int c, void* p)
                     rec.uvRect[0] = ((i.color - 1) % kTableSize + 0.5f) / kTableSize; rec.uvRect[1] = ((i.color - 1) / kTableSize + 0.5f) / kTableSize; rec.uvRect[2] = rec.uvRect[3] = 0; }
                 if (rec.tex == 1 && it->second.mat && MatReady(i.mat)) { rec.flags |= rtp::INST_MAT; rec.alphaRef = (float)(i.mat - 1); ++o.mat; }
                 else if (MatOn()) ++g_mat.miss[rec.tex != 1 ? (rec.flags & rtp::INST_CUTOUT ? 1 : 0) : !i.mat ? 2 : !it->second.mat ? (i.key.indices ? 4 : 3) : 5];
-                if (i.flags >> 36 & 1) rec.flags |= rtp::INST_TWOSIDED;
+                if (i.flags >> 36 & 1 || i.neon) rec.flags |= rtp::INST_TWOSIDED; if (i.neon) rec.albedo[0] = rec.albedo[1] = rec.albedo[2] = 0;
                 if (j.rtEmissive > 0 && (i.emissive[0] > 0 || i.emissive[1] > 0 || i.emissive[2] > 0) && (!i.glow || ready(i.glow))) {
                     for (int e = 0; e < 3; ++e) rec.emissive[e] = i.emissive[e] * j.rtEmissive;
                     if (i.glow) rec.glow = 1 + ((i.glow - 1) % kTableSize | (i.glow - 1) / kTableSize << 8);
@@ -625,8 +627,8 @@ static UINT WalkAndFill(const RayViewArgs& a, bool early, UINT* listed)
     // The glowing shapes of this frame for the light classes. This was missing: RayViewBuild collects them in its own
     // first loop, which does not run when this function does the walk, so with F4RHI_SCENEJOBS (F4RHI_SMOOTH) the
     // classifier knew of no glowing shape at all ("0 glowing shapes in the scene", every bare light "unknown").
-    { std::lock_guard<std::mutex> hold(lcls.lock); lcls.glow.clear(); lcls.glowKnown = g_fillGlow;
-      if (g_fillGlow) for (int c = 0; c < chunks; ++c) lcls.glow.insert(lcls.glow.end(), j.out[c].glow.begin(), j.out[c].glow.end()); }
+    { std::lock_guard<std::mutex> hold(lcls.lock); lcls.glow.clear(); lcls.neon.clear(); lcls.glowKnown = g_fillGlow;
+      if (g_fillGlow) for (int c = 0; c < chunks; ++c) { lcls.glow.insert(lcls.glow.end(), j.out[c].glow.begin(), j.out[c].glow.end()); lcls.neon.insert(lcls.neon.end(), j.out[c].neon.begin(), j.out[c].neon.end()); } }
     if (BlinkOn()) { static std::vector<BlinkSee> all; all.clear(); for (int c = 0; c < chunks; ++c) all.insert(all.end(), j.out[c].see.begin(), j.out[c].see.end()); BlinkMerge(all); }
     for (int c = 0; c < chunks; ++c) for (const void* g0 : j.out[c].drop) scene.instances.erase(g0);
     g_pool.Rest();
@@ -674,7 +676,7 @@ static void PrepWork(std::vector<MeshCpu>& batch, FlattenJob* fj)
         { std::lock_guard<std::mutex> l(g_prep.m); auto it = g_flatWaiting.find(fj->shape); if (it != g_flatWaiting.end()) { g_flatWaiting.erase(it); --g_flatWaitingCount; } if (g_flatWaiting.find(fj->shape) == g_flatWaiting.end()) g_flatGone.erase(fj->shape); /* hitch-s1b */ }
         return;
     }
-    for (MeshCpu& m : batch) { if (m.mat && m.triAlpha.empty()) MeshTangents(m); if (!scene.attrPool || !MeshAttributes(m, !m.triUv.empty(), m.attr)) m.attr.clear(); m.attrDone = true; if (CasterCull()) { MeshBound(m, m.bound); m.boundDone = true; } if (EmissiveLightsOn()) { MeshGlowShape(m, m.shape); m.shapeDone = true; } }
+    for (MeshCpu& m : batch) { if (m.mat && m.triAlpha.empty()) MeshTangents(m); if (!scene.attrPool || !MeshAttributes(m, !m.triUv.empty(), m.attr)) m.attr.clear(); m.attrDone = true; if (CasterCull()) { MeshBound(m, m.bound); m.boundDone = true; } if (EmissiveLightsOn() || PathWish()) { MeshGlowShape(m, m.shape); m.shapeDone = true; } }
     g_prep.prepared += (long long)batch.size();
 }
 // A 64 MB chunk of the structure pool made ahead by the worker (a committed resource of that size took the frame thread

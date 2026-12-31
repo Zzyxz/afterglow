@@ -33,6 +33,18 @@ much each sends on; after a bounce shine is never sharper than a roughness of 0.
   noise between two shots: bounced light averages a texture out. It is meant for reflections, which were not compared by themselves.
 - `F4RHI_PT_MATDEBUG`: 1 logs addresses, 2 draws no tile, 4 uses no tile, 8 gives no mesh coordinates, 16 builds none again.
 
+## Glowing surfaces as light sources (F4RHI_PT_GLOWAIM, on; F4RHI_PT_NEON, off)
+
+A ray's direction is drawn from a mix of the cosine and of cones around up to 24 balls that hold the nearest and strongest glowing things;
+what it meets counts by the cosine's density over the mix's (`rt_glow.hlsli`). No ray is added and nothing counts twice: switched on
+and off in turn, the mean picture is the same. Measured in Vault 111 (raw, no reuse or denoiser): about 2 % less noise, +0.5 ms;
+no difference in frame time in Goodneighbor.
+
+Neon signs and lit screens (additive `BSEffectShaderProperty` shapes with a sign, screen, neon or plain texture) are in the ray scene for the
+path tracer's rays alone (`MASK_PARTICLE`, taken out of every other shader's mask). They give light only where the game has no lamp beside
+them; nearly every sign has one, so by default little changes. `F4RHI_PT_NEON=1` lets them light their surroundings beside their lamps too.
+Tubes nearer to a wall than a ray's start offset (2 to 5 units) do not light that wall right behind them.
+
 ## Cost
 
 RX 7900 XTX, 2560 x 1440, FSR Quality, a frame in ms:

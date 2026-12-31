@@ -48,6 +48,8 @@ static const Place kPlaces[] = {
     { "F4RHI_PT_SUN",              1, "Light", "F4RHI_GI&F4RHI_PATHTRACE", "None." },
     { "F4RHI_PT_SKY",              1, "Light", "F4RHI_GI&F4RHI_PATHTRACE", "None." },
     { "F4RHI_PT_LAMP",             1, "Light", "F4RHI_GI&F4RHI_PATHTRACE", "None." },
+    { "F4RHI_PT_GLOWAIM",          1, "Light", "F4RHI_GI&F4RHI_PATHTRACE", "Low." },
+    { "F4RHI_PT_NEON",             1, "Light", "F4RHI_GI&F4RHI_PATHTRACE&F4RHI_PT_GLOWAIM", "Low." },
     { "F4RHI_PT_GLOW",             1, "Light", "F4RHI_GI&F4RHI_PATHTRACE", "None." },
     { "F4RHI_PT_ROOM",             1, "Light", "F4RHI_GI&F4RHI_PATHTRACE", "None." },
     { "F4RHI_PT_COLOUR",           1, "Light", "F4RHI_GI&F4RHI_PATHTRACE", "None." },
