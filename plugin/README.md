@@ -44,6 +44,8 @@ Mods made of game files (textures, meshes, `.esp`, `.esl`, `.esm`) are not touch
   in `HighFPSPhysicsFix_custom.ini`.
 - Vertical sync, which High FPS Physics Fix switches on by default, is left out while Afterglow generates pictures: they are paced below the
   display's rate already, and a wait for each of them would cost half the frame rate (from 0.6.0 on).
+- **Draw Calls Reducer** runs beside Afterglow on both game versions; nothing was missing from the picture. Do not expect more frames from it here: in
+  Diamond City the frame rate stayed the same. Afterglow traces the sun's shadows, which is much of what that mod saves.
 - ENB and ReShade replace the game's Direct3D 11, which Afterglow draws through Direct3D 12. They are untested and are not expected to work.
   Other mods that change the renderer (upscalers, frame generation, ray tracing) do the same job: use one of them.
 
@@ -59,6 +61,10 @@ F4SE is another matter: its `f4se_loader.exe` and `f4se_*.dll` must reach the ga
 3. To check: `Documents\My Games\Fallout4\F4SE\f4se.log` must be new and name `Afterglow.dll`. If it is old or missing, F4SE did not start.
    Putting F4SE's files into the game's folder by hand always works.
 4. After a game update, delete and make Root Builder's backup and cache again; otherwise it can bring back the old game files.
+5. Game version 1.10.163, and `f4se.log` names no plugin at all: in Mod Organizer's list of programs, give F4SE the argument `-forcesteamloader`.
+   Without it F4SE looked for its plugins before Mod Organizer's folders were there (seen with Mod Organizer 2.5.2 on Linux); 1.11.240 did not need it.
+
+Tested with Mod Organizer 2.5.2 and both game versions. The first start prepares the shaders into `overwrite`; that file can grow to about 1.2 GB.
 
 `Afterglow.log` is then in Mod Organizer's `overwrite` folder; `Documents\My Games\Fallout4\F4SE\Afterglow.log` says where.
 
