@@ -635,6 +635,9 @@ inline HRESULT STDMETHODCALLTYPE DeviceCom::CreateDepthStencilView(ID3D11Resourc
 inline HRESULT (*g_presentHook)(ID3D12Resource* picture, UINT sync) = nullptr;
 inline void (*g_presentBegin)() = nullptr;   // called first thing in every Present, on the presenting thread (N11_SetPresentBegin)
 inline void (*g_resizeHook)(int phase, UINT width, UINT height) = nullptr;
+// Something else to get ready at startup beside the pipelines (N11_SetAlsoPrepare; the neural network): asked at every
+// present with the window's size until it returns 0; 1 while it is being made, with how much of it is done.
+inline int (*g_alsoPrepare)(UINT width, UINT height, int skip, long* done, long* total) = nullptr;
 // HDR output (n11_hdr.h; N11_SetHdr): what was asked for before the swap chain is made, and the caller's pass that turns
 // the float back buffer into the swap chain's encoding at the start of every Present.
 inline int g_hdrWant = 0;
@@ -713,7 +716,7 @@ struct SwapChain final : IDXGISwapChain {
     HRESULT STDMETHODCALLTYPE Present(UINT sync, UINT flags) override
     {
         if (flags & DXGI_PRESENT_TEST) return S_OK;
-        if (!planHolding && device->core.psoPlan.Holding()) PlanHold();   // F4RHI_PSOPLAN: the first launch's compile, behind a progress bar
+        if (!planHolding) { const PsoPlan& plan = device->core.psoPlan; const bool also = AlsoPrepare(false); if (plan.Holding() || (also && plan.holdOn && (!plan.on || plan.runs.load() > 0))) PlanHold(); }   // F4RHI_PSOPLAN: the first launch's compile, behind a progress bar
         if (g_presentBegin) g_presentBegin(); LoadTimed timed(kLsPresents, kLsPresentTicks, kLsPresents);
         Context* c = device->immediate; if (!back || buffers.empty()) return DXGI_ERROR_INVALID_CALL;   // a resize failed and left no buffers
         // HDR output: the float picture is encoded for the swap chain by the caller's pass (draws through this context);
@@ -770,8 +773,9 @@ struct SwapChain final : IDXGISwapChain {
     // has been looked at) and a number in seven-segment figures (per cent), drawn with
     // rectangle clears: no shader, no font, nothing that could itself need a pipeline. On the thread that owns the
     // window the message queue is looked at (not emptied), so that Windows does not call the window unresponsive.
-    bool planHolding = false; ULONGLONG planSaid = 0;
-    void PlanBar(Context* c, RenderTargetView* v, long done, long total)
+    bool planHolding = false; ULONGLONG planSaid = 0; long alsoDone = 0, alsoTotal = 0;
+    bool AlsoPrepare(bool skip) { return g_alsoPrepare && g_alsoPrepare((UINT)desc.BufferDesc.Width, (UINT)desc.BufferDesc.Height, skip, &alsoDone, &alsoTotal) != 0; }
+    void PlanBar(Context* c, RenderTargetView* v, long done, long total, bool network)
     {
         if (FAILED(c->Open())) return; c->Require(&v->core->r, v->range, v->core, D3D12_RESOURCE_STATE_RENDER_TARGET); ID3D12GraphicsCommandList* list = c->rec->list.Get();
         const LONG W = (LONG)desc.BufferDesc.Width, H = (LONG)desc.BufferDesc.Height; if (W < 64 || H < 64) return;
@@ -784,21 +788,21 @@ struct SwapChain final : IDXGISwapChain {
         static const unsigned char segments[10] = { 0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f };   // bits: a top, b top right, c bottom right, d bottom, e bottom left, f top left, g middle
         char text[32]; snprintf(text, sizeof text, "%ld", total > 0 ? (done < total ? done : total) * 100 / total : 0);   // per cent
         const LONG dh = bh * 3, dw = dh / 2, t = dh / 8 > 1 ? dh / 8 : 1; LONG x = x0; const LONG y = y0 - e - dh - bh;
-        box(x - t, y - t, x + (LONG)strlen(text) * (dw + 2 * t) + t, y + dh + t, dark);
+        box(x - t, y - t, x + 3 * (dw + 2 * t) + t, y + dh + t, dark);   // (three figures wide always: the number can fall, from 100 back to the network's)
         for (const char* ch = text; *ch; ++ch, x += dw + 2 * t) {
             const unsigned bits = *ch == '-' ? 0x40u : segments[*ch - '0'];
             if (bits & 0x01) box(x, y, x + dw, y + t, lit); if (bits & 0x02) box(x + dw - t, y, x + dw, y + dh / 2, lit); if (bits & 0x04) box(x + dw - t, y + dh / 2, x + dw, y + dh, lit); if (bits & 0x08) box(x, y + dh - t, x + dw, y + dh, lit);
             if (bits & 0x10) box(x, y + dh / 2, x + t, y + dh, lit); if (bits & 0x20) box(x, y, x + t, y + dh / 2, lit); if (bits & 0x40) box(x, y + dh / 2 - t / 2, x + dw, y + dh / 2 - t / 2 + t, lit);
         }
         // what this is, above the figures (letters of 5 x 7 points; only the ones the line needs)
-        static const char* const letters = "ADEFGHILNOPRSTY-CK"; static const unsigned char points[18][7] = {
+        static const char* const letters = "ADEFGHILNOPRSTY-CKUW"; static const unsigned char points[20][7] = {
             { 0x0e, 0x11, 0x11, 0x1f, 0x11, 0x11, 0x11 }, { 0x1e, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1e }, { 0x1f, 0x10, 0x10, 0x1e, 0x10, 0x10, 0x1f }, { 0x1f, 0x10, 0x10, 0x1e, 0x10, 0x10, 0x10 },
             { 0x0e, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0f }, { 0x11, 0x11, 0x11, 0x1f, 0x11, 0x11, 0x11 }, { 0x0e, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0e }, { 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1f },
             { 0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11 }, { 0x0e, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0e }, { 0x1e, 0x11, 0x11, 0x1e, 0x10, 0x10, 0x10 }, { 0x1e, 0x11, 0x11, 0x1e, 0x14, 0x12, 0x11 },
             { 0x0f, 0x10, 0x10, 0x0e, 0x01, 0x01, 0x1e }, { 0x1f, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04 }, { 0x11, 0x11, 0x0a, 0x04, 0x04, 0x04, 0x04 }, { 0x00, 0x00, 0x00, 0x1f, 0x00, 0x00, 0x00 },
-            { 0x0e, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0e }, { 0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11 } };
-        const char* const line = "PREPARING SHADERS - FIRST START ONLY - ESC TO SKIP"; const LONG s = bh / 4 > 1 ? bh / 4 : 1, lx = x0, ly = y0 - e - bh * 3 - bh * 3 - 7 * s;   // (one rectangle to a call: about 400 in one ClearRenderTargetView overrun a buffer inside NVIDIA's driver 621.47 and end the process)
-        box(lx - 2 * s, ly - 2 * s, lx + (LONG)strlen(line) * 6 * s + s, ly + 9 * s, dark);
+            { 0x0e, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0e }, { 0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11 }, { 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0e }, { 0x11, 0x11, 0x11, 0x15, 0x15, 0x15, 0x0a } };
+        const char* const longest = "PREPARING SHADERS - FIRST START ONLY - ESC TO SKIP"; const char* const line = network ? "PREPARING THE NEURAL NETWORK - ESC TO SKIP" : longest; const LONG s = bh / 4 > 1 ? bh / 4 : 1, lx = x0, ly = y0 - e - bh * 3 - bh * 3 - 7 * s;   // (one rectangle to a call: about 400 in one ClearRenderTargetView overrun a buffer inside NVIDIA's driver 621.47 and end the process)
+        box(lx - 2 * s, ly - 2 * s, lx + (LONG)strlen(longest) * 6 * s + s, ly + 9 * s, dark);
         for (int i = 0; line[i]; ++i) if (const char* at = line[i] == ' ' ? nullptr : strchr(letters, line[i])) for (int r = 0; r < 7; ++r) for (int q = 0; q < 5; ++q) {
             int n = 0; while (q + n < 5 && (points[at - letters][r] >> (4 - q - n) & 1)) ++n; if (!n) continue;   // a run of points side by side
             box(lx + (i * 6 + q) * s, ly + r * s, lx + (i * 6 + q + n) * s, ly + (r + 1) * s, lit); q += n; }
@@ -825,13 +829,13 @@ struct SwapChain final : IDXGISwapChain {
         PsoPlan& plan = device->core.psoPlan; Context* c = device->immediate; planHolding = true; const ULONGLONG t0 = GetTickCount64(); ULONGLONG said = t0; long shown = 0;
         const bool mine = GetWindowThreadProcessId(desc.OutputWindow, nullptr) == GetCurrentThreadId(); Texture2D* drawn = nullptr; ID3D11RenderTargetView* view = nullptr; bool painted = false;
         Log("native: pso plan: the picture is held while the plan's pipelines are compiled (%s; F4RHI_PSOPLAN_HOLD)", plan.capS > 0 ? "up to the limit set" : "no time limit");
-        while (plan.Holding()) {
+        for (bool also = AlsoPrepare(false); plan.Holding() || also; also = AlsoPrepare(false)) {
             const ULONGLONG now = GetTickCount64();
-            if (plan.capS > 0 && (now - t0) > plan.capS * 1000) { plan.background = true; break; }
+            if (plan.capS > 0 && (now - t0) > plan.capS * 1000) { plan.background = true; AlsoPrepare(true); break; }
             if (drawn != back) { if (view) { view->Release(); view = nullptr; } drawn = back; if (back) device->CreateRenderTargetView(back, nullptr, &view); painted = false; }
             if (view && !painted && now - t0 > 400) { painted = true; PlanPaint(c, static_cast<RenderTargetView*>(view), PsoPlan::ExeDir() + L"banner.jpg"); }
-            if (now - t0 > 1000 && GetForegroundWindow() == desc.OutputWindow && (GetAsyncKeyState(VK_ESCAPE) & 0x8000)) { Log("native: pso plan: Esc: the rest goes on behind the game"); plan.background = true; break; }
-            if (view && now - t0 > 400) PlanBar(c, static_cast<RenderTargetView*>(view), plan.examined.load(), plan.total.load());
+            if (now - t0 > 1000 && GetForegroundWindow() == desc.OutputWindow && (GetAsyncKeyState(VK_ESCAPE) & 0x8000)) { Log("native: pso plan: Esc: the rest goes on behind the game"); plan.background = true; AlsoPrepare(true); break; }
+            if (view && now - t0 > 400) PlanBar(c, static_cast<RenderTargetView*>(view), plan.Holding() ? plan.examined.load() : alsoDone, plan.Holding() ? plan.total.load() : alsoTotal, !plan.Holding());
             if (FAILED(Present(1, 0))) break; ++shown;
             if (mine) { MSG m; PeekMessageW(&m, nullptr, 0, 0, PM_NOREMOVE); }
             Sleep(25);

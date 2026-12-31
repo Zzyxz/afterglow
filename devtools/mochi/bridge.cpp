@@ -9,6 +9,7 @@
 #include "nr_pe_session.hpp"
 #include "nr_pe_config.hpp"
 #include "nr_pe_log.hpp"
+#include "nr_log.hpp"
 #include "../../rhi/mochi/abi.h"
 
 namespace {
@@ -85,6 +86,13 @@ static int record(const Frame& f, char* why, unsigned size)
     if (session->failed()) return Failed;
     return ran ? Recorded : session->building() ? Warming : Skipped;
 }
+}
+
+// How far the network's build is: pipelines made, of how many (0 until they are counted).
+extern "C" __declspec(dllexport) void __cdecl AfterglowMochiProgress(unsigned* done, unsigned* total) noexcept
+{
+    if (done) *done = nr::g_build_pipes_done.load();
+    if (total) *total = nr::g_build_pipes_total.load();
 }
 
 extern "C" __declspec(dllexport) int __cdecl AfterglowMochiRecordV2(const agmochi::Frame* f,

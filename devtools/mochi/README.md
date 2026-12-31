@@ -2,7 +2,8 @@
 
 Experimental source patch for Afterglow `cb968a6e90a572159613dd895b33f0aadb796ae8`.
 The Afterglow side is built in and tested with the companion missing: it keeps FSR and says so in the options window.
-The companion itself has not been built or run with Afterglow yet.
+The `proton-rdna3` companion is built by `build.sh` and has run on a Radeon RX 7900 XTX under Proton with both game versions.
+The Windows and RDNA 4 companions have not been built or run.
 It changes no build or packaging scripts. The ordinary Afterglow source has no compile-time Mochi dependency.
 An enabled install also requires a separately linked x64 companion and authorized local model data.
 
@@ -38,7 +39,13 @@ PCI ID and the presence of the Wine version export. The runtime never looks for 
   reset, including with the Afterglow submit thread enabled. The optional AMD native passthrough is outside
   this patch. On Proton the session records through vkd3d-proton interop.
 
-## Linking the optional companion later
+## Building the Proton RDNA 3 companion
+
+`build.sh MOCHI_TREE dlssnr-small.bin OUT` where MinGW, Python 3 and git are; its first lines say what the tree needs. The model is made from
+your own `nvngx_dlssnr.dll` (310.9.16) by Mochi's `extract_model.sh`. Copy `OUT/proton-rdna3` to `Data/F4SE/Plugins/Afterglow/Mochi/`.
+Never share a folder that holds the model.
+
+## Linking a companion by hand
 
 For each target use a separate, clean copy of the pinned Mochi tree with its documented dependencies.
 Use the target's x64 `linux/build/build_asi.sh` or `windows/build/build_asi.sh` object set and flags.
@@ -59,6 +66,16 @@ For the RDNA3 fork select `NR_GPU=rdna3` throughout, including shader generation
    binaries or external code are supplied here. Preserve Mochi's MIT notice and all applicable third-party
    notices if distributing compiled code. The MIT grant excludes NVIDIA model rights. Confirm permission
    for the model and intended hardware before using or distributing it.
+
+## What was measured (RX 7900 XTX, Proton, 2560x1440, FSR Quality, network at 50 %)
+
+- Sanctuary: 9.5 ms a frame without, 14.3 ms with one pass, 18.8 with two, 22.8 with three. At 75 % in Diamond City about 20.5 ms against 16.5 at 50 %.
+- Every setting switched live, path tracing and Mochi together, 50 to 75 % and back: no error, no device lost.
+- The network is made at startup beside the shaders (`agmochi::Prepare`, `N11_SetAlsoPrepare`), only with Mochi on and FSR in use, with
+  its own bar and Esc to skip. With nothing cached 21 to 43 s in all; from the second start about a second. Switched on in
+  play, or with another window size, it is made in the background and frames pass through until then.
+- Known: where new sky comes into the picture during a turn, a very faint weave shows for a moment.
+- Not tried: frame generation together with Mochi, Community Shaders together with Mochi, close-ups of faces, HDR (bypassed).
 
 ## Controls and validation
 

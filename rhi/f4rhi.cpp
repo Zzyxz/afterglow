@@ -7479,6 +7479,7 @@ __declspec(dllexport) int __cdecl F4RHI_Dlss(const F4RHI_DlssArgs* a) { return g
 // the pause and loading fields, the depth format NGX is given, and everything that needs a picture on a display.
 // ---------------------------------------------------------------------------------------------------------------------
 extern "C" IDXGISwapChain3* N11_SwapChain12(IDXGISwapChain* layer); extern "C" int N11_Tearing(IDXGISwapChain* layer);
+extern "C" void N11_SetAlsoPrepare(int (*prepare)(UINT, UINT, int, long*, long*));
 extern "C" void N11_SetPresentHook(HRESULT (*present)(ID3D12Resource*, UINT), void (*resize)(int, UINT, UINT));
 static struct FgState {
     int most = 0, asked = 0; bool on = true, useHud = true, plainMatrices = false; double ceiling = 0;
@@ -8327,6 +8328,7 @@ __declspec(dllexport) HRESULT __stdcall F4RHI_CreateDeviceAndSwapChain(IDXGIAdap
         g.list->Close();
         { D3D12_FEATURE_DATA_D3D12_OPTIONS5 o5 = {}; if (SUCCEEDED(g.device12->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &o5, sizeof o5))) Log("raytracing tier: %d (11 = DXR 1.1, inline ray tracing)", (int)o5.RaytracingTier); } Log("mode: native Direct3D 12 (the game's Direct3D 11 calls carried out by rhi/native)");
         if (desc && (!EnvIs("F4RHI_DLSS", "0") || FgAsked())) { ProbeDlss(*device, desc->BufferDesc.Width, desc->BufferDesc.Height); if (EnvIs("F4RHI_DLSS", "0")) g_dlss = 0; else ChooseUpscaler(desc->BufferDesc.Width, desc->BufferDesc.Height); DlssMipBias(); }   // NGX on the Direct3D 12 device (frame generation needs it too; Super Resolution stays off with F4RHI_DLSS=0)
+        N11_SetAlsoPrepare(agmochi::Prepare);   // F4RHI_MOCHI: the neural network is made while the shaders are
         g_hdrChain = *swapChain; HdrOutAfter(*swapChain, *device);   // F4RHI_HDR: before frame generation reads the swap chain's format
         FgInit(*swapChain, desc ? desc->OutputWindow : nullptr);   // F4RHI_FG: nothing unless set
         ReflexInit(desc ? desc->OutputWindow : nullptr);           // F4RHI_REFLEX: nothing unless set

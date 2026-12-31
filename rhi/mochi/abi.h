@@ -24,4 +24,5 @@ struct Frame {
 };
 static_assert(sizeof(Frame) == 160, "Mochi needs matching x64 packing");
 using RecordFn = int (__cdecl *)(const Frame*, char*, unsigned);
+using ProgressFn = void (__cdecl *)(unsigned* done, unsigned* total);   // AfterglowMochiProgress, may be absent
 }

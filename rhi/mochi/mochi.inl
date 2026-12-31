@@ -3,6 +3,8 @@
 namespace agmochi {
 static std::atomic<const char*> told{ nullptr };   // why the pass does nothing, for the options window
 static std::atomic<UINT64> askedAt{ 0 };           // the frame Record last ran in
+// What Prepare (at startup) and Record (in play) share: the companion, and the scratch picture the network was made for.
+static struct { ID3D12Device* device = nullptr; Route route = Route(0); RecordFn fn = nullptr; ProgressFn progress = nullptr; ComPtr<ID3D12Resource> scratch; } opened;
 static Route Select(ID3D12Device* device)
 {
     ComPtr<IDXGIFactory4> factory;
@@ -52,6 +54,7 @@ static RecordFn Load(Route route)
     auto fn = reinterpret_cast<RecordFn>(GetProcAddress(h, "AfterglowMochiRecordV2"));
     if (!fn) { Log("Mochi: wrong companion version, keeping FSR"); FreeLibrary(h); return nullptr; }
     // Keep this module resident. Mochi can have outstanding GPU work and asynchronous network creation.
+    opened.progress = reinterpret_cast<ProgressFn>(GetProcAddress(h, "AfterglowMochiProgress"));
     Log("Mochi: loaded %ls", path);
     return fn;
 }
@@ -120,9 +123,8 @@ static void Record(const f4dlss::Inputs& in, D3D12_RESOURCE_STATES read, UINT64 
     const bool skin = EnvIs("F4RHI_MOCHI_SKIN", "1");
     ID3D12Device* device = g.device12.Get();
     if (!s.fn) {
-        s.device = device;
-        s.route = Select(device);
-        s.fn = Load(s.route);
+        if (!opened.fn) { opened.device = device; opened.route = Select(device); opened.fn = Load(opened.route); }
+        s.device = opened.device; s.route = opened.route; s.fn = opened.fn; s.scratch = std::move(opened.scratch);
         if (!s.fn) { s.stopped = true; told = s.route ? "The Mochi add-on files are missing or do not fit. See README, Neural rendering." : "This graphics card is not one Mochi supports."; return; }
     }
     if (device != s.device) { Log("Mochi: device changed, restart required"); s.stopped = true; return; }
@@ -187,5 +189,49 @@ static void Record(const f4dlss::Inputs& in, D3D12_RESOURCE_STATES read, UINT64 
             result == Skipped ? "skipped, keeping FSR" : "stopped, keeping FSR", why);
         s.reported = result;
     }
+}
+// At startup, while the shaders are prepared (N11_SetAlsoPrepare): the network for this window size is asked for with an
+// empty picture, so that it is there when the world comes. Called at every present until it returns 0. Only with Mochi on
+// and FSR in use. 1: still being made. `skip`: the player does not want to wait; it goes on in the background.
+static int Prepare(UINT w, UINT h, int skip, long* done, long* total)
+{
+    static bool over = false; static ULONGLONG began = 0, asked = 0; static int skipped = 0;
+    static ComPtr<ID3D12Resource> motion, depth; static ComPtr<ID3D12CommandAllocator> alloc; static ComPtr<ID3D12GraphicsCommandList> list; static UINT64 last = 0;
+    if (over) return 0;
+    const auto end = [&](const char* how) { over = true; if (began) Log("Mochi: the network at startup: %s after %.1f s", how, (GetTickCount64() - began) / 1000.0); return 0; };
+    if (!EnvIs("F4RHI_MOCHI", "1") || g_upscaler != 2 || !g_dlss || HdrOutOn()) return end("");
+    if (skip) return end("not waited for");
+    ID3D12Device* const device = g.device12.Get(); if (!device || !g.queue || !g.fence12 || w < 64 || h < 64) return 0;   // not yet
+    const ULONGLONG now = GetTickCount64(); if (done) { unsigned a = 0, b = 0; if (opened.progress) opened.progress(&a, &b); *done = long(a); *total = long(b); }
+    if (began && now - began > 180000) return end("not ready, no longer waited for");
+    if (asked && now - asked < 100) return 1;
+    asked = now;
+    const auto read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    if (!began) {
+        const float strength = Percent("F4RHI_MOCHI_STRENGTH", 0.5f, 0); if (!strength) return end("");
+        began = now; opened.device = device; opened.route = Select(device); opened.fn = Load(opened.route); if (!opened.fn) return end("no companion");
+        const auto make = [&](UINT x, UINT y, DXGI_FORMAT format, D3D12_RESOURCE_FLAGS flags, D3D12_RESOURCE_STATES state, ComPtr<ID3D12Resource>& to) {
+            D3D12_HEAP_PROPERTIES heap = {}; heap.Type = D3D12_HEAP_TYPE_DEFAULT; heap.CreationNodeMask = heap.VisibleNodeMask = 1;
+            D3D12_RESOURCE_DESC d = {}; d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; d.Width = x; d.Height = y; d.DepthOrArraySize = d.MipLevels = 1; d.Format = format; d.SampleDesc.Count = 1; d.Flags = flags;
+            return SUCCEEDED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &d, state, nullptr, IID_PPV_ARGS(&to))); };
+        // (the game's picture under FSR is R8G8B8A8; should it be another one, the network is made again in the background)
+        if (!make(w, h, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST, opened.scratch) ||
+            !make(64, 64, DXGI_FORMAT_R16G16_FLOAT, D3D12_RESOURCE_FLAG_NONE, read, motion) || !make(64, 64, DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_FLAG_NONE, read, depth) ||
+            FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&alloc))) ||
+            FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, alloc.Get(), nullptr, IID_PPV_ARGS(&list))) || FAILED(list->Close())) { opened.scratch.Reset(); return end("no room"); }
+    }
+    if (g.fence12->GetCompletedValue() < last) return 1;
+    if (FAILED(alloc->Reset()) || FAILED(list->Reset(alloc.Get(), nullptr))) return end("no command list");
+    const auto turn = [&](D3D12_RESOURCE_STATES a, D3D12_RESOURCE_STATES b) { D3D12_RESOURCE_BARRIER t = {}; t.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION; t.Transition = { opened.scratch.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, a, b }; list->ResourceBarrier(1, &t); };
+    Frame f = { sizeof(Frame), opened.route, device, list.Get(), opened.scratch.Get(), motion.Get(), depth.Get(), unsigned(read), 0, 0, 64, 64, 1, 1,
+                unsigned(EnvIs("F4RHI_MOCHI_SKIN", "1")), 1.0f / 64, 1.0f / 64, Percent("F4RHI_MOCHI_SCALE", 0.5f, 25), Percent("F4RHI_MOCHI_STRENGTH", 0.5f, 0) };
+    Style(f); char why[256] = {}; turn(D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    const int result = f.strength > 0 ? opened.fn(&f, why, sizeof why) : int(Failed); why[sizeof why - 1] = 0;
+    turn(D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST); if (FAILED(list->Close())) return end("the list did not close");
+    ID3D12CommandList* lists[] = { list.Get() }; subq::Execute(g.queue.Get(), 1, lists); last = ++g.fenceValue; subq::Signal(g.queue.Get(), g.fence12.Get(), last);
+    if (result == Recorded) return end("ready");
+    if (result == Warming) return 1;
+    if (result == Skipped && ++skipped < 20) return 1;
+    Log("Mochi: at startup: %s", why); return end("given up");
 }
 }
