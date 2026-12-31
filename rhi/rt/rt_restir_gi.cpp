@@ -7,6 +7,7 @@
 #include "rt_restir_prep_cs.h"
 #include "rt_restir_sample_cs.h"
 #include "rt_restir_sample_packed_cs.h"
+#include "rt_path_sample_cs.h"
 #include "rt_restir_spatial_cs.h"
 #include "rt_restir_upsample_cs.h"
 #include "rt_temporal_cs.h"
@@ -94,7 +95,9 @@ bool RestirGi::Init(ID3D12Device5* device, UINT width, UINT height, UINT maxMate
         { kRtRestirUpsampleCs, sizeof kRtRestirUpsampleCs }, { kRtTemporalCs, sizeof kRtTemporalCs }, { kRtAtrousCs, sizeof kRtAtrousCs },
         { kRtRestirSamplePackedCs, sizeof kRtRestirSamplePackedCs } };
     for (int i = 0; i < P_COUNT; ++i) {
+        if (i == P_SAMPLE_PACKED && settings.pathTrace) continue;
         D3D12_COMPUTE_PIPELINE_STATE_DESC d = {}; d.pRootSignature = root_.Get(); d.CS.pShaderBytecode = shaders[i].code; d.CS.BytecodeLength = shaders[i].size;
+        if (i == P_SAMPLE && settings.pathTrace) { d.CS.pShaderBytecode = kRtPathSampleCs; d.CS.BytecodeLength = sizeof kRtPathSampleCs; }
         if (FAILED(device->CreateComputePipelineState(&d, IID_PPV_ARGS(&pso_[i])))) { error_ = "pipeline state"; return false; }
     }
 
@@ -276,7 +279,7 @@ void RestirGi::Render(ID3D12GraphicsCommandList4* list, const Frame& frame, cons
     { Bind b; b.uav[0] = &geo_[cu]; b.uav[1] = &motion_; Dispatch(list, P_PREP, "gi restir prep", tw_, th_, b, 0, 0, 0, reset); }
     { Bind b; b.srv[0] = &geo_[cu]; b.srv[1] = &geo_[pr]; b.srv[2] = &prevGi_; b.srv[4] = &motion_; b.extB = (c.flags & FLAG_LIT) ? frame_.lit : nullptr;
       b.res[0] = &res0_[pr]; b.res[1] = &res1_[pr]; b.res[2] = &res2_[pr]; b.uav[0] = &res0_[cu]; b.uav[1] = &res1_[cu]; b.uav[3] = &res2_[cu];
-      Dispatch(list, st.packed && c.giSpp <= 1 && !(c.flags & FLAG_ALL_LIGHTS) ? P_SAMPLE_PACKED : P_SAMPLE, "gi restir sample", tw_, th_, b, 2, 0, 0, reset); }
+      Dispatch(list, st.packed && !st.pathTrace && c.giSpp <= 1 && !(c.flags & FLAG_ALL_LIGHTS) ? P_SAMPLE_PACKED : P_SAMPLE, "gi restir sample", tw_, th_, b, 2, 0, 0, reset); }
     { Bind b; b.srv[0] = &geo_[cu]; b.res[0] = &res0_[cu]; b.res[1] = &res1_[cu]; b.res[2] = &res2_[cu]; b.uav[0] = &raw_;
       Dispatch(list, P_SPATIAL, "gi restir spatial", tw_, th_, b, 0, 0, 0, reset); }
 

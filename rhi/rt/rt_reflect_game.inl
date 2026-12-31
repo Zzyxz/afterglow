@@ -59,7 +59,7 @@
 #include "rt_reflect.h"
 struct RtReflect {
     bool read = false, failed = false, reuse = true, keepCube = false, colorFailed = false, denoiseAsked = true, lite = false, rrRaw = true, off = false, metal = false; float jitterScale = 1; UINT ratio = 2, rawRatio = 2;
-    bool madeRaw = false; UINT madeRatio = 0; UINT64 hitAt = 0;   // what the pass was made for (Init); the frame + 1 its hit distances are of
+    bool madeRaw = false, asPath = false; UINT madeRatio = 0; UINT64 hitAt = 0;   // what the pass was made for (Init); the frame + 1 its hit distances are of
     rtp::Reflections pass; UINT width = 0, height = 0, inWidth = 0, inHeight = 0;
     ComPtr<ID3D11Texture2D> mat11, env11, color11, out11, alb11; ComPtr<ID3D12Resource> mat12, env12, color12, out12, alb12;
     ComPtr<ID3D11ShaderResourceView> outSrv; ComPtr<ID3D11PixelShader> psAdd, psFade; ComPtr<ID3D11BlendState> add, fade;
@@ -71,13 +71,15 @@ static RtReflect rfl;   // (named rr on branch w3-refl; rr is Ray Reconstruction
 
 static void ReflectRead()
 {
-    if (rfl.read) return; rfl.read = true;
-    rtp::ReflectSettings& s = rfl.pass.settings; char e[32];
-    const bool lite = rfl.lite = EnvIs("F4RHI_RTREFLECT", "lite");   // the cheap profile: other defaults, nothing else
+    const bool path = PathReflect(); if (rfl.read && rfl.asPath == path) { if (path) rfl.pass.settings.glossMin = pathTune.gloss; return; }
+    if (rfl.read) { if (rfl.width) WaitForD3D12((std::max)(dv.lastSubmitted, g.fenceValue)); rfl.width = rfl.height = 0; rfl.pass.settings = rtp::ReflectSettings(); }   // switched while the game runs: made again
+    rfl.read = true; rfl.asPath = path; rfl.rrRaw = true; rfl.ratio = 2;
+    rtp::ReflectSettings& s = rfl.pass.settings; char e[32]; s.pathTrace = path;
+    const bool lite = rfl.lite = !path && EnvIs("F4RHI_RTREFLECT", "lite");   // the cheap profile: other defaults, nothing else
     const bool ggx = EnvIs("F4RHI_GGX", "1") || EnvIs("F4RHI_GGX", "2");
     if (lite) { s.glossMin = 0.4f; rfl.ratio = 4; s.rayLength = 4096.0f; s.maxDist = 8192.0f; s.missKeep = true; s.pick = true; s.wideMoments = true; s.ground = false; s.shadedKeep = 0.5f; rfl.rrRaw = false; if (ggx) { s.envGain = 0; s.envScaleWeight = true; } }
     // Metal alone, whole surfaces (rt_reflect.hlsl REFL_METAL): the cheap profile's rays with the surfaces chosen by F4RHI_METAL's marks; metal floors as well (a pavement has no mark).
-    rfl.metal = s.metal = EnvIs("F4RHI_RTREFLECT", "metal");
+    rfl.metal = s.metal = !path && EnvIs("F4RHI_RTREFLECT", "metal");
     if (rfl.metal) { s.glossMin = 0.1f; s.glossFade = 0.25f; rfl.ratio = 4; s.rayLength = 4096.0f; s.maxDist = 8192.0f; s.missKeep = true; s.pick = true; s.wideMoments = true; s.shadedKeep = 0.5f; s.history = 64; if (ggx) { s.envGain = 0; s.envScaleWeight = true; }
         if (!EnvIs("F4RHI_METAL", "1")) Log("rt reflections: F4RHI_RTREFLECT=metal without F4RHI_METAL=1: no surface is marked, nothing will be traced"); }
     rfl.rawRatio = rfl.lite ? rfl.ratio : 1;   // (=1 as well since 0.5: its one ray for 2 x 2 pixels, handed over raw, was the "super grainy" of a player's report) under Ray Reconstruction: a ray for every pixel, no filter of our own. (One ray for 4 x 4 pixels, filtered, was handed over before: the model took
@@ -103,7 +105,8 @@ static void ReflectRead()
     if (GetEnvironmentVariableA("F4RHI_RTREFLECT_JITTER", e, sizeof e)) rfl.jitterScale = (float)atof(e); if (!(rfl.jitterScale >= -1 && rfl.jitterScale <= 1)) rfl.jitterScale = 1;
     if (GetEnvironmentVariableA("F4RHI_RTREFLECT_DEBUG", e, sizeof e)) s.debug = (UINT)atoi(e); if (s.debug > 6) s.debug = 0;
     if (s.steady || s.softGate || s.history != 24) Log("rt reflections: F4RHI_RTREFLECT_STEADY=%d (hit limit before the filter, history kept while standing and across lobe-width changes), F4RHI_RTREFLECT_SOFTGATE=%d (gloss gate filtered over the surface), history %u frames", (int)s.steady, (int)s.softGate, s.history);
-    rfl.off = !lite && !rfl.metal && !EnvIs("F4RHI_RTREFLECT", "1");   // (water has a pass of its own: rt_water_game.inl)
+    if (path) s.glossMin = pathTune.gloss;
+    rfl.off = !path && !lite && !rfl.metal && !EnvIs("F4RHI_RTREFLECT", "1");   // (water has a pass of its own: rt_water_game.inl)
 }
 
 // A shared copy of one of the game's targets, made again when the target's size or format changes. False: no copy.
@@ -157,7 +160,8 @@ static bool ReflectInputs11(const game::RendererData* rd, const UINT* rtIds)
     if (!rfl.psAdd) {
         // the result's rgb is already weighted (rt_reflect.hlsl, resolve); its alpha is the share of the cube-map term it replaces
         // (a below 0 marks water, F4RHI_RTREFLECT_WATER: not for the specular light; ReflectWater11 blends it into the lit scene later)
-        static const char kAdd[] = "Texture2D<float4> t : register(t0);\nfloat4 ps(float4 pos : SV_Position) : SV_Target { float4 c = t.Load(int3(pos.xy, 0)); return float4(c.a < 0 ? float3(0, 0, 0) : max(c.rgb, 0), 0); }\n";
+        // (t1: wet ground and puddles, which mirror by a pass of their own, rt_wet_game.inl: what that one does is not added a second time)
+        static const char kAdd[] = "Texture2D<float4> t : register(t0); Texture2D<float4> w : register(t1);\nfloat4 ps(float4 pos : SV_Position) : SV_Target { float4 c = t.Load(int3(pos.xy, 0)); return float4(c.a < 0 ? float3(0, 0, 0) : max(c.rgb, 0) * (1 - saturate(w.Load(int3(pos.xy, 0)).a * 1.6)), 0); }\n";
         static const char kFade[] = "Texture2D<float4> t : register(t0);\nfloat4 ps(float4 pos : SV_Position) : SV_Target { return float4(1, 1, sqrt(1 - saturate(t.Load(int3(pos.xy, 0)).a)), 1); }\n";
         ComPtr<ID3DBlob> p1, p2, err; HRESULT hr;
         D3D11_BLEND_DESC add = {}; add.RenderTarget[0].BlendEnable = TRUE; add.RenderTarget[0].SrcBlend = add.RenderTarget[0].DestBlend = D3D11_BLEND_ONE; add.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
@@ -240,6 +244,7 @@ static bool ReflectRun12(const rtp::Frame& frame, bool reset)
 
 // Direct3D 11, while the game's light targets are being filled: the traced term into the specular light, the game's
 // cube-map term out where it was replaced. Without the game's separate specular target there is nowhere to add to.
+static ID3D11ShaderResourceView* WetMirror();   // rt_wet_game.inl
 static void ReflectCompose(const game::RendererData* rd, const UINT* rtIds, int secondTarget)
 {
     if (rfl.failed || rfl.outAt != g_presentIndex + 1 || !rfl.outSrv) return;
@@ -247,8 +252,8 @@ static void ReflectCompose(const game::RendererData* rd, const UINT* rtIds, int 
     ID3D11RenderTargetView* spec = secondTarget && s < 101 ? rd->renderTargets[s].rtView : nullptr; ID3D11RenderTargetView* env = e < 101 ? rd->renderTargets[e].rtView : nullptr;
     if (!spec) { ++rfl.noSecond; return; }
     ID3D11DeviceContext* c = dv.deferred.Get(); D3D11_VIEWPORT v = { 0, 0, (float)RenderW(), (float)RenderH(), 0, 1 };
-    ID3D11ShaderResourceView* sr = rfl.outSrv.Get(); const float factor[4] = { 1, 1, 1, 1 };
-    c->RSSetViewports(1, &v); c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); c->VSSetShader(dv.vs11.Get(), nullptr, 0); c->PSSetShaderResources(0, 1, &sr);
+    ID3D11ShaderResourceView* sr[2] = { rfl.outSrv.Get(), WetMirror() }; const float factor[4] = { 1, 1, 1, 1 };
+    c->RSSetViewports(1, &v); c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); c->VSSetShader(dv.vs11.Get(), nullptr, 0); c->PSSetShaderResources(0, 2, sr);
     c->OMSetRenderTargets(1, &spec, nullptr); c->OMSetBlendState(rfl.add.Get(), factor, ~0u); c->PSSetShader(rfl.psAdd.Get(), nullptr, 0); c->Draw(3, 0);
     if (env && !rfl.keepCube && rfl.pass.settings.debug == 0) {
         c->OMSetRenderTargets(1, &env, nullptr); c->OMSetBlendState(rfl.fade.Get(), factor, ~0u); c->PSSetShader(rfl.psFade.Get(), nullptr, 0); c->Draw(3, 0);

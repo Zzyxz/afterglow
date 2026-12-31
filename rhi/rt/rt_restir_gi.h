@@ -38,6 +38,7 @@ struct RestirSettings {
     float normalMin = 0.8f;        // least cosine between two pixels' normals for one to reuse the other's sample
     float jacobianMax = 10;        // neighbours whose sample's solid angle changes by more than this factor are skipped
     float validateTol = 0.05f;     // a validated hit may be this share of the distance off (plus twice the ray bias)
+    bool pathTrace = false;        // read at Init: a sample is a whole light path (rt_path.hlsli; Constants::pt*)
     bool packed = false;           // shadow rays gathered into one list a group before they are traced (rg_sample_packed): the same picture, faster on AMD's cards
     UINT debug = 0;                // 0, or what Result() shows instead of light: 1 the reservoir's weight W / pi (grey), 2 the sample's age (blue new, red 32 frames), 3 the sample count M (blue 0, red maxHistory), 4 neighbour sample used (green) / blocked (red)
     // the own denoiser (rt_denoise.hlsl on the trace grid); not used when `denoiser` is set

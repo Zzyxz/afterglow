@@ -152,6 +152,8 @@ Both fixes still need confirmation from affected players. If either problem pers
 | **Wet streets and puddles** | In the rain asphalt, tiles and flat ground get wet and mirror the sky, buildings and lights. Puddles fill over about four minutes, ripple under the drops, and dry within about five when the rain is over. |
 | **Clouds** | Clouds with volume in three layers that follow the weather, and their shadows on the land. [How it works](docs/port/clouds.md). |
 | **Fog, light and rainbows** | Ground fog by weather, shafts from sun and moon, light in the air around lamps, a rainbow when the sun meets the rain. |
+| **Path tracing** | Optional, off by default. Light is followed over up to eight bounces instead of one, in rooms, streets and reflections. F10 > Path Tracing has 28 settings. About 2 to 4 ms a frame at 2560 x 1440 on an RX 7900 XTX. [How it works](docs/port/rt_path.md) |
+| **Neural rendering** | Experimental, off by default: Afterglow can hand the finished picture to the [Mochi](https://gitlab.com/mochizuki0323/DLSSNR-AMD) network on Radeon RX 7000 and RX 9000 cards with FSR. The add-on and its model are not included. [What it needs](devtools/mochi/README.md) |
 | **Metal** | Bare metal can reflect like metal, told apart from paint, rust and wood by the game's own material files. Off at first. From Fallout4-RT 1.3. [How it works](docs/port/materials.md) |
 | **Upscale before effects** | FSR or DLSS can work on the scene's own light, before bloom and tone map. Off at first. From Fallout4-RT 1.3. |
 | **Upscaling** | NVIDIA DLSS with Ray Reconstruction on RTX cards, AMD FSR on every other card. The files of both are in the download. |
@@ -160,7 +162,7 @@ Both fixes still need confirmation from affected players. If either problem pers
 | **Low latency** | AMD Anti-Lag 2, NVIDIA Reflex or Intel XeLL, by graphics card. |
 | **HDR** | HDR10 output: lamps, fire and the sun go beyond white, up to what the display can show; the rest of the picture and the menus look as before. Switched on in the settings; HDR must be on for the display. [How it works](docs/port/hdr_output.md) |
 | **Skin and hair** | Light spreads under the skin, ears and fingers glow with the light behind them, and hair shines strand by strand. [How it works](docs/port/skin_hair.md). |
-| **Settings** | A window of its own with six pages: Settings > Display > Afterglow options, or F10 while playing (the key can be changed there). It says what each setting does and costs. |
+| **Settings** | A window of its own with eight pages: Settings > Display > Afterglow options, or F10 while playing (the key can be changed there). It says what each setting does and costs. |
 | **Distant land** | Buildings, roads and trees show much farther out (Off, Far, Farthest), without loading more cells. Off by default. |
 | **High frame rates** | Game speed and jump height no longer change with the frame rate. With High FPS Physics Fix installed, Afterglow leaves this to that mod. |
 | **Script extender** | An F4SE plugin: the game's program file stays as it is, and other F4SE plugins load beside it. [With other mods](plugin/README.md#with-other-mods) |

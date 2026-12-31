@@ -34,6 +34,7 @@ struct ReflectFrame {
     UINT waterTriangles = 0;              // at most kWaterTriangles are taken; 0: no water this frame (the water pass is not run)
 };
 struct ReflectSettings {
+    bool  pathTrace = false;        // read at Init: hits the camera does not see are lit by whole light paths (rt_path.hlsli)
     UINT  ratio = 2;                // 2: one ray for every 2 x 2 pixels (half resolution); 1: every pixel; 4: one for every 4 x 4 (read at Init)
     float glossMin = 0.3f;          // surfaces below this gloss (target 30 x) are not traced: the game's cube map stays. 0.3 is where the game's own cube-map term starts
     float glossFade = 0.1f;         // the traced result takes over across this much gloss above the threshold

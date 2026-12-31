@@ -1,0 +1,191 @@
+// Included by f4rhi.cpp in the native FSR path. World frames only. HDR is bypassed.
+#include "abi.h"
+namespace agmochi {
+static std::atomic<const char*> told{ nullptr };   // why the pass does nothing, for the options window
+static std::atomic<UINT64> askedAt{ 0 };           // the frame Record last ran in
+static Route Select(ID3D12Device* device)
+{
+    ComPtr<IDXGIFactory4> factory;
+    ComPtr<IDXGIAdapter1> adapter;
+    DXGI_ADAPTER_DESC1 d = {};
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) ||
+        FAILED(factory->EnumAdapterByLuid(device->GetAdapterLuid(), IID_PPV_ARGS(&adapter))) ||
+        FAILED(adapter->GetDesc1(&d)) || d.VendorId != 0x1002) return Route(0);
+    // Desktop Navi 31/32/33 and 44/48. Unknown IDs stay on the regular renderer.
+    Route linuxRoute;
+    switch (d.DeviceId) {
+    case 0x744c: case 0x747e: case 0x7480: linuxRoute = Proton3; break;
+    case 0x7550: case 0x7551: case 0x7590: linuxRoute = Proton4; break;
+    default: Log("Mochi: AMD device %04x outside the supported device list", d.DeviceId); return Route(0);
+    }
+    return GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") ? linuxRoute : Windows;
+}
+
+static RecordFn Load(Route route)
+{
+    if (!route) { Log("Mochi: unsupported adapter, keeping FSR"); return nullptr; }
+    wchar_t path[MAX_PATH];
+    DWORD n = F4WhereW(F4Self(), path, MAX_PATH);
+    if (!n || n >= MAX_PATH) { Log("Mochi: plugin path unavailable"); return nullptr; }
+    while (n && path[n-1] != L'\\') --n;
+    const wchar_t* folder = route == Windows ? L"windows" :
+                             route == Proton3 ? L"proton-rdna3" : L"proton-rdna4";
+    if (!n || _snwprintf_s(path+n, MAX_PATH-n, _TRUNCATE, L"Mochi\\%ls\\AfterglowMochi.dll", folder) < 0) {
+        Log("Mochi: plugin path too long"); return nullptr;
+    }
+    const wchar_t* model = route == Proton3 ? L"dlssnr-small.bin" : L"CC_SMALL_FP8.bin";
+    wchar_t data[MAX_PATH];
+    for (const wchar_t* asset : {model, L"shaders\\shader-constants.txt", L"shaders\\wilsjo2\\wilsjo2_encode.spv",
+                                 L"shaders\\wilsjo2\\wilsjo2_resolve.spv"}) {
+        if (_snwprintf_s(data, MAX_PATH, _TRUNCATE, L"%.*lsMochi\\%ls\\dlssnr-amd\\%ls",
+                         int(n), path, folder, asset) < 0) {
+            Log("Mochi: data path too long"); return nullptr;
+        }
+        WIN32_FILE_ATTRIBUTE_DATA info = {};
+        if (!GetFileAttributesExW(data, GetFileExInfoStandard, &info) ||
+            (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !(info.nFileSizeHigh || info.nFileSizeLow)) {
+            Log("Mochi: missing or empty %ls, keeping FSR", data); return nullptr;
+        }
+    }
+    HMODULE h = LoadLibraryExW(path, nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!h) { const DWORD error = GetLastError(); Log("Mochi: cannot load %ls (error %lu), keeping FSR", path, error); return nullptr; }
+    auto fn = reinterpret_cast<RecordFn>(GetProcAddress(h, "AfterglowMochiRecordV2"));
+    if (!fn) { Log("Mochi: wrong companion version, keeping FSR"); FreeLibrary(h); return nullptr; }
+    // Keep this module resident. Mochi can have outstanding GPU work and asynchronous network creation.
+    Log("Mochi: loaded %ls", path);
+    return fn;
+}
+
+static float Number(const char* key, float fallback, float lo, float hi)
+{
+    char value[f4opt::VALUE] = {};
+    const DWORD n = f4opt::Env(key, value, sizeof value);
+    if (!n || n >= sizeof value) return fallback;
+    char* end;
+    const double v = strtod(value, &end);
+    return end != value && !*end && v >= lo && v <= hi ? float(v) : fallback;
+}
+
+// The network's own settings, by the window's rows.
+static void Style(Frame& f)
+{
+    f.style = unsigned(Number("F4RHI_MOCHI_STYLE", 0, 0, 2)); f.passes = unsigned(Number("F4RHI_MOCHI_PASSES", 1, 1, 3));
+    f.enlarge = unsigned(Number("F4RHI_MOCHI_ENLARGE", 1, 0, 3)); f.view = unsigned(Number("F4RHI_MOCHI_VIEW", 0, 0, 3));
+    f.mask = unsigned(Number("F4RHI_MOCHI_MASK", 1, 0, 1));
+    f.structure = Number("F4RHI_MOCHI_STRUCTURE", 1, 0, 2); f.tone = Number("F4RHI_MOCHI_TONE", 1, 0, 2);
+    f.skinStructure = Number("F4RHI_MOCHI_SKINSHAPE", -1, -1, 2);
+    f.detail = Number("F4RHI_MOCHI_DETAIL", 1, 0, 2); f.colour = Number("F4RHI_MOCHI_COLOUR", 1, 0, 2);
+    f.limit = Number("F4RHI_MOCHI_LIMIT", 2, 1, 8); f.history = Number("F4RHI_MOCHI_HISTORY", 100, 0, 100) * 0.01f;
+    f.skinDetail = Number("F4RHI_MOCHI_SKIN_DETAIL", 0, 0, 1); f.skinColour = Number("F4RHI_MOCHI_SKIN_COLOUR", 0, 0, 1);
+    f.worldDetail = Number("F4RHI_MOCHI_WORLD_DETAIL", 1, 0, 1); f.worldColour = Number("F4RHI_MOCHI_WORLD_COLOUR", 1, 0, 1);
+}
+
+static float Percent(const char* key, float fallback, float minimum)
+{
+    char value[f4opt::VALUE] = {};
+    const DWORD n = f4opt::Env(key, value, sizeof value);
+    if (!n || n >= sizeof value) return fallback;
+    char* end;
+    const double v = strtod(value, &end);
+    return end != value && !*end && v >= minimum && v <= 100 ? float(v * 0.01) : fallback;
+}
+
+// This runs on the same thread and queue as FsrNative. The only image the companion may write
+// is a scratch texture. Commit the result only when the whole pass was recorded successfully.
+static void Record(const f4dlss::Inputs& in, D3D12_RESOURCE_STATES read, UINT64 previousFence)
+{
+    static struct {
+        ID3D12Device* device = nullptr;
+        Route route = Route(0);
+        RecordFn fn = nullptr;
+        ComPtr<ID3D12Resource> scratch;
+        UINT64 last = 0;
+        UINT width = 0, height = 0;
+        float strength = 0, scale = 0;
+        bool skin = false, history = false, stopped = false;
+        int reported = -2;
+    } s;
+    askedAt = g_presentIndex + 1;
+    if (s.stopped) { if (s.fn || EnvIs("F4RHI_MOCHI", "1")) return; s.stopped = false; s.reported = -2; told = nullptr; }   // (files that were missing are looked for again once it has been switched off)
+    const bool continuity = s.history && g_presentIndex == s.last + 1;
+    s.history = false;
+    if (!EnvIs("F4RHI_MOCHI", "1")) return;
+    if (in.hdr || HdrOutOn() || in.mvJittered || !in.renderW || !in.renderH) {
+        if (s.reported != -3) Log("Mochi: requires an SDR frame and unjittered motion, keeping FSR");
+        told = "It works on a normal (SDR) picture only: HDR output is on."; s.reported = -3; return;
+    }
+    const float strength = Percent("F4RHI_MOCHI_STRENGTH", 0.5f, 0);
+    if (!strength) return;
+    const float scale = Percent("F4RHI_MOCHI_SCALE", 0.5f, 25);
+    const bool skin = EnvIs("F4RHI_MOCHI_SKIN", "1");
+    ID3D12Device* device = g.device12.Get();
+    if (!s.fn) {
+        s.device = device;
+        s.route = Select(device);
+        s.fn = Load(s.route);
+        if (!s.fn) { s.stopped = true; told = s.route ? "The Mochi add-on files are missing or do not fit. See README, Neural rendering." : "This graphics card is not one Mochi supports."; return; }
+    }
+    if (device != s.device) { Log("Mochi: device changed, restart required"); s.stopped = true; return; }
+
+    auto desc = in.output->GetDesc();
+    if (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.SampleDesc.Count != 1 ||
+        desc.MipLevels != 1 || desc.DepthOrArraySize != 1 || desc.Width != in.outW || desc.Height != in.outH) return;
+    for (auto* guide : {in.depth, in.motion}) {
+        const auto gd = guide->GetDesc();
+        if (UINT64(in.baseX) + in.renderW > gd.Width || UINT64(in.baseY) + in.renderH > gd.Height) return;
+    }
+    const auto old = s.scratch ? s.scratch->GetDesc() : D3D12_RESOURCE_DESC{};
+    const bool resize = desc.Width != old.Width || desc.Height != old.Height || desc.Format != old.Format;
+    if (resize) {
+        if (s.scratch) {
+            WaitForD3D12(previousFence);
+            const auto done = g.fence12->GetCompletedValue();
+            if (done < previousFence || done == ~0ull) { s.stopped = true; Log("Mochi: resize fence failed"); return; }
+            s.scratch.Reset();
+        }
+        desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        desc.Alignment = 0;
+        desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+        D3D12_HEAP_PROPERTIES heap = {};
+        heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+        heap.CreationNodeMask = heap.VisibleNodeMask = 1;
+        const HRESULT hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+            D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&s.scratch));
+        if (FAILED(hr)) { Log("Mochi: scratch allocation failed (0x%08lx), keeping FSR", hr); s.stopped = true; return; }
+    }
+    const bool reset = !continuity || resize || in.reset || s.width != in.renderW || s.height != in.renderH ||
+                       strength != s.strength || scale != s.scale || skin != s.skin;
+    Frame f = { sizeof(Frame), s.route, device, g.list.Get(), s.scratch.Get(), in.motion, in.depth,
+                unsigned(read), in.baseX, in.baseY, in.renderW, in.renderH, unsigned(in.depthInverted),
+                unsigned(reset), unsigned(skin), in.mvScaleX / in.renderW, in.mvScaleY / in.renderH, scale, strength };
+    Style(f);
+    const auto write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+    const auto src = D3D12_RESOURCE_STATE_COPY_SOURCE, dst = D3D12_RESOURCE_STATE_COPY_DEST;
+    Transition(in.output, write, src);
+    f.list->CopyResource(f.target, in.output);
+    Transition(f.target, dst, write);
+    char why[256] = {};
+    const int result = s.fn(&f, why, sizeof why);
+    why[sizeof why - 1] = 0;
+    if (result == Recorded) {
+        Transition(f.target, write, src);
+        Transition(in.output, src, dst);
+        f.list->CopyResource(in.output, f.target);
+        Transition(in.output, dst, write);
+        Transition(f.target, src, dst);
+        told = nullptr; s.last = g_presentIndex; s.history = true;
+        s.width = in.renderW; s.height = in.renderH;
+        s.scale = scale; s.strength = strength; s.skin = skin;
+    } else {
+        Transition(f.target, write, dst);
+        Transition(in.output, src, write);
+        s.stopped = result != Skipped && result != Warming;
+        told = s.stopped ? "Mochi stopped with an error; Afterglow.log says which. Restart to try again." : result == Warming ? "Getting the network ready..." : "Mochi skipped this frame.";
+    }
+    if (result != s.reported) {
+        Log("Mochi: %s %s", result == Recorded ? "recorded" : result == Warming ? "warming up, keeping FSR" :
+            result == Skipped ? "skipped, keeping FSR" : "stopped, keeping FSR", why);
+        s.reported = result;
+    }
+}
+}

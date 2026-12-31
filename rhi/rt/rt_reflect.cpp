@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdio>
 #include "rt_refl_trace_cs.h"
+#include "rt_path_reflect_cs.h"
 #include "rt_refl_temporal_cs.h"
 #include "rt_refl_atrous_cs.h"
 #include "rt_refl_resolve_cs.h"
@@ -120,6 +121,7 @@ bool Reflections::Init(ID3D12Device5* device, UINT width, UINT height, UINT maxM
     for (int i = 0; i < P_COUNT; ++i) {
         if (i == P_WATER && !settings.water) continue;
         D3D12_COMPUTE_PIPELINE_STATE_DESC d = {}; d.pRootSignature = root_.Get(); d.CS.pShaderBytecode = shaders[i].code; d.CS.BytecodeLength = shaders[i].size;
+        if (i == P_TRACE && settings.pathTrace) { d.CS.pShaderBytecode = kRtPathReflectCs; d.CS.BytecodeLength = sizeof kRtPathReflectCs; }
         if (FAILED(device->CreateComputePipelineState(&d, IID_PPV_ARGS(&pso_[i])))) { error_ = "pipeline state"; return false; }
     }
 

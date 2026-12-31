@@ -68,8 +68,20 @@ float3 ShadeUnlit(uint2 px, uint k, float3 at, inout RtHit h, out bool lit)
     if (cache && !seen) bounce = (c_flags & RC_ADD) ? bounce + CacheBounce(px, k, at, h.normal, 0) : CacheBounce(px, k, at, h.normal, bounce);   // the cell's light in place of the share of the ambient, or (RC_ADD) on top of it
     lit = true; return h.emissive + Thrown(h.albedo) * bounce;
 }
+#ifdef RT_PATH
+float3 PathTail(uint2 px, uint k, float3 at, RtHit h, float3 d);
+#include "rt_path.hlsli"
+float3 PathTail(uint2 px, uint k, float3 at, RtHit h, float3 d)
+{
+    if (!(g_ptFlags & PT_TAIL)) return g_offscreenBounce * Sky(h.normal);
+    bool lit; h.emissive = 0; h.albedo = 1; return ShadeUnlit(px, k, at, h, lit);
+}
+#endif
 float3 Shade(uint2 px, uint k, float3 at, float3 d, RtHit h)
 {
+#ifdef RT_PATH
+    return PathLight(px, k, at, d, h, g_ptBounces);
+#endif
     bool lit; float3 c = ShadeUnlit(px, k, at, h, lit); if (!lit) return c;
     float3 light = 0, from = at + h.normal * g_rayBias;
 #ifdef RT_GI_ONE_LOOP   // the sun's ray and the lamp's through ONE loop over one ray query (the same rays): every copy of the query's loop is dear on AMD's hardware (docs\port\amd_rt.md)

@@ -1252,7 +1252,10 @@ const UINT kAttrPoolUints = 48u << 20;   // 192 MB (64 until 2026-12-25; up to 9
 // With none set nothing below changes: no attribute pool, no 64-byte instance records, no glass.
 static bool EnvIs(const char* name, const char* value);
 static bool RtNextRestir() { static int v = -1; if (v < 0) v = EnvIs("F4RHI_GI", "restir") || EnvIs("F4RHI_GI_RESTIR", "1") ? 1 : 0; return v != 0; }   // the indirect light by rtp::RestirGi (everything else of F4RHI_GI=1 as it is)
-static int RtNextFlags() { static int v = -1; if (v < 0) { int f = (EnvIs("F4RHI_SOFTSHADOWS", "1") ? 1 : 0) | (EnvIs("F4RHI_GI", "1") || RtNextRestir() ? 2 : 0); if (EnvIs("F4RHI_LIGHTSHADOWS", "1")) f |= 8; if (EnvIs("F4RHI_RTREFLECT", "1") || EnvIs("F4RHI_RTREFLECT", "lite") || EnvIs("F4RHI_RTREFLECT", "metal")) f |= 16; if (EnvIs("F4RHI_RTREFLECT_WATER", "1")) f |= 32; if (f && EnvIs("F4RHI_RTGLASS", "1")) f |= 4; v = f; } return v; }   // 8: the local lights' pass (F4RHI_LIGHTSHADOWS, further down) needs the passes' scene and geometry texture too. 16: reflections (rt\rt_reflect_game.inl), 32: water (rt\rt_water_game.inl)
+extern "C++" {
+#include "rt/rt_path_game.inl"   // the path tracer's settings (F4RHI_PATHTRACE)
+}
+static int RtNextFlags() { static int v = -1; if (v < 0) { int f = (EnvIs("F4RHI_SOFTSHADOWS", "1") ? 1 : 0) | (EnvIs("F4RHI_GI", "1") || RtNextRestir() ? 2 : 0); if (EnvIs("F4RHI_LIGHTSHADOWS", "1")) f |= 8; if (EnvIs("F4RHI_RTREFLECT", "1") || EnvIs("F4RHI_RTREFLECT", "lite") || EnvIs("F4RHI_RTREFLECT", "metal")) f |= 16; if (EnvIs("F4RHI_RTREFLECT_WATER", "1")) f |= 32; if (f && EnvIs("F4RHI_RTGLASS", "1")) f |= 4; v = f; } return (v & 2) && PathReflect() ? v | 16 : v; }   // 8: the local lights' pass (F4RHI_LIGHTSHADOWS, further down) needs the passes' scene and geometry texture too. 16: reflections (rt\rt_reflect_game.inl), 32: water (rt\rt_water_game.inl)
 // Light through thin things (docs/port/rt_transmission.md; check R13), only with the rhi\rt passes, off by default:
 // F4RHI_RTTRANSMIT=1 foliage (alpha-tested shapes whose material is a tree's, shader flag 61, or has back-light power; of their triangles those that are sheets, not the skin of a trunk: MarkThin),
 // 2 also two-sided static sheets with back-light power that are not alpha-tested (cloth, shades). A shadow ray that
@@ -5531,6 +5534,7 @@ struct RtNext {
     rtp::Passes passes;
     rtnrd::Denoiser nrd; bool nrdLost = false; UINT nrdW = 0, nrdH = 0;   // F4RHI_RTDENOISE=nrd; nrdW, nrdH: the rendered rectangle NRD's textures were made for (0: NRD is not running)
     rtp::RadianceCache cache; bool useCache = false, cacheSaid = false, indoorCache = false; float cacheAmb = 1, cacheLook = 1; UINT64 cacheSpace = 0;   // F4RHI_GI_BOUNCES / F4RHI_GI_CACHE: the further bounces from a world-space cache, for both indirect passes
+    rtp::RestirGi path;   // F4RHI_PATHTRACE: the indirect light from whole light paths (rt/rt_path_game.inl)
     rtp::RestirGi restir; bool useRestir = false;   // F4RHI_GI=restir: the indirect light comes from restir.Render instead of passes.Gi
     ComPtr<ID3D11Texture2D> mask11, gi11; ComPtr<ID3D12Resource> mask12, gi12; ComPtr<ID3D11ShaderResourceView> maskSrv, giSrv;
     ComPtr<ID3D11PixelShader> psMask, psAddGi;
@@ -5947,8 +5951,37 @@ static void Crumb(ID3D12GraphicsCommandList* l, const char* name)
     wchar_t w[64]; int n = 0; for (; name[n] && n < 63; ++n) w[n] = (wchar_t)(unsigned char)name[n]; w[n] = 0;
     l->SetMarker(0, w, (UINT)((n + 1) * sizeof(wchar_t)));   // (0: a wide string, as PIX writes them)
 }
+// The path tracer's pass on this frame's list (rn.path), in place of the indirect light. used: the frame as its rays saw it. False: not
+// this frame (the indirect light runs as ever).
+static bool PathRender(const rtp::Frame& f, rtp::Frame& used, const double* clip, const float* eye, bool continued)
+{
+    PathTune& p = pathTune; if (p.failed) return false;
+    if (p.madeW != dv.width || p.madeH != dv.height || p.madeRatio != p.ratio) {
+        if (p.madeW) WaitForD3D12((std::max)(dv.lastSubmitted, g.fenceValue));   // (its textures go away)
+        p.madeW = 0; rn.path.settings.pathTrace = true;
+        if (!rn.path.Init(rt.device.Get(), dv.width, dv.height, 16, p.ratio)) { Log("path tracing: Init failed (%s); off", rn.path.Error()); p.failed = true; p.on.store(0); return false; }
+        rn.path.mark = [](ID3D12GraphicsCommandList4* l, const char* name) { Crumb(l, name); g_gpuTime.Mark(l, strstr(name, "upsample") ? "path upsample" : strstr(name, "temporal") || strstr(name, "atrous") ? "path denoise" : strstr(name, "spatial") ? "path reuse" : "path trace"); };
+        rn.path.SetMaterialTexture(0, scene.atlas12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM); if (scene.table12) rn.path.SetMaterialTexture(1, scene.table12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM);
+        if (g_lodAlpha.t12) rn.path.SetMaterialTexture(2, g_lodAlpha.t12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM);
+        p.madeW = dv.width; p.madeH = dv.height; p.madeRatio = p.ratio; Log("path tracing: ready at %ux%u, a pixel of the trace for %u x %u; %.0f MB of textures", dv.width, dv.height, p.ratio, p.ratio, rn.path.TextureBytes() / 1048576.0);
+    }
+    // how long the camera has stood still: the matrices without jitter, and the eye
+    bool same = continued; for (int i = 0; same && i < 16; ++i) same = fabs(clip[i] - rn.prevClip[i]) <= 1e-5 * (std::max)(1.0, fabs(clip[i])); for (int i = 0; same && i < 3; ++i) same = fabsf(eye[i] - rn.prevEye[i]) < 0.02f;
+    p.stillFrames = same ? (std::min)(p.stillFrames + 1, 100000u) : 0;
+    used = f; rtp::Constants& c = used.c;
+    c.giSpp = p.paths; c.ptBounces = p.bounces; c.ptLamps = p.lamps; c.ptFlags = (p.roulette ? rtp::PT_ROULETTE : 0) | (p.tail ? rtp::PT_TAIL : 0); c.ptGlow = p.glow; c.ptLamp = p.lamp;
+    for (int i = 0; i < 3; ++i) c.sunColor[i] *= p.sun; c.ambT[3] *= p.sky; c.giClamp = p.firefly; c.pad2 = 1 - p.colour; if (c.offscreenBounce > 0) c.offscreenBounce = p.room;
+    c.flags &= ~(rtp::FLAG_LIT | rtp::FLAG_ALL_LIGHTS); if (!p.tail) c.flags &= ~(rtp::FLAG_FEEDBACK | rtp::FLAG_CACHE);
+    rtp::RestirSettings& s = rn.path.settings; const bool refine = p.still && p.stillFrames > 12;
+    s.temporal = p.reuse >= 1; s.spatial = p.reuse >= 2; s.maxHistory = p.history; s.spatialCount = p.neighbours; s.debug = p.view > 1 ? p.view - 1 : 0;
+    s.denoise = p.denoise && !RrActive(); s.atrous = refine && p.stillFrames > 90 ? (std::max)(1u, p.filter - 2) : p.filter; s.history = refine ? (std::max)(p.smooth, (std::min)(p.stillFrames, 250u)) : p.smooth;
+    rtp::RestirView v; v.jitter[0] = c.jitter[0]; v.jitter[1] = c.jitter[1]; v.clipHasJitter = true;
+    rn.path.Render(rt.list.Get(), used, v); c.ptBounces = p.reflBounces;
+    return true;
+}
 static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT* dsIds)
 {
+    PathRead(g_presentIndex);
     int want = RtNextFlags() & (3 | 16 | 32); const bool lamps = (RtNextFlags() & 8) != 0;   // 16: reflections (rt_reflect_game.inl). lamps: the geometry texture alone is wanted too (the local lights' pass)
     if ((!want && !lamps) || rn.failed || !Bridged() || dv.failed) return 0;
     if (rn.ranAt == g_presentIndex + 1) return rn.result;
@@ -6132,7 +6165,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
             // GPU time: prep, nrd guides, shadow trace, shadow denoise (temporal + atrous) or shadow denoise (nrd) (SIGMA and the two passes around it), gi trace, gi denoise or gi denoise (nrd), gi upsample: the same names whichever denoiser runs (docs/port/integration_w3.md)
             rn.passes.mark = [](ID3D12GraphicsCommandList4* l, const char* name) { Crumb(l, name); /* hitch-s1d */ g_gpuTime.Mark(l, !strcmp(name, "shadow trace") || !strcmp(name, "gi trace") || !strcmp(name, "prep") || !strcmp(name, "gi upsample") || !strcmp(name, "gi feedback") ? name : !strncmp(name, "nrd guides", 10) ? "nrd guides" : !strncmp(name, "shadow nrd", 10) ? "shadow denoise (nrd)" : !strncmp(name, "gi nrd", 6) ? "gi denoise (nrd)" : !strncmp(name, "gi cache", 8) ? "gi cache" : !strncmp(name, "shadow", 6) ? "shadow denoise" : !strncmp(name, "gi", 2) ? "gi denoise" : !strncmp(name, "lights", 6) && (strstr(name, "temporal") || strstr(name, "atrous") || strstr(name, "down")) ? "lights denoise" : name); };   // (the others of the lamps: "lights trace", "lights accumulate", "lights resolve")
         }
-        rn.passes.ResetHistory(); rn.restir.ResetHistory(); rn.havePrev = false; rn.width = dv.width; rn.height = dv.height;
+        rn.passes.ResetHistory(); rn.restir.ResetHistory(); rn.havePrev = false; pathTune.madeW = 0; rn.width = dv.width; rn.height = dv.height;
         Log("rt passes: ready at %ux%u (soft sun shadows %d, indirect light %d, glass %d; sun radius %.2f degrees, denoiser %d, %u + %u rays, attribute pool %s)", dv.width, dv.height,
             RtNextFlags() & 1, (RtNextFlags() >> 1) & 1, (RtNextFlags() >> 2) & 1, rn.sunRadius, (int)rn.passes.settings.denoise, rn.shadowSpp, rn.giSpp, scene.attrPool ? "made" : "missing");
     }
@@ -6204,7 +6237,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
             rn.renderW = RenderW(); rn.renderH = RenderH(); rn.passes.ResetHistory();
             if (rn.nrdW && (rn.nrdW != RenderW() || rn.nrdH != RenderH())) { WaitForD3D12(dv.lastSubmitted); startNrd(); } }   // NRD's textures follow the rectangle (the list being recorded has not used them yet; everything submitted has finished)
         if (jumped && rn.useCache) rn.cache.Reset();   // (a frame missed is not a reason: the cache is in world space and its cells age by themselves)
-        if (!continued || jumped) { rn.passes.ResetHistory(); rn.restir.ResetHistory(); memcpy(rn.prevClip, nowClip, sizeof nowClip); memcpy(rn.prevEye, eye, sizeof eye); delta[0] = delta[1] = delta[2] = 0; memcpy(rn.prevJitter, jitter, sizeof jitter); }
+        if (!continued || jumped) { rn.passes.ResetHistory(); rn.restir.ResetHistory(); rn.path.ResetHistory(); memcpy(rn.prevClip, nowClip, sizeof nowClip); memcpy(rn.prevEye, eye, sizeof eye); delta[0] = delta[1] = delta[2] = 0; memcpy(rn.prevJitter, jitter, sizeof jitter); }
         for (int r = 0; r < 4; ++r) {
             const double* p = rn.prevClip + r * 4;
             c.worldToPrevClip[r * 4 + 0] = (float)p[0]; c.worldToPrevClip[r * 4 + 1] = (float)p[1]; c.worldToPrevClip[r * 4 + 2] = (float)p[2];
@@ -6212,7 +6245,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
         }
         for (int i = 0; i < 3; ++i) c.prevCameraPos[i] = rn.prevEye[i] - delta[i];
         c.depthMin = ray.depthMin; c.frame = rn.frame++;
-        memcpy(c.toSun, ray.toSun, sizeof c.toSun); c.sunTanRadius = tanf(rn.sunRadius * 3.14159265f / 180.0f);
+        memcpy(c.toSun, ray.toSun, sizeof c.toSun); c.sunTanRadius = tanf((PathOn() ? pathTune.sunSize : rn.sunRadius) * 3.14159265f / 180.0f);
         memcpy(g_rtToSun, ray.toSun, 12); g_rtToSun[3] = haveSun ? 1.f : 0.f; if (ray.toSun[2] < g_rtSunZ[0]) g_rtSunZ[0] = ray.toSun[2]; if (ray.toSun[2] > g_rtSunZ[1]) g_rtSunZ[1] = ray.toSun[2];
         rn.sunImageScale = ReadSunImageScale();   // the deferred shader's sun colour is pow(diffuse, 2.2) x dimmer x this
         { static UINT64 seen = 0; if (g_presentIndex - seen >= 30) { seen = g_presentIndex; char v[32]; float s = f4opt::Env("F4RHI_GI_SUNSCALE", v, sizeof v) ? (float)atof(v) : 1, a = GetEnvironmentVariableA("F4RHI_GI_AMBSCALE", v, sizeof v) ? (float)atof(v) : -1; const float sky = f4opt::Env("F4RHI_GI_SKY", v, sizeof v) ? (float)atof(v) : 2; if (!(s >= 0 && s < 100)) s = 1; if (!(a >= 0 && a < 100)) a = -1; rn.ambAsked = a; rn.skyAsked = sky >= 1 && sky <= 4 ? sky : 1;
@@ -6244,7 +6277,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
         if (litNow) ++rn.litFrames;
         memcpy(c.ambX, lr.amb[0], 12); memcpy(c.ambY, lr.amb[1], 12); memcpy(c.ambZ, lr.amb[2], 12); memcpy(c.ambT, lr.amb[3], 12); c.ambT[3] = rn.ambScale;
         c.size[0] = (float)RenderW(); c.size[1] = (float)RenderH(); c.invSize[0] = 1.0f / c.size[0]; c.invSize[1] = 1.0f / c.size[1];
-        c.shadowSpp = rn.shadowSpp; c.giSpp = rn.giSpp; c.lightCount = 0; c.rayBias = 2.0f; c.biasGrow = 0.002f; c.biasMax = rn.biasMax;
+        c.shadowSpp = PathOn() ? pathTune.sunRays : rn.shadowSpp; c.giSpp = rn.giSpp; c.lightCount = 0; c.rayBias = 2.0f; c.biasGrow = 0.002f; c.biasMax = rn.biasMax;
         c.giRayLength = c.shadowRayLength = 1e6f; c.giClamp = 8.0f; c.offscreenBounce = rn.floorIn >= 0 ? rn.floorIn : lr.interior ? 0.25f : 0.0f;
         c.tableTex = scene.table12 ? 1u : ~0u; c.pad2 = g_bounceGrey; c.litScale = 3.0f; c.lightEven = 0.25f;   // (the game's light targets hold a third of the light: its composite multiplies by 3)
         if ((want & (2 | 16 | 32)) && rn.lightMode && rn.lightAt && rn.gridAt) {   // local lights for the hits: read into the upload buffer, then their grid
@@ -6275,7 +6308,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
                 reading, z[0], z[1], z[2], cam.viewDir[0], cam.viewDir[1], cam.viewDir[2], vl > 0 ? (z[0] * cam.viewDir[0] + z[1] * cam.viewDir[1] + z[2] * cam.viewDir[2]) / vl : 0.0f, eye[0], eye[1], eye[2], c.sunColor[0], c.sunColor[1], c.sunColor[2],
                 lr.amb[0][0], lr.amb[0][1], lr.amb[0][2], lr.amb[1][0], lr.amb[1][1], lr.amb[1][2], lr.amb[2][0], lr.amb[2][1], lr.amb[2][2], lr.amb[3][0], lr.amb[3][1], lr.amb[3][2], (int)lr.interior); } }
         const D3D12_RESOURCE_STATES kRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-        if (g_lodAlpha.bind && g_lodAlpha.t12) { g_lodAlpha.bind = false; rn.passes.SetMaterialTexture(2, g_lodAlpha.t12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM); if (rn.useRestir) rn.restir.SetMaterialTexture(2, g_lodAlpha.t12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM); }   // F4RHI_LODCASTERS_TREES: the LOD atlas copy (also after the passes were made again: bind is set there)
+        if (g_lodAlpha.bind && g_lodAlpha.t12) { g_lodAlpha.bind = false; rn.passes.SetMaterialTexture(2, g_lodAlpha.t12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM); if (rn.useRestir) rn.restir.SetMaterialTexture(2, g_lodAlpha.t12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM); if (pathTune.madeW) rn.path.SetMaterialTexture(2, g_lodAlpha.t12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM); }   // F4RHI_LODCASTERS_TREES: the LOD atlas copy (also after the passes were made again: bind is set there)
         f.material = rn.matNow ? rn.mat12.Get() : nullptr; if (f.material) f.c.flags |= rtp::FLAG_SKIN;
         ID3D12Resource* in[8] = { dv.depth12.Get(), dv.extra12[0].Get(), dv.extra12[1].Get(), scene.atlas12.Get(), scene.table12.Get(), litNow ? rn.lit12.Get() : nullptr, g_lodAlpha.t12.Get(), f.material };
         for (ID3D12Resource* r : in) if (r) Transition(r, D3D12_RESOURCE_STATE_COMMON, kRead);
@@ -6283,7 +6316,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
         // >>> F4RHI_DLSS_RR hunk 4 of 8: Ray Reconstruction denoises, so the passes hand over what they traced: no temporal
         // or spatial filter of their own, independent random numbers a pixel, the indirect light at every pixel
         { static const bool denoiseAsked = !EnvIs("F4RHI_RTDENOISE", "0"), giSplit = EnvIs("F4RHI_RR_GIHALF", "2"), giHalf = EnvIs("F4RHI_RR_GIHALF", "1") || giSplit; static bool was = false; const bool rr = RrActive();
-          if (rr != was) { was = rr; rn.passes.ResetHistory(); rn.restir.ResetHistory(); Log("rt passes: %s", rr ? "raw traces for DLSS Ray Reconstruction (own denoiser off)" : "own denoiser"); }
+          if (rr != was) { was = rr; rn.passes.ResetHistory(); rn.restir.ResetHistory(); rn.path.ResetHistory(); Log("rt passes: %s", rr ? "raw traces for DLSS Ray Reconstruction (own denoiser off)" : "own denoiser"); }
           rn.passes.settings.denoise = denoiseAsked && !rr; rn.restir.settings.denoise = denoiseAsked && !rr; rn.passes.settings.giFull = rr && !giHalf; rn.passes.settings.giHalfSplit = rr && giSplit ? 4u : 0u; if (rr) f.c.flags |= rtp::FLAG_WHITE_NOISE; }
         // <<< F4RHI_DLSS_RR
         const bool own = (RtNextFlags() & (3 | 8)) != 0;   // rn.passes exists (with reflections alone it was never made)
@@ -6298,15 +6331,16 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
         if (cacheNow) rn.cache.Update(rt.list.Get(), rn.passes);   // before either indirect pass shades a hit
         if (own) glasslight::Run(rt.list.Get(), rn.passes, !lr.interior && (want & 2), cam.posAdjust);
         if (want & 1) rn.passes.Shadow(rt.list.Get());
-        if ((want & 2) && !rn.useRestir) rn.passes.Gi(rt.list.Get());
-        if ((want & 2) && rn.useRestir) {   // ReSTIR GI in place of Gi(), before End: with NRD on, its denoiser hook hands the reservoirs' light to rn.passes.NrdRadiance
+        rtp::Frame pathFrame; const bool path = (want & 2) && PathOn() && PathRender(f, pathFrame, nowClip, eye, continued && !jumped);
+        if ((want & 2) && !path && !rn.useRestir) rn.passes.Gi(rt.list.Get());
+        if ((want & 2) && !path && rn.useRestir) {   // ReSTIR GI in place of Gi(), before End: with NRD on, its denoiser hook hands the reservoirs' light to rn.passes.NrdRadiance
             rtp::RestirView v; v.jitter[0] = f.c.jitter[0]; v.jitter[1] = f.c.jitter[1]; v.clipHasJitter = true;   // rtp::Constants' jitter as it is (integration_w3.md section 3)
             rn.restir.Render(rt.list.Get(), f, v);
         }
         if (own) rn.passes.End(rt.list.Get());
         if (rn.passes.nrd && !rn.nrd.Ready() && !rn.nrdLost) { rn.nrdLost = true; Log("rt passes: NRD stopped (%s); the passes' own denoiser runs from here", rn.nrd.Error()); }
         rn.kept = f; rn.preparedAt = g_presentIndex + 1; rn.cameraEntry = pick.picked; memcpy(rn.eyeNow, eye, sizeof eye); memcpy(rn.posAdjustNow, cam.posAdjust, sizeof rn.posAdjustNow);
-        if ((want & 16) && !ReflectRun12(f, !continued || jumped)) want &= ~16;   // reflections: on this list, after the other passes; the jitter is f.c.jitter (one convention: integration_w3.md section 3)
+        if ((want & 16) && !ReflectRun12(path && PathReflect() ? pathFrame : f, !continued || jumped)) want &= ~16;   // reflections: on this list, after the other passes; the jitter is f.c.jitter (one convention: integration_w3.md section 3)
         ID3D12Resource* const dome = SkyDome12(); if (dome) Transition(dome, D3D12_RESOURCE_STATE_COMMON, kRead);
         const bool wetRan = wetNow && WetRun12(f, !continued || jumped);
         if ((want & 32) && !WaterRun12(f, !continued || jumped)) want &= ~32;
@@ -6319,7 +6353,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
             Transition(to, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON); Transition(from, D3D12_RESOURCE_STATE_COPY_SOURCE, kRead);
         };
         if (want & 1) out(rn.passes.ShadowResult(), rn.mask12.Get());
-        if (want & 2) out(rn.useRestir ? rn.restir.Result() : rn.passes.GiResult(), rn.gi12.Get());
+        if (want & 2) out(path ? rn.path.Result() : rn.useRestir ? rn.restir.Result() : rn.passes.GiResult(), rn.gi12.Get());
         for (ID3D12Resource* r : in) if (r) Transition(r, kRead, D3D12_RESOURCE_STATE_COMMON);
         g_gpuTime.Mark(g.list.Get(), "rt results copied");
         got = want;
@@ -6755,7 +6789,7 @@ __declspec(dllexport) int __cdecl F4RHI_LightShadows(int stage, void* light, uns
     if (fpSource != ls.fpSource) { static int said = 0; ls.fpSource = fpSource; if (said++ < 8) Log("lamps: the first-person projection: %s", fpSource == 1 ? "from the shadow state of the context the game renders with (+0x8a0)" : fpSource == 2 ? "from the default context's shadow state (+0x8a0)" :
         fpSource == 3 ? "worked out from the first-person camera's cache entry (the shadow state holds no usable one)" : "not found - first-person pixels are lit from a place at arm's length, without shadow rays"); }
     c.lsFlags = ls.lsFlags | (fpSource ? rtp::LS_FP_MATRIX : 0) | (g_skinHair[0] > 0 ? rtp::LS_SKIN : 0) | (g_skinHair[1] > 0 ? rtp::LS_HAIR : 0);
-    c.lsCandidates = ls.candidates; c.lsLightNear = ls.lightNear; c.lsLightSize = ls.lightSize; c.lsSpatialRadius = 24; c.lsMaxM = 20; c.lsSnap = 0.02f;
+    c.lsCandidates = ls.candidates; c.lsLightNear = ls.lightNear; c.lsLightSize = PathOn() ? pathTune.lampSize : ls.lightSize; c.lsSpatialRadius = 24; c.lsMaxM = 20; c.lsSnap = 0.02f;
     c.pad2 = 0; c.pad1 = 0; if (pip.rec >= 0) for (UINT k = 0; k < n; ++k) if (keys[k] == pip.light) { c.pad2 = rtp::PipboyConstant(k, pip.p.size);
         // (the light as the game has it: one record after the box lights' - no cell's list holds it; without room for it first-person pixels get nothing of the light)
         const bool room = nBox < kLsMaxLights; if (room) ls.lightAt[kLsBoxBase + nBox] = pip.game;
@@ -6976,7 +7010,7 @@ __declspec(dllexport) int __cdecl F4RHI_Ambient(int stage, void* rendererData, v
             ID3D11DeviceContext* c = dv.deferred.Get(); D3D11_VIEWPORT v = { 0, 0, (float)ll.width, (float)ll.height, 0, 1 };
             ID3D11ShaderResourceView* sr[4] = { ll.scratchSrv[0].Get(), targets == 2 ? ll.scratchSrv[1].Get() : nullptr, ao.aoSrv.Get(), ao.depthSrv.Get() }; const float factor[4] = { 1, 1, 1, 1 };
             static const UINT debugView = EnvIs("F4RHI_AODEBUG", "1") ? 1u : 0u; UINT bits[4] = { 0, debugView, 0, 0 }; ID3D11Buffer* cb = ll.cb.Get();
-            if (ao.gi) { sr[2] = rn.giSrv.Get(); sr[3] = nullptr; bits[1] = rn.debugGi ? 1u : 0u; memcpy(&bits[2], &rn.blend, 4); const float fill = GiShadeFill(); memcpy(&bits[0], &fill, 4); bits[3] = RrActive() ? 1u : 0u /* F4RHI_DLSS_RR hunk 5: `raw` */; }   // the traced indirect light in the ambient's place
+            if (ao.gi) { sr[2] = rn.giSrv.Get(); sr[3] = nullptr; bits[1] = rn.debugGi || (PathOn() && pathTune.view > 1) ? 1u : 0u; memcpy(&bits[2], &rn.blend, 4); const float fill = GiShadeFill(); memcpy(&bits[0], &fill, 4); bits[3] = RrActive() ? 1u : 0u /* F4RHI_DLSS_RR hunk 5: `raw` */; }   // the traced indirect light in the ambient's place
             c->UpdateSubresource(cb, 0, nullptr, bits, 0, 0);
             c->OMSetRenderTargets((UINT)targets, ao.saved, nullptr); c->OMSetBlendState(ll.add.Get(), factor, ~0u);
             c->RSSetViewports(1, &v); c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -7132,7 +7166,10 @@ static void RrCollect(const game::RendererData* rd, const UINT* rtIds)
 // FSR in the upscaler's slot (native mode): on a command list of our own between two of the layer's, as DlssNative does it
 // below. The colour, depth and motion textures are "parked" (left in the common state when the layer closes a list).
 static bool FsrCamera(f4fsr::Camera* o);   // beside FgReadCamera
-static int FsrNative(const F4RHI_DlssArgs* a)
+extern "C++" {
+#include "mochi/mochi.inl"
+}
+static int FsrNative(const F4RHI_DlssArgs* a, bool world = false)
 {
     static struct { ComPtr<ID3D11Texture2D> writable; DXGI_FORMAT writableFor = DXGI_FORMAT_UNKNOWN; bool failed = false; long frames = 0, bad = 0; double ms = 0, last = 0; UINT64 last12 = 0;
                     ComPtr<ID3D12CommandAllocator> alloc[4]; UINT64 fence[4] = {}; } s;
@@ -7173,6 +7210,7 @@ static int FsrNative(const F4RHI_DlssArgs* a)
     const D3D12_RESOURCE_STATES read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, common = D3D12_RESOURCE_STATE_COMMON, write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
     Transition(in.color, common, read); Transition(in.depth, common, read); Transition(in.motion, common, read); Transition(in.output, common, write);
     g_gpuTime.Begin(g.list.Get(), "fsr"); const bool ok = g_fsr.Record(g.list.Get(), in, camera); g_gpuTime.End(g.list.Get(), "fsr");
+    if (ok && world) agmochi::Record(in, read, s.last12);
     Transition(in.color, read, common); Transition(in.depth, read, common); Transition(in.motion, read, common); Transition(in.output, write, common);
     g_gpuTime.Resolve(g.list.Get());
     if (FAILED(hr = g.list->Close())) { Log("FSR: list Close -> 0x%08lx; given up", hr); s.failed = true; return 0; }
@@ -8041,6 +8079,7 @@ extern "C++" {   // (this stretch of the file is inside an extern "C" block; Opt
 #include "options/options_glue.inl"   // the settings store inside this file: live changes, the "options:" log line, exports F4RHI_OptionCount / Info / Get / Set / Find
 #include "classic/gamemenu.inl"      // ... and our rows on the Gameplay page of the settings
 #include "classic/parts.inl"      // ... tests: whether a part of a list counts, what the cutaway costs
+#include "native/n11_picture.h"   // the banner on the options window
 #include "options/options_window.inl"   // our options in a window of their own, drawn into the picture: Settings > Display > Ray tracing options, or F10
 }
 // Whether a frame of the world needs the game's temporal anti-aliasing pass: the upscaler, Ray Reconstruction, frame generation and the motion
@@ -8127,7 +8166,9 @@ __declspec(dllexport) int __cdecl F4RHI_DlssGame(void* rendererData, void* rende
     }
     if (RrActive()) RrCollect(rd, rtIds);   // F4RHI_DLSS_RR hunk 8: this frame's G-buffer and camera for the guide pass
     if (a.color) { D3D11_TEXTURE2D_DESC bo; a.output->GetDesc(&bo); BurstSources(a.color, a.renderWidth ? a.renderWidth : in.Width, a.renderHeight ? a.renderHeight : in.Height, bo.Width, bo.Height); }   // F4RHI_BURST_SRC (a diagnostic, off)
-    int ok = F4RHI_Dlss(&a);
+    // Only the in-world pass can opt in. Leave diagnostic, menu and pre-effects calls alone.
+    const bool worldFsr = g_upscaler == 2 && sourceId == 2;
+    int ok = worldFsr ? FsrNative(&a, !g_menuScale.pipSaved) : F4RHI_Dlss(&a);
     if (wantMv) MvAfter(mvf);   // [mv hook 4 of 4] the view is drawn over the output
     if (ok) MenuScaleDlssWrote();   // F4RHI_MENUSCALE part D2: this frame's picture was upscaled
     if (ok) PostScaleAfter(rd, renderTargetManager, destId, ds, a.renderWidth, a.renderHeight);   // F4RHI_POSTSCALE: an effect after this slot (bokeh: VATS, aiming, dialogue) reads an output-size picture

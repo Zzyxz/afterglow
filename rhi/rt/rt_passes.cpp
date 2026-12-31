@@ -28,7 +28,7 @@
 using Microsoft::WRL::ComPtr;
 namespace rtp {
 
-static_assert(sizeof(Constants) == 592, "Constants must match RtCb in rt_common.hlsli");
+static_assert(sizeof(Constants) == 624, "Constants must match RtCb in rt_common.hlsli");
 static_assert(sizeof(Light) == 64, "Light must match RtLight in rt_common.hlsli");
 static_assert(sizeof(Instance) == 64, "Instance must match RtInstance in rt_common.hlsli");
 enum { P_PREP, P_SHADOW, P_GI_TRACE, P_GI_UPSAMPLE, P_TEMPORAL, P_ATROUS, P_LS_TRACE, P_LS_ACCUMULATE, P_LS_RESOLVE, P_LS_DOWN, P_LS_CENSUS, P_GI_DOWNSAMPLE, P_GI_PACKED, P_REGEN, P_CHANGE, P_SPOTS_GIVE, P_SPOTS_TAKE, P_COUNT };

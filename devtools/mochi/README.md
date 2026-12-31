@@ -1,0 +1,92 @@
+# Mochi neural rendering for Afterglow
+
+Experimental source patch for Afterglow `cb968a6e90a572159613dd895b33f0aadb796ae8`.
+The Afterglow side is built in and tested with the companion missing: it keeps FSR and says so in the options window.
+The companion itself has not been built or run with Afterglow yet.
+It changes no build or packaging scripts. The ordinary Afterglow source has no compile-time Mochi dependency.
+An enabled install also requires a separately linked x64 companion and authorized local model data.
+
+## Scope
+
+Afterglow passes the upscaled SDR world image, active render rectangle, normalized motion vectors, depth
+and camera cuts to the companion. The pass runs before the usual HUD and frame generation. A separate
+full-resolution texture keeps the FSR result available if the pass declines or warms up. This costs two
+copies on successful frames, plus the network and its resources. Lower model resolution reduces network
+work but does not shrink this texture.
+
+The first version handles native D3D12 with FSR, including FSR native resolution. DLSS, HDR, the separate
+Pip-Boy screen pass and menu-only upscales bypass it. It cannot remove UI baked into the world image.
+There is no NVIDIA backend. No changes are made to DLSS, path tracing, frame generation or the swap chain.
+The pass runs on real frames only. No neural frame reuse is requested.
+
+## Companion targets
+
+The folder is relative to `Data/F4SE/Plugins/Afterglow/Mochi/`. Afterglow selects one target by adapter
+PCI ID and the presence of the Wine version export. The runtime never looks for an arbitrary DLL on PATH.
+
+| Folder | Target | Mochi sources | Define | Local model under dlssnr-amd/ |
+|---|---|---|---|---|
+| windows | Native Windows, RDNA 4 or experimental RDNA 3 | upstream windows | AG_MOCHI_WINDOWS | CC_SMALL_FP8.bin |
+| proton-rdna4 | Proton, RDNA 4 | upstream linux | AG_MOCHI_PROTON4 | CC_SMALL_FP8.bin |
+| proton-rdna3 | Proton, RDNA 3 | RDNA3 fork linux | AG_MOCHI_PROTON3 | dlssnr-small.bin |
+
+- [Upstream revision abefa73](https://gitlab.com/mochizuki0323/DLSSNR-AMD/-/tree/abefa733b86ade1a494f1a1d333a01c81adf4720) supplies the Windows and Proton RDNA 4 targets.
+- [RDNA3 fork revision a2b4ede](https://github.com/mauri870/DLSSNR-RDNA3/tree/a2b4edebcd236c8c6d189b340542ce0bf0c3d673) supplies the older Proton RDNA 3 interface.
+- The initial allowlist covers AMD device IDs 744c, 747e and 7480 for RDNA 3, and 7550, 7551 and 7590 for RDNA 4. Unknown adapters keep the existing output.
+- The Windows route uses Mochi's Vulkan bridge, which can split and track D3D12 command lists. It needs
+  compatible Vulkan drivers and the matching ACO data on RDNA 3. Validate queue ordering and the first list
+  reset, including with the Afterglow submit thread enabled. The optional AMD native passthrough is outside
+  this patch. On Proton the session records through vkd3d-proton interop.
+
+## Linking the optional companion later
+
+For each target use a separate, clean copy of the pinned Mochi tree with its documented dependencies.
+Use the target's x64 `linux/build/build_asi.sh` or `windows/build/build_asi.sh` object set and flags.
+For the RDNA3 fork select `NR_GPU=rdna3` throughout, including shader generation. Use the same
+`NR_INT4` definition on all translation units. The standard upstream ASI by itself lacks the private export.
+
+1. Compile the absolute path to this directory's `bridge.cpp` as one additional translation unit with
+   the same MinGW compiler, defines and include paths used for `nr_asi_main.cpp`. Keep its relative
+   include of `../../rhi/mochi/abi.h` intact.
+2. Link that extra object with the same objects and libraries as the final ASI link, including the generated
+   Vulkan thunks and the original entry unit. Name this separate output `AfterglowMochi.dll`. Confirm the
+   undecorated export `AfterglowMochiRecordV2`. Afterglow calls this export directly, never `InitializeASI`.
+   No OptiScaler or ReShade installation is needed by this design.
+3. Put the companion inside the target folder. Keep its matching `dlssnr-amd/` data tree there, including
+   the shaders, runtime, temporal, wilsjo2 and architecture data from that same revision. Never mix the
+   two Proton packages. No modified game executable or proxy DLL is part of this integration.
+4. Use only assets licensed for the intended use. No weights, model conversion utilities, third-party
+   binaries or external code are supplied here. Preserve Mochi's MIT notice and all applicable third-party
+   notices if distributing compiled code. The MIT grant excludes NVIDIA model rights. Confirm permission
+   for the model and intended hardware before using or distributing it.
+
+## Controls and validation
+
+The default is off. Look under F10 > Neural rendering, which has twenty settings. The main Afterglow.ini keys are
+
+```ini
+F4RHI_MOCHI=0
+F4RHI_MOCHI_SCALE=50
+F4RHI_MOCHI_STRENGTH=50
+F4RHI_MOCHI_SKIN=0
+```
+
+The others are named in `rhi/options/options.h` (F4RHI_MOCHI_*) and handed over in `Frame` (`rhi/mochi/abi.h`).
+
+Scale is 25, 37.5, 50, 75 or 100 percent of each display dimension. Strength is 0 to 100.
+Skin protection uses a colour heuristic. It can affect similarly coloured materials.
+Switching the pass off stops new work. The session and scratch allocation stay resident until process exit.
+Restart after changing companion files or a permanent error. Search Afterglow.log for `Mochi:` and
+the selected folder for `dlssnr-amd.log`.
+
+Before shipping, validate each supported GPU and OS pair separately.
+
+- Run the options tests. Confirm the controls persist and are live. With Mochi off, verify zero
+  companion loads. With it on and missing files, verify the log and ordinary FSR output.
+- Verify that mismatched DLLs and unknown GPUs bypass the effect. Check both game versions.
+- Start at 50 percent scale with frame generation off. Compare strength 0 and 50 on the same scene.
+  Confirm there is a recorded frame after initialization and that UI text stays unchanged.
+- Test camera cuts, dialogue, loading screens, Pip-Boy, scale changes, turning the pass off and on,
+  and display resizing. Check for ghosting, stale history, GPU validation errors and frame-time spikes.
+- Repeat with frame generation enabled. Test native Windows list splitting and Proton queue synchronization.
+  A GPU fault or driver crash cannot be recovered by the ordinary skipped-frame fallback.

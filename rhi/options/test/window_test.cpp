@@ -31,12 +31,12 @@ int main()
     // a row whose need is not met does not move
     word("press 0 26"); word("press 0 d"); CHECK(is("F4RHI_SHADOWS", "0")); word("press 0 28"); word("press 0 25"); CHECK(is("F4RHI_SOFTSHADOWS", "1")); word("press 0 26"); word("press 0 d"); CHECK(is("F4RHI_SHADOWS", "1"));
     // the controller: page on, a choice, page back
-    word("page 4"); word("row 5");   /* (a build with HDR output has one row more above it) */ word("press 2 8"); CHECK(is("F4RHI_FPSCAP", "60")); word("press 2 4"); CHECK(is("F4RHI_FPSCAP", "0")); word("press 2 100"); word("press 2 200");
+    word("page 6"); word("row 5");   /* (a build with HDR output has one row more above it) */ word("press 2 8"); CHECK(is("F4RHI_FPSCAP", "60")); word("press 2 4"); CHECK(is("F4RHI_FPSCAP", "0")); word("press 2 100"); word("press 2 200");
     // reset: asks once, then does it
     word("row 0"); word("press 0 27"); CHECK(is("F4RHI_DLSS", "balanced")); word("press 0 52"); CHECK(is("F4RHI_DLSS", "balanced")); word("press 0 52"); CHECK(is("F4RHI_DLSS", "quality"));
     // every page has room for its rows and can be drawn, at two sizes
-    for (int size = 0; size < 2; ++size) for (int p = 0; p < 6; ++p) { char w[MAX_PATH + 32]; sprintf_s(w, "page %d", p); CHECK(word(w)); strcpy_s(file, room, ""); sprintf_s(w, "picture %swindow_%d%s.bmp %d %d", path, p, size ? "_small" : "", size ? 1920 : 3840, size ? 1080 : 2160); CHECK(word(w)); }
+    for (int size = 0; size < 2; ++size) for (int p = 0; p < 8; ++p) { char w[MAX_PATH + 32]; sprintf_s(w, "page %d", p); CHECK(word(w)); strcpy_s(file, room, ""); sprintf_s(w, "picture %swindow_%d%s.bmp %d %d", path, p, size ? "_small" : "", size ? 1920 : 3840, size ? 1080 : 2160); CHECK(word(w)); }
     // a click on Close
-    word("page 0"); word("picture NUL 3840 2160"); CHECK(word("mouse 1400 1570")); CHECK(!word("page 1"));
+    word("page 0"); word("picture NUL 3840 2160"); CHECK(word("mouse 1770 1613")); CHECK(!word("page 1"));
     printf("options window test: %s\n", g_fail ? "FAILED" : "passed"); return g_fail ? 1 : 0;
 }

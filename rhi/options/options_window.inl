@@ -20,7 +20,8 @@ static const size_t kQueue = RVA(0x5a5fa60), kMain = RVA(0x5aa4278), kMessages =
 // ---- what stands where ----
 // needs: the conditions under which the row does anything, "&" between them: NAME (anything but 0) or NAME=value. cost: measured where a figure is given.
 struct Place { const char* name; int tab; const char* head; const char* needs; const char* cost; };
-static const char* const kTabs[] = { "Ray tracing", "Reflections", "Lamps", "Air and water", "Performance", "Picture" }; enum { kTabCount = 6 };
+static const char* const kTabs[] = { "Ray Tracing", "Path Tracing", "Neural Rendering", "Reflections", "Lamps", "Air and Water", "Performance", "Picture" }; enum { kTabCount = 8 };
+static const char* const kLead[kTabCount] = { nullptr, "F4RHI_PATHTRACE", "F4RHI_MOCHI" };   // the pages that are one thing: its switch, shown as a light beside the name
 static const Place kPlaces[] = {
     { "F4RHI_SHADOWS",            0, "Sun", "", "Saves time: with a low sun a frame took 8 ms with it and 17 ms without (at 2560 x 1440)." },
     { "F4RHI_SOFTSHADOWS",        0, "Sun", "F4RHI_SHADOWS", "Not measured on its own." },
@@ -36,63 +37,111 @@ static const Place kPlaces[] = {
     { "F4RHI_GI_COLOUR",          0, "Bounced light", "F4RHI_GI", "Free." },
     { "F4RHI_GI_INDOORS",         0, "Bounced light", "F4RHI_GI", "Many: 0.4 to 0.8 ms a frame indoors." },
     { "F4RHI_AO",                 0, "Bounced light", "", "About 2 ms a frame outdoors (at 2560 x 1440)." },
-    { "F4RHI_SKIN",               1, "People", "F4RHI_GGX", "Too little to measure." },
-    { "F4RHI_HAIR",               1, "People", "F4RHI_GGX", "Too little to measure." },
-    { "F4RHI_CHARLIGHT",          1, "People", "", "Free." },
-    { "F4RHI_METAL",              1, "Material", "F4RHI_GGX", "Free without reflections." },
-    { "F4RHI_RTREFLECT",          1, "Rays", "", "Metal: 0.3 to 1.1 ms a frame. Lite: 0.3 to 0.6 ms." },
-    { "F4RHI_RTREFLECT_RAYS",     1, "Rays", "F4RHI_RTREFLECT&F4RHI_DLSS_RR", "Every pixel: 0.3 to 1.1 ms a frame, most where there is much metal. 1 in 2: up to 0.7. 1 in 4: up to 0.6." },
-    { "F4RHI_RTREFLECT_WATER",    1, "Rays", "", "0.5 to 0.7 ms a frame where there is water in view, else free (Radeon RX 7900 XTX, 1440p)." },
-    { "F4RHI_LIGHTSHADOWS",       2, "Rooms", "", "0.6 to 1.1 ms a frame indoors." },
-    { "F4RHI_LIGHTFILL_SCALE",    2, "Rooms", "F4RHI_LIGHTSHADOWS", "Free." },
-    { "F4RHI_LIGHTSHADOWS_SHADE", 2, "Rooms", "F4RHI_LIGHTSHADOWS", "Free." },
-    { "F4RHI_PIPBOYLIGHT_MODE",   2, "Your own light", "F4RHI_LIGHTSHADOWS", "0.2 to 0.4 ms a frame while it is lit." },
-    { "F4RHI_GODRAYS",            3, "Sunbeams", "", "0.1 to 0.2 ms a frame." },
-    { "F4RHI_GODRAYS_SCALE",      3, "Sunbeams", "F4RHI_GODRAYS", "Free." },
-    { "F4RHI_FOG_STYLE",          3, "Sunbeams", "", "Free." },
-    { "F4RHI_AIR",                3, "Sunbeams", "F4RHI_GODRAYS&F4RHI_FOG_STYLE=0", "0.02 to 0.04 ms a frame." },
-    { "F4RHI_AIR_WARM",           3, "Sunbeams", "F4RHI_GODRAYS&F4RHI_FOG_STYLE=0&F4RHI_AIR", "Free." },
-    { "F4RHI_LAMPAIR",            3, "Sunbeams", "", "0.1 to 0.2 ms a frame." },
-    { "F4RHI_WETGROUND",          3, "Sky", "F4RHI_SHADOWS", "In rain and until it has dried: 0.4 to 1.2 ms a frame (Radeon RX 7900 XTX, 1440p). In dry weather about 0.1." },
-    { "F4RHI_RAINBOW",            3, "Sky", "", "Free." },
-    { "F4RHI_CLOUDS",             3, "Sky", "", "0.1 to 0.2 ms a frame (Radeon RX 7900 XTX, 1440p)." },
-    { "F4RHI_CLOUDSHADOWS",       3, "Sky", "F4RHI_CLOUDS&F4RHI_SHADOWS", "Under 0.1 ms a frame." },
-    { "F4RHI_SMOKE",              3, "Smoke", "", "0.4 to 0.5 ms a frame in front of a large fire (Radeon RX 7900 XTX, 1440p)." },
-    { "F4RHI_FIRE",               3, "Fire", "", "Free." },
-    { "F4RHI_FIRE_LIGHT",         3, "Fire", "", "About as much as as many lamps." },
-    { "F4RHI_FOG_FAR",            3, "Distance", "F4RHI_FOG_STYLE=0", "Free." },
-    { "F4RHI_FOG_BRIGHT",         3, "Distance", "", "Free." },
-    { "F4RHI_MIRROR_MOTION",      3, "Water and grass", "F4RHI_RTREFLECT_WATER", "Under 0.1 ms a frame." },
-    { "F4RHI_WAVES",              3, "Water and grass", "F4RHI_RTREFLECT_WATER", "Free." },
-    { "F4RHI_FOAM",               3, "Water and grass", "F4RHI_RTREFLECT_WATER", "Free." },
-    { "F4RHI_WATER_COLOUR",       3, "Water and grass", "F4RHI_RTREFLECT_WATER", "Free." },
-    { "F4RHI_GRASS_FAR",          3, "Water and grass", "", "Far: 0.05 to 0.14 ms a frame. Farthest: 0.3 ms." },
-    { "F4RHI_FARLAND",            3, "Water and grass", "", "Outdoors up to 0.3 ms a frame." },
-    { "F4RHI_DLSS",               4, "Upscaling", "", "9.6 ms a frame at Quality and 8.0 ms at Balanced in the same place." },
-    { "F4RHI_UPSCALER",           4, "Upscaling", "F4RHI_DLSS", "8.5 ms a frame with DLSS and Ray Reconstruction, 6.4 ms with FSR." },
-    { "F4RHI_DLSS_RR",            4, "Upscaling", "F4RHI_DLSS", "About 1.5 ms a frame." },
-    { "F4RHI_DLSS_RR_HUE",        4, "Upscaling", "F4RHI_DLSS&F4RHI_DLSS_RR", "Free." },
-    { "F4RHI_DLSS_HDR",           4, "Upscaling", "F4RHI_DLSS", "0.1 to 0.4 ms a frame." },
-    { "F4RHI_FG",                 4, "Frame rate", "", "About 10 ms more delay. On a 120 Hz display the game renders 58 real frames for 116 shown; it stays off while the game alone reaches about 100." },
-    { "F4RHI_FPSCAP",             4, "Frame rate", "", "Free." },
-    { "F4RHI_SPEEDFIX",           4, "Frame rate", "", "Free. Off only with High FPS Physics Fix installed." },
-    { "F4RHI_LOWLATENCY",         4, "Frame rate", "", "Free. The mouse feels more direct." },
-    { "F4RHI_REFLEX",             4, "Frame rate", "", "Free. The mouse feels more direct." },
-    { "F4RHI_COUNTER",            4, "Frame rate", "", "Too little to measure." },
-    { "F4RHI_OPTIONS_KEY",           4, "Frame rate", "", "Free." },
-    { "F4RHI_FOV_FIRST",          5, "Field of view", "", "Not measured." },
-    { "F4RHI_FOV_THIRD",          5, "Field of view", "", "Not measured." },
-    { "F4RHI_FOV_HANDS",          5, "Field of view", "", "Not measured." },
-    { "F4RHI_CLASSIC",            5, "Camera", "", "Depends on how much of the city is in view." },
-    { "F4RHI_HDR",                5, "Colour", "", "None seen." },
-    { "F4RHI_HDR_PAPERWHITE",     5, "Colour", "F4RHI_HDR", "Free." },
-    { "F4RHI_HDR_PEAK",           5, "Colour", "F4RHI_HDR", "Free." },
-    { "F4RHI_HDR_COLOUR",         5, "Colour", "F4RHI_HDR", "Free." },
-    { "F4RHI_FAR_COLOUR",         5, "Colour", "F4RHI_GGX", "Free." },
-    { "F4RHI_PIPBOYSCALE",        5, "Repairs while upscaling is on", "F4RHI_DLSS", "Saves time while the Pip-Boy is open." },
-    { "F4RHI_POSTSCALE",          5, "Repairs while upscaling is on", "F4RHI_DLSS", "Free. Without it these effects fill only a corner of the picture." },
-    { "F4RHI_FLARESCALE",         5, "Repairs while upscaling is on", "F4RHI_DLSS", "Free. Without it the glare shows through walls." },
-    { "F4RHI_LOADSCALE",          5, "Repairs while upscaling is on", "F4RHI_DLSS", "Free." },
+    { "F4RHI_PATHTRACE",           1, "Rays", "F4RHI_GI", "About 2 to 4 ms a frame at 2560 x 1440 with FSR Quality on an RX 7900 XTX." },
+    { "F4RHI_PT_RES",              1, "Rays", "F4RHI_GI&F4RHI_PATHTRACE", "Full: about 8 ms more a frame than Half at 2560 x 1440 with FSR Quality on an RX 7900 XTX." },
+    { "F4RHI_PT_PATHS",            1, "Rays", "F4RHI_GI&F4RHI_PATHTRACE", "Each further path costs about as much as the first." },
+    { "F4RHI_PT_BOUNCES",          1, "Rays", "F4RHI_GI&F4RHI_PATHTRACE", "Every bounce adds rays; those after the third are cheap, as few paths get that far." },
+    { "F4RHI_PT_LAMPS",            1, "Rays", "F4RHI_GI&F4RHI_PATHTRACE", "One more ray per bounce for each." },
+    { "F4RHI_PT_ROULETTE",         1, "Rays", "F4RHI_GI&F4RHI_PATHTRACE", "Saves time." },
+    { "F4RHI_PT_TAIL",             1, "Rays", "F4RHI_GI&F4RHI_PATHTRACE", "Next to nothing." },
+    { "F4RHI_PT_SUN",              1, "Light", "F4RHI_GI&F4RHI_PATHTRACE", "None." },
+    { "F4RHI_PT_SKY",              1, "Light", "F4RHI_GI&F4RHI_PATHTRACE", "None." },
+    { "F4RHI_PT_LAMP",             1, "Light", "F4RHI_GI&F4RHI_PATHTRACE", "None." },
+    { "F4RHI_PT_GLOW",             1, "Light", "F4RHI_GI&F4RHI_PATHTRACE", "None." },
+    { "F4RHI_PT_ROOM",             1, "Light", "F4RHI_GI&F4RHI_PATHTRACE", "None." },
+    { "F4RHI_PT_COLOUR",           1, "Light", "F4RHI_GI&F4RHI_PATHTRACE", "None." },
+    { "F4RHI_PT_SUNRAYS",          1, "Shadows", "F4RHI_GI&F4RHI_PATHTRACE", "One more ray per pixel for each." },
+    { "F4RHI_PT_SUNSIZE",          1, "Shadows", "F4RHI_GI&F4RHI_PATHTRACE", "None." },
+    { "F4RHI_PT_LAMPSIZE",         1, "Shadows", "F4RHI_GI&F4RHI_PATHTRACE", "None." },
+    { "F4RHI_PT_REUSE",            1, "Noise", "F4RHI_GI&F4RHI_PATHTRACE", "Small." },
+    { "F4RHI_PT_HISTORY",          1, "Noise", "F4RHI_GI&F4RHI_PATHTRACE&F4RHI_PT_REUSE", "None." },
+    { "F4RHI_PT_NEIGHBOURS",       1, "Noise", "F4RHI_GI&F4RHI_PATHTRACE&F4RHI_PT_REUSE=2", "Small." },
+    { "F4RHI_PT_DENOISE",          1, "Noise", "F4RHI_GI&F4RHI_PATHTRACE", "Small." },
+    { "F4RHI_PT_FILTER",           1, "Noise", "F4RHI_GI&F4RHI_PATHTRACE&F4RHI_PT_DENOISE", "Small." },
+    { "F4RHI_PT_SMOOTH",           1, "Noise", "F4RHI_GI&F4RHI_PATHTRACE&F4RHI_PT_DENOISE", "None." },
+    { "F4RHI_PT_FIREFLY",          1, "Noise", "F4RHI_GI&F4RHI_PATHTRACE", "None." },
+    { "F4RHI_PT_STILL",            1, "Noise", "F4RHI_GI&F4RHI_PATHTRACE", "None." },
+    { "F4RHI_PT_REFLECT",          1, "Reflections", "F4RHI_GI&F4RHI_PATHTRACE", "About 1 ms at 2560 x 1440 on an RX 7900 XTX; more where much is shiny." },
+    { "F4RHI_PT_REFLECT_BOUNCES",  1, "Reflections", "F4RHI_GI&F4RHI_PATHTRACE&F4RHI_PT_REFLECT", "Depends on how much of the picture is shiny." },
+    { "F4RHI_PT_REFLECT_GLOSS",    1, "Reflections", "F4RHI_GI&F4RHI_PATHTRACE&F4RHI_PT_REFLECT", "Lower costs more." },
+    { "F4RHI_PT_VIEW",             1, "Looking inside", "F4RHI_GI&F4RHI_PATHTRACE", "None." },
+    { "F4RHI_MOCHI",               2, "Network", "F4RHI_DLSS", "Large. Its makers measured 26 ms at 1440p and 56 ms at 4K on an RX 7900 XTX with the network at 100 %." },
+    { "F4RHI_MOCHI_SCALE",         2, "Network", "F4RHI_DLSS&F4RHI_MOCHI", "At 4K on an RX 7900 XTX, by its makers: 56 ms at 100 %, 34 at 75 %, 16 at 50 %, 11 at 37.5 %, 8 at 25 %." },
+    { "F4RHI_MOCHI_STRENGTH",      2, "Network", "F4RHI_DLSS&F4RHI_MOCHI", "None." },
+    { "F4RHI_MOCHI_STYLE",         2, "Network", "F4RHI_DLSS&F4RHI_MOCHI", "None." },
+    { "F4RHI_MOCHI_PASSES",        2, "Network", "F4RHI_DLSS&F4RHI_MOCHI", "Each pass costs as much as the first." },
+    { "F4RHI_MOCHI_STRUCTURE",     2, "Network", "F4RHI_DLSS&F4RHI_MOCHI", "None." },
+    { "F4RHI_MOCHI_TONE",          2, "Network", "F4RHI_DLSS&F4RHI_MOCHI", "None." },
+    { "F4RHI_MOCHI_DETAIL",        2, "What reaches the picture", "F4RHI_DLSS&F4RHI_MOCHI", "None." },
+    { "F4RHI_MOCHI_COLOUR",        2, "What reaches the picture", "F4RHI_DLSS&F4RHI_MOCHI", "None." },
+    { "F4RHI_MOCHI_LIMIT",         2, "What reaches the picture", "F4RHI_DLSS&F4RHI_MOCHI", "None." },
+    { "F4RHI_MOCHI_HISTORY",       2, "What reaches the picture", "F4RHI_DLSS&F4RHI_MOCHI", "None." },
+    { "F4RHI_MOCHI_ENLARGE",       2, "What reaches the picture", "F4RHI_DLSS&F4RHI_MOCHI", "None." },
+    { "F4RHI_MOCHI_MASK",          2, "People", "F4RHI_DLSS&F4RHI_MOCHI", "None." },
+    { "F4RHI_MOCHI_SKINSHAPE",     2, "People", "F4RHI_DLSS&F4RHI_MOCHI", "None." },
+    { "F4RHI_MOCHI_SKIN",          2, "People", "F4RHI_DLSS&F4RHI_MOCHI", "None." },
+    { "F4RHI_MOCHI_SKIN_DETAIL",   2, "People", "F4RHI_DLSS&F4RHI_MOCHI&F4RHI_MOCHI_SKIN", "None." },
+    { "F4RHI_MOCHI_SKIN_COLOUR",   2, "People", "F4RHI_DLSS&F4RHI_MOCHI&F4RHI_MOCHI_SKIN", "None." },
+    { "F4RHI_MOCHI_WORLD_DETAIL",  2, "People", "F4RHI_DLSS&F4RHI_MOCHI&F4RHI_MOCHI_SKIN", "None." },
+    { "F4RHI_MOCHI_WORLD_COLOUR",  2, "People", "F4RHI_DLSS&F4RHI_MOCHI&F4RHI_MOCHI_SKIN", "None." },
+    { "F4RHI_MOCHI_VIEW",          2, "Looking inside", "F4RHI_DLSS&F4RHI_MOCHI", "None." },
+    { "F4RHI_SKIN",               3, "People", "F4RHI_GGX", "Too little to measure." },
+    { "F4RHI_HAIR",               3, "People", "F4RHI_GGX", "Too little to measure." },
+    { "F4RHI_CHARLIGHT",          3, "People", "", "Free." },
+    { "F4RHI_METAL",              3, "Material", "F4RHI_GGX", "Free without reflections." },
+    { "F4RHI_RTREFLECT",          3, "Rays", "", "Metal: 0.3 to 1.1 ms a frame. Lite: 0.3 to 0.6 ms." },
+    { "F4RHI_RTREFLECT_RAYS",     3, "Rays", "F4RHI_RTREFLECT&F4RHI_DLSS_RR", "Every pixel: 0.3 to 1.1 ms a frame, most where there is much metal. 1 in 2: up to 0.7. 1 in 4: up to 0.6." },
+    { "F4RHI_RTREFLECT_WATER",    3, "Rays", "", "0.5 to 0.7 ms a frame where there is water in view, else free (Radeon RX 7900 XTX, 1440p)." },
+    { "F4RHI_LIGHTSHADOWS",       4, "Rooms", "", "0.6 to 1.1 ms a frame indoors." },
+    { "F4RHI_LIGHTFILL_SCALE",    4, "Rooms", "F4RHI_LIGHTSHADOWS", "Free." },
+    { "F4RHI_LIGHTSHADOWS_SHADE", 4, "Rooms", "F4RHI_LIGHTSHADOWS", "Free." },
+    { "F4RHI_PIPBOYLIGHT_MODE",   4, "Your own light", "F4RHI_LIGHTSHADOWS", "0.2 to 0.4 ms a frame while it is lit." },
+    { "F4RHI_GODRAYS",            5, "Sunbeams", "", "0.1 to 0.2 ms a frame." },
+    { "F4RHI_GODRAYS_SCALE",      5, "Sunbeams", "F4RHI_GODRAYS", "Free." },
+    { "F4RHI_FOG_STYLE",          5, "Sunbeams", "", "Free." },
+    { "F4RHI_AIR",                5, "Sunbeams", "F4RHI_GODRAYS&F4RHI_FOG_STYLE=0", "0.02 to 0.04 ms a frame." },
+    { "F4RHI_AIR_WARM",           5, "Sunbeams", "F4RHI_GODRAYS&F4RHI_FOG_STYLE=0&F4RHI_AIR", "Free." },
+    { "F4RHI_LAMPAIR",            5, "Sunbeams", "", "0.1 to 0.2 ms a frame." },
+    { "F4RHI_WETGROUND",          5, "Sky", "F4RHI_SHADOWS", "In rain and until it has dried: 0.4 to 1.2 ms a frame (Radeon RX 7900 XTX, 1440p). In dry weather about 0.1." },
+    { "F4RHI_RAINBOW",            5, "Sky", "", "Free." },
+    { "F4RHI_CLOUDS",             5, "Sky", "", "0.1 to 0.2 ms a frame (Radeon RX 7900 XTX, 1440p)." },
+    { "F4RHI_CLOUDSHADOWS",       5, "Sky", "F4RHI_CLOUDS&F4RHI_SHADOWS", "Under 0.1 ms a frame." },
+    { "F4RHI_SMOKE",              5, "Smoke", "", "0.4 to 0.5 ms a frame in front of a large fire (Radeon RX 7900 XTX, 1440p)." },
+    { "F4RHI_FIRE",               5, "Fire", "", "Free." },
+    { "F4RHI_FIRE_LIGHT",         5, "Fire", "", "About as much as as many lamps." },
+    { "F4RHI_FOG_FAR",            5, "Distance", "F4RHI_FOG_STYLE=0", "Free." },
+    { "F4RHI_FOG_BRIGHT",         5, "Distance", "", "Free." },
+    { "F4RHI_MIRROR_MOTION",      5, "Water and grass", "F4RHI_RTREFLECT_WATER", "Under 0.1 ms a frame." },
+    { "F4RHI_WAVES",              5, "Water and grass", "F4RHI_RTREFLECT_WATER", "Free." },
+    { "F4RHI_FOAM",               5, "Water and grass", "F4RHI_RTREFLECT_WATER", "Free." },
+    { "F4RHI_WATER_COLOUR",       5, "Water and grass", "F4RHI_RTREFLECT_WATER", "Free." },
+    { "F4RHI_GRASS_FAR",          5, "Water and grass", "", "Far: 0.05 to 0.14 ms a frame. Farthest: 0.3 ms." },
+    { "F4RHI_FARLAND",            5, "Water and grass", "", "Outdoors up to 0.3 ms a frame." },
+    { "F4RHI_DLSS",               6, "Upscaling", "", "9.6 ms a frame at Quality and 8.0 ms at Balanced in the same place." },
+    { "F4RHI_UPSCALER",           6, "Upscaling", "F4RHI_DLSS", "8.5 ms a frame with DLSS and Ray Reconstruction, 6.4 ms with FSR." },
+    { "F4RHI_DLSS_RR",            6, "Upscaling", "F4RHI_DLSS", "About 1.5 ms a frame." },
+    { "F4RHI_DLSS_RR_HUE",        6, "Upscaling", "F4RHI_DLSS&F4RHI_DLSS_RR", "Free." },
+    { "F4RHI_DLSS_HDR",           6, "Upscaling", "F4RHI_DLSS", "0.1 to 0.4 ms a frame." },
+    { "F4RHI_FG",                 6, "Frame rate", "", "About 10 ms more delay. On a 120 Hz display the game renders 58 real frames for 116 shown; it stays off while the game alone reaches about 100." },
+    { "F4RHI_FPSCAP",             6, "Frame rate", "", "Free." },
+    { "F4RHI_SPEEDFIX",           6, "Frame rate", "", "Free. Off only with High FPS Physics Fix installed." },
+    { "F4RHI_LOWLATENCY",         6, "Frame rate", "", "Free. The mouse feels more direct." },
+    { "F4RHI_REFLEX",             6, "Frame rate", "", "Free. The mouse feels more direct." },
+    { "F4RHI_COUNTER",            6, "Frame rate", "", "Too little to measure." },
+    { "F4RHI_OPTIONS_KEY",           6, "Frame rate", "", "Free." },
+    { "F4RHI_FOV_FIRST",          7, "Field of view", "", "Not measured." },
+    { "F4RHI_FOV_THIRD",          7, "Field of view", "", "Not measured." },
+    { "F4RHI_FOV_HANDS",          7, "Field of view", "", "Not measured." },
+    { "F4RHI_CLASSIC",            7, "Camera", "", "Depends on how much of the city is in view." },
+    { "F4RHI_HDR",                7, "Colour", "", "None seen." },
+    { "F4RHI_HDR_PAPERWHITE",     7, "Colour", "F4RHI_HDR", "Free." },
+    { "F4RHI_HDR_PEAK",           7, "Colour", "F4RHI_HDR", "Free." },
+    { "F4RHI_HDR_COLOUR",         7, "Colour", "F4RHI_HDR", "Free." },
+    { "F4RHI_FAR_COLOUR",         7, "Colour", "F4RHI_GGX", "Free." },
+    { "F4RHI_PIPBOYSCALE",        7, "Repairs while upscaling is on", "F4RHI_DLSS", "Saves time while the Pip-Boy is open." },
+    { "F4RHI_POSTSCALE",          7, "Repairs while upscaling is on", "F4RHI_DLSS", "Free. Without it these effects fill only a corner of the picture." },
+    { "F4RHI_FLARESCALE",         7, "Repairs while upscaling is on", "F4RHI_DLSS", "Free. Without it the glare shows through walls." },
+    { "F4RHI_LOADSCALE",          7, "Repairs while upscaling is on", "F4RHI_DLSS", "Free." },
 };
 struct Line { int option; const char* head; const char* needs; const char* cost; int depth; };
 static std::vector<Line> lines[kTabCount];
@@ -249,61 +298,118 @@ static void FrameStart()
 }
 
 // ---- the picture ----
-enum { kW = 1500, kH = 1690 };   // at 2160 lines
+// Drawn by the processor into one bitmap: shapes by hand (Shape, soft edges and gradients), words by GDI over them. The colours are those of
+// the mod's banner: soot, burnt wood, firelight. The strip at the top is cut out of the banner itself (banner.jpg beside the DLL's other
+// files); without the file the name stands there in words. The page's rows scroll when there are more than fit.
+enum { kW = 1880, kH = 1690, kTop = 214, kNav = 412, kRowsTop = 236, kRowsEnd = 1176, kFoot = 1560 };   // at 2160 lines: the strip, the pages' column, the rows' window, the bottom line
 static float s = 1; static int W = 0, H = 0, X = 0, Y = 0; static HDC dc = nullptr; static HBITMAP bitmap = nullptr; static UINT* px = nullptr; static HFONT fTitle, fTab, fHead, fRow, fBold, fText;
-enum : COLORREF { cBack = RGB(13, 17, 15), cBox = RGB(20, 26, 23), cEdge = RGB(74, 102, 82), cText = RGB(226, 232, 226), cDim = RGB(156, 168, 158), cOff = RGB(98, 108, 101), cGreen = RGB(122, 214, 140), cSel = RGB(28, 50, 36), cSeg = RGB(33, 42, 37), cDark = RGB(8, 16, 10), cAmber = RGB(255, 196, 92) };
+static std::vector<UINT> ground; static bool strip = false; static int scroll = 0, scrollMost = 0; static bool follow = true; static RECT clip = {};   // ground: everything that never changes; scroll: in pixels
+enum : COLORREF { cText = RGB(246, 231, 207), cDim = RGB(184, 160, 131), cOff = RGB(116, 99, 82), cFire = RGB(255, 170, 72), cHot = RGB(226, 96, 22), cEdge = RGB(128, 78, 36), cSeg = RGB(52, 36, 25), cPit = RGB(20, 13, 9), cDark = RGB(34, 16, 5), cNote = RGB(255, 208, 112), cDead = RGB(84, 68, 54), cDead2 = RGB(66, 53, 43) };
 static int S(double v) { return (int)(v * s + 0.5); }
 static RECT Box(int x, int y, int w, int h) { return { x, y, x + w, y + h }; }
-static void Fill(const RECT& r, COLORREF c) { SetBkColor(dc, c); ExtTextOutA(dc, 0, 0, ETO_OPAQUE, &r, nullptr, 0, nullptr); }
+static UINT Mix(UINT a, COLORREF c, float t) { const auto m = [t](int x, int y) { return (UINT)(x + (y - x) * t + 0.5f); }; return m(a >> 16 & 255, GetRValue(c)) << 16 | m(a >> 8 & 255, GetGValue(c)) << 8 | m(a & 255, GetBValue(c)); }
+static COLORREF Between(COLORREF a, COLORREF b, float t) { const auto m = [t](int x, int y) { return (int)(x + (y - x) * t + 0.5f); }; return RGB(m(GetRValue(a), GetRValue(b)), m(GetGValue(a), GetGValue(b)), m(GetBValue(a), GetBValue(b))); }
+// A rounded box from colour a (top) to b (bottom), or left to right; strength 0..1; line > 0: only its outline, that wide.
+static void Shape(const RECT& r, float round, COLORREF a, COLORREF b, float strength = 1, bool across = false, float line = 0)
+{
+    GdiFlush(); const float hw = (r.right - r.left) * 0.5f, hh = (r.bottom - r.top) * 0.5f, cx = r.left + hw, cy = r.top + hh; if (hw <= 0 || hh <= 0) return; if (round > hw) round = hw; if (round > hh) round = hh;
+    const int x0 = (std::max)(r.left, clip.left), x1 = (std::min)(r.right, clip.right), y0 = (std::max)(r.top, clip.top), y1 = (std::min)(r.bottom, clip.bottom);
+    for (int y = y0; y < y1; ++y) {
+        const float qy = fabsf(y + 0.5f - cy) - (hh - round); UINT* const o = px + (size_t)y * W; COLORREF c = across ? a : Between(a, b, (y - r.top + 0.5f) / (hh * 2));
+        for (int x = x0; x < x1; ++x) {
+            const float qx = fabsf(x + 0.5f - cx) - (hw - round), ox = qx > 0 ? qx : 0, oy = qy > 0 ? qy : 0; float d = (ox > 0 && oy > 0 ? sqrtf(ox * ox + oy * oy) : ox + oy) + (std::min)((std::max)(qx, qy), 0.f) - round;
+            if (line > 0) d = fabsf(d + line * 0.5f) - line * 0.5f; const float in = 0.5f - d; if (in <= 0) continue; if (across) c = Between(a, b, (x - r.left + 0.5f) / (hw * 2)); o[x] = Mix(o[x], c, (in < 1 ? in : 1) * strength); }
+    }
+}
+static void Light(float cx, float cy, float reach, COLORREF c, float strength)   // a soft round glow
+{
+    GdiFlush(); const int x0 = (std::max)((LONG)(cx - reach), clip.left), x1 = (std::min)((LONG)(cx + reach) + 1, clip.right), y0 = (std::max)((LONG)(cy - reach), clip.top), y1 = (std::min)((LONG)(cy + reach) + 1, clip.bottom);
+    for (int y = y0; y < y1; ++y) for (int x = x0; x < x1; ++x) { const float dx = (x + 0.5f - cx) / reach, dy = (y + 0.5f - cy) / reach, t = 1 - dx * dx - dy * dy; if (t > 0) { UINT& o = px[(size_t)y * W + x]; o = Mix(o, c, t * t * strength); } }
+}
+static void Clip(const RECT& r) { clip = r; SelectClipRgn(dc, nullptr); IntersectClipRect(dc, r.left, r.top, r.right, r.bottom); }
 static void Put(HFONT f, COLORREF c, RECT r, const char* t, UINT how = 0) { SelectObject(dc, f); SetTextColor(dc, c); SetBkMode(dc, TRANSPARENT); DrawTextA(dc, t, -1, &r, how | DT_NOPREFIX | ((how & DT_WORDBREAK) ? 0u : (UINT)(DT_SINGLELINE | DT_VCENTER))); }
 static int Wide(HFONT f, const char* t) { SelectObject(dc, f); SIZE z = {}; GetTextExtentPoint32A(dc, t, (int)strlen(t), &z); return z.cx; }
-static HFONT Font(double h, int weight) { return CreateFontA(-S(h), 0, 0, 0, weight, 0, 0, 0, ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, "Segoe UI"); }
+static void Head(COLORREF c, const RECT& r, const char* t) { char up[64]; size_t n = 0; for (; t[n] && n < sizeof up - 1; ++n) up[n] = (char)toupper((unsigned char)t[n]); up[n] = 0; SetTextCharacterExtra(dc, S(3)); Put(fHead, c, r, up); SetTextCharacterExtra(dc, 0); }
+static const char* Face()   // Segoe UI is Windows' own; under Proton that name can stand for a face with serifs, so what the system really gives is asked for
+{
+    static char name[LF_FACESIZE] = ""; if (name[0]) return name; strcpy_s(name, "Segoe UI");
+    for (const char* n : { "Segoe UI", "Noto Sans", "Open Sans", "Arial", "Liberation Sans", "DejaVu Sans", "Tahoma", "Verdana" }) {
+        HFONT f = CreateFontA(-32, 0, 0, 0, FW_NORMAL, 0, 0, 0, ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, n); if (!f) continue; HGDIOBJ was = SelectObject(dc, f);
+        char got[128] = ""; unsigned char panose[10] = {}; std::vector<BYTE> room(GetOutlineTextMetricsA(dc, 0, nullptr)); if (room.size() >= sizeof(OUTLINETEXTMETRICA)) { auto* m = reinterpret_cast<OUTLINETEXTMETRICA*>(room.data()); m->otmSize = (UINT)room.size(); if (GetOutlineTextMetricsA(dc, (UINT)room.size(), m)) { memcpy(panose, &m->otmPanoseNumber, 10); strncpy_s(got, reinterpret_cast<const char*>(m) + (size_t)m->otmpFamilyName, _TRUNCATE); } }
+        SelectObject(dc, was); DeleteObject(f); const bool plain = got[0] && !strstr(got, "Serif") && !strstr(got, "Times") && !strstr(got, "Roman") && !(panose[0] == 2 && panose[1] >= 2 && panose[1] <= 10);
+        Log("options window: the face \"%s\" is %s here (%u %u)%s", n, got[0] ? got : "a bitmap", panose[0], panose[1], plain ? ": taken" : ""); if (plain) { strcpy_s(name, n); break; }
+    }
+    return name;
+}
+static HFONT Font(double h, int weight) { return CreateFontA(-S(h), 0, 0, 0, weight, 0, 0, 0, ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, Face()); }
+static void Ground()   // what stands behind every page
+{
+    const RECT all = { 0, 0, W, H }; Clip(all); Shape(all, 0, RGB(34, 23, 16), RGB(13, 9, 7)); const int top = S(kTop); strip = false;
+    wchar_t file[MAX_PATH]; const DWORD n = F4WhereW(F4Self(), file, MAX_PATH); wchar_t* const name = n && n < MAX_PATH ? wcsrchr(file, L'\\') : nullptr; std::vector<unsigned char> pic; UINT w = 0, h = 0;
+    if (name && name + 12 < file + MAX_PATH) { wcscpy_s(name + 1, MAX_PATH - (name + 1 - file), L"banner.jpg"); if (n11::ReadPicture(file, (UINT)W, 1u << 14, pic, w, h) && w == (UINT)W) { const int from = (int)(h * 0.055f); strip = true;
+        for (int y = 0; y < top && y + from < (int)h; ++y) { const unsigned char* q = pic.data() + (size_t)(y + from) * w * 4; const float low = (float)y / top, fade = low > 0.86f ? (low - 0.86f) / 0.14f : 0; for (int x = 0; x < W; ++x, q += 4) { UINT& o = px[(size_t)y * W + x]; const UINT there = o; o = Mix((UINT)q[0] << 16 | (UINT)q[1] << 8 | q[2], RGB(there >> 16 & 255, there >> 8 & 255, there & 255), fade * fade * 0.6f); } } } }
+    if (!strip) { Light(W * 0.3f, top * 0.4f, W * 0.4f, cHot, 0.35f); Put(fTitle, cText, Box(S(48), 0, W, top), "Afterglow"); }
+    Shape(Box(0, top, S(kNav), H - top), 0, RGB(10, 7, 5), RGB(10, 7, 5), 0.45f); Light(0, (float)H, (float)S(700), cHot, 0.16f); Shape(Box(0, top, W, S(3)), 0, cHot, cFire, 0.9f, true); Shape(Box(S(kNav), top, S(2), H - top), 0, cEdge, RGB(40, 26, 16), 0.8f);
+    Shape(all, 0, cEdge, cEdge, 1, false, (float)(S(3) > 1 ? S(3) : 1)); GdiFlush(); ground.assign(px, px + (size_t)W * H);
+}
 static bool Fit(int w, int h)   // the window's size and place in a picture of w x h; under the frame counter where that is on
 {
     char c[64]; const DWORD n = f4opt::Env("F4RHI_COUNTER", c, sizeof c); const bool counter = n && (n >= sizeof c || strcmp(c, "0")); float want = h / 2160.f; const int top = counter ? 314 : (int)(185 * want), room = h - top - (int)(24 * want); if (want * kH > room) want = (float)room / kH; if (want * kW > w * 0.6f) want = w * 0.6f / kW; if (want < 0.25f) return false;
     X = (int)(60 * h / 2160.f); if (Y != top) { Y = top; dirty = true; } if (px && fabsf(want - s) < 0.001f) return true;
     s = want; W = S(kW); H = S(kH); dirty = true; if (!dc) dc = CreateCompatibleDC(nullptr); BITMAPINFO b = {}; b.bmiHeader = { sizeof b.bmiHeader, W, -H, 1, 32 }; UINT* bits = nullptr; HBITMAP m = CreateDIBSection(dc, &b, DIB_RGB_COLORS, reinterpret_cast<void**>(&bits), nullptr, 0); if (!dc || !m || !bits) { dead = true; return false; }
     SelectObject(dc, m); if (bitmap) DeleteObject(bitmap); bitmap = m; px = bits; for (HFONT* f : { &fTitle, &fTab, &fHead, &fRow, &fBold, &fText }) if (*f) DeleteObject(*f);
-    fTitle = Font(46, FW_SEMIBOLD); fTab = Font(32, FW_SEMIBOLD); fHead = Font(27, FW_SEMIBOLD); fRow = Font(34, FW_NORMAL); fBold = Font(34, FW_SEMIBOLD); fText = Font(29, FW_NORMAL); return true;
+    fTitle = Font(76, FW_BOLD); fTab = Font(33, FW_SEMIBOLD); fHead = Font(24, FW_BOLD); fRow = Font(33, FW_NORMAL); fBold = Font(33, FW_SEMIBOLD); fText = Font(28, FW_NORMAL); Ground(); follow = true; return true;
 }
-static void Frame_(const RECT& r, COLORREF c, int n) { Fill({ r.left, r.top, r.right, r.top + n }, c); Fill({ r.left, r.bottom - n, r.right, r.bottom }, c); Fill({ r.left, r.top, r.left + n, r.bottom }, c); Fill({ r.right - n, r.top, r.right, r.bottom }, c); }
-static void Control(const Line& l, int at, const RECT& r, bool live)   // the right-hand side of a row: its choices side by side, or a slider with its number
+static void Catch(RECT r, int kind, int at, int choice) { if (r.left < clip.left) r.left = clip.left; if (r.top < clip.top) r.top = clip.top; if (r.right > clip.right) r.right = clip.right; if (r.bottom > clip.bottom) r.bottom = clip.bottom; if (r.left < r.right && r.top < r.bottom) hits.push_back({ r, kind, at, choice }); }   // only what is to be seen can be pointed at
+static void Control(const Line& l, int at, const RECT& r, bool live)   // the right-hand side of a row: a switch, its choices side by side, or a slider with its number
 {
-    F4RhiOptionInfo in = {}; in.size = sizeof in; f4opt::Info(l.option, &in); const IngameShape sh = IngameShapeOf(l.option, in); char v[f4opt::VALUE]; Value(l.option, v, sizeof v); const int right = W - S(40), my_ = (r.top + r.bottom) / 2;
+    F4RhiOptionInfo in = {}; in.size = sizeof in; f4opt::Info(l.option, &in); const IngameShape sh = IngameShapeOf(l.option, in); char v[f4opt::VALUE]; Value(l.option, v, sizeof v); const int right = r.right - S(20), mid = (r.top + r.bottom) / 2; const COLORREF hot = live ? cHot : cDead2, fire = live ? cFire : cDead;
     if (sh.movieType == 0) {
-        const RECT number = { right - S(130), r.top, right, r.bottom }; Put(fRow, live ? cText : cOff, number, v[0] ? v : "-", DT_RIGHT); const RECT track = Box(right - S(140 + 440), my_ - S(4), S(440), S(8)); double x = sh.hi > sh.lo ? (atof(v) - sh.lo) / (sh.hi - sh.lo) : 0; x = x < 0 || !v[0] ? 0 : x > 1 ? 1 : x; const int k = track.left + (int)(x * (track.right - track.left));
-        Fill(track, cSeg); Fill({ track.left, track.top, k, track.bottom }, live ? cGreen : cOff); Fill({ k - S(8), my_ - S(18), k + S(8), my_ + S(18) }, live ? cText : cOff); hits.push_back({ { track.left, r.top, track.right, r.bottom }, 3, at, 0 }); return; }
-    char name[8][40]; int n = 0, wide = 0, w[8], pad = S(40); if (sh.movieType == 2) { strcpy_s(name[0], "Off"); strcpy_s(name[1], "On"); n = 2; } else for (size_t len; n < 8; ++n) { const char* p = IngamePart(sh.names, n, &len); if (!p) break; strncpy_s(name[n], p, len < 39 ? len : 39); }
-    for (int i = 0; i < n; ++i) wide += w[i] = Wide(fText, name[i]); if (wide + n * pad > S(800)) pad = (S(800) - wide) / n; const int now = sh.movieType == 2 ? (v[0] && strcmp(v, "0") ? 1 : 0) : Choice(sh, in.type == f4opt::SLIDER, v); int x = right - wide - n * pad - (n - 1) * S(4);
-    for (int i = 0; i < n; ++i) { const RECT b = { x, r.top + S(8), x + w[i] + pad, r.bottom - S(8) }; Fill(b, i != now ? cSeg : live ? cGreen : cOff); Put(fText, i != now ? (live ? cText : cOff) : cDark, b, name[i], DT_CENTER); hits.push_back({ b, 2, at, i }); x = b.right + S(4); }
+        Put(fBold, live ? cText : cOff, { right - S(120), r.top, right, r.bottom }, v[0] ? v : "-", DT_RIGHT); const RECT track = Box(right - S(140 + 420), mid - S(5), S(420), S(10)); double x = sh.hi > sh.lo ? (atof(v) - sh.lo) / (sh.hi - sh.lo) : 0; x = x < 0 || !v[0] ? 0 : x > 1 ? 1 : x; const int k = track.left + (int)(x * (track.right - track.left));
+        Shape(track, (float)S(5), cPit, cSeg); if (k > track.left) Shape({ track.left, track.top, k, track.bottom }, (float)S(5), hot, fire, 1, true); if (live && at == row) Light((float)k, (float)mid, (float)S(38), cHot, 0.55f); Shape(Box(k - S(14), mid - S(14), S(28), S(28)), (float)S(14), live ? RGB(255, 236, 204) : cOff, live ? cFire : cDead); Catch({ track.left - S(8), r.top, track.right + S(8), r.bottom }, 3, at, 0); return; }
+    if (sh.movieType == 2) {
+        const bool on = v[0] && strcmp(v, "0"); const RECT b = Box(right - S(92), mid - S(22), S(92), S(44)); if (on && live) Light((b.left + b.right) * 0.5f, (float)mid, (float)S(76), cHot, 0.35f); if (on) Shape(b, (float)S(22), fire, hot); else Shape(b, (float)S(22), cPit, cSeg); if (!on) Shape(b, (float)S(22), cEdge, cEdge, live ? 0.9f : 0.4f, false, (float)(S(2) > 1 ? S(2) : 1));
+        Shape(Box(on ? b.right - S(40) : b.left + S(4), mid - S(18), S(36), S(36)), (float)S(18), !live ? cOff : on ? RGB(255, 246, 228) : cDim, !live ? cOff : on ? RGB(255, 222, 170) : RGB(140, 118, 94)); Put(fText, live ? on ? cText : cDim : cOff, { b.left - S(120), r.top, b.left - S(18), r.bottom }, on ? "On" : "Off", DT_RIGHT); Catch({ b.left - S(80), r.top, r.right, r.bottom }, 2, at, on ? 0 : 1); return; }
+    char name[8][40]; int n = 0, wide = 0, w[8], pad = S(36); for (size_t len; n < 8; ++n) { const char* p = IngamePart(sh.names, n, &len); if (!p) break; strncpy_s(name[n], p, len < 39 ? len : 39); }
+    for (int i = 0; i < n; ++i) wide += w[i] = Wide(fText, name[i]); if (n && wide + n * pad > S(830)) pad = (S(830) - wide) / n; const int now = Choice(sh, in.type == f4opt::SLIDER, v); int x = right - wide - n * pad; const RECT all = { x - S(4), r.top + S(7), right + S(4), r.bottom - S(7) }; Shape(all, (float)S(12), cPit, cSeg);
+    for (int i = 0; i < n; ++i) { const RECT b = { x, r.top + S(11), x + w[i] + pad, r.bottom - S(11) }; if (i == now) Shape(b, (float)S(9), fire, hot); Put(fText, i != now ? (live ? cDim : cOff) : live ? cDark : cText, b, name[i], DT_CENTER); Catch({ b.left, r.top, b.right, r.bottom }, 2, at, i); x = b.right; }
 }
+static void Button(const RECT& r, const char* t, bool chosen, bool asks) { if (chosen) { Light((r.left + r.right) * 0.5f, (r.top + r.bottom) * 0.5f, (float)S(170), cHot, 0.35f); Shape(r, (float)S(12), cFire, cHot); } else { Shape(r, (float)S(12), cSeg, RGB(34, 23, 16)); Shape(r, (float)S(12), cEdge, cEdge, 0.9f, false, (float)(S(2) > 1 ? S(2) : 1)); } Put(fBold, chosen ? cDark : asks ? cNote : cText, r, t, DT_CENTER); }
+static const char* Trouble(const char* name);   // options_glue's side of it: why something that is on does nothing, or null
 static void Draw()
 {
-    hits.clear(); const std::vector<Line>& page = lines[tab]; const int n = (int)page.size(); const RECT all = { 0, 0, W, H }; Fill(all, cBack); Frame_(all, cEdge, S(3) > 1 ? S(3) : 1);
-    Put(fTitle, cText, Box(S(48), S(22), S(1000), S(70)), "Afterglow options"); Put(fText, cDim, Box(W - S(748), S(22), S(700), S(70)), world ? "The world stands still" : "", DT_RIGHT);
-    int x = S(48); for (int i = 0; i < kTabCount; ++i) { const int w = Wide(fTab, kTabs[i]) + S(44); const RECT b = Box(x, S(106), w, S(64)); Fill(b, i == tab ? cGreen : cSeg); Put(fTab, i == tab ? cDark : cText, b, kTabs[i], DT_CENTER); hits.push_back({ b, 0, i, 0 }); x += w + S(6); } Fill(Box(S(48), S(170), W - S(96), S(3)), cGreen);
-    int heads = 0; for (int i = 0; i < n; ++i) heads += !i || strcmp(page[i].head, page[i - 1].head); const int room = S(884); int rh = S(64), hh = S(58); if (n * rh + heads * hh > room) { rh = room * 64 / (n * 64 + heads * 58); hh = rh * 58 / 64; } int y = S(186);
+    const RECT all = { 0, 0, W, H }; GdiFlush(); if (ground.size() == (size_t)W * H) memcpy(px, ground.data(), ground.size() * 4); Clip(all); hits.clear(); const std::vector<Line>& page = lines[tab]; const int n = (int)page.size();
+    if (world) { const char* const t = "The world stands still"; const int w = Wide(fText, t); const RECT b = Box(W - S(40) - w - S(44), S(28), w + S(44), S(52)); Shape(b, (float)S(26), cPit, cPit, 0.62f); Put(fText, cText, b, t, DT_CENTER); }
+    // the pages, one under the other
+    for (int i = 0; i < kTabCount; ++i) { const RECT b = Box(S(16), S(kTop + 26 + i * 88), S(kNav - 32), S(78)); if (i == tab) { Light((float)b.left, (b.top + b.bottom) * 0.5f, (float)S(230), cHot, 0.35f); Shape(b, (float)S(12), RGB(112, 58, 20), RGB(58, 34, 20), 0.95f, true); Shape(Box(b.left, b.top + S(12), S(7), S(54)), (float)S(3), cFire, cHot); }
+        Put(fTab, i == tab ? cText : cDim, { b.left + S(30), b.top, b.right, b.bottom }, kTabs[i]); hits.push_back({ b, 0, i, 0 });
+        if (const char* const lead = kLead[i]) { char v[f4opt::VALUE]; Get(lead, v, sizeof v); const bool on = v[0] && strcmp(v, "0"); const float cx = (float)(b.right - S(26)), cy = (b.top + b.bottom) * 0.5f; if (on) Light(cx, cy, (float)S(26), cFire, 0.7f); Shape(Box((int)cx - S(8), (int)cy - S(8), S(16), S(16)), (float)S(8), on ? cFire : cPit, on ? cFire : cPit); if (!on) Shape(Box((int)cx - S(8), (int)cy - S(8), S(16), S(16)), (float)S(8), cOff, cOff, 1, false, (float)(S(2) > 1 ? S(2) : 1)); } }
+    // the rows
+    const int rh = S(66), hh = S(62), left = S(kNav + 24), right = W - S(24), room = S(kRowsEnd - kRowsTop); int tall = 0, at0 = 0, at1 = 0; for (int i = 0; i < n; ++i) { const bool head = !i || strcmp(page[i].head, page[i - 1].head); const int from = tall; if (head) tall += hh; if (i == row) { at0 = from; at1 = tall + rh; } tall += rh; }
+    scrollMost = tall > room ? tall - room : 0; if (follow && row < n) { if (at1 - scroll > room) scroll = at1 - room; if (at0 < scroll) scroll = at0; } if (scroll > scrollMost) scroll = scrollMost; if (scroll < 0) scroll = 0; follow = false; const RECT view = { left, S(kRowsTop), right, S(kRowsEnd) }; Clip(view); const int edge = scrollMost ? right - S(26) : right; int y = view.top - scroll;
     for (int i = 0; i < n; ++i) {
-        const Line& l = page[i]; if (!i || strcmp(l.head, page[i - 1].head)) { Put(fHead, cGreen, Box(S(48), y + S(8), S(1200), hh - S(8)), l.head); y += hh; }
-        F4RhiOptionInfo in = {}; in.size = sizeof in; f4opt::Info(l.option, &in); const bool live = Holds(l.needs, nullptr, 0), waits = Waits(l.option); const RECT r = { S(24), y, W - S(24), y + rh }; const char* label = IngameShapeOf(l.option, in).label;
-        if (i == row) { Fill(r, cSel); Fill({ r.left, r.top, r.left + S(6), r.bottom }, cGreen); } hits.push_back({ r, 1, i, 0 });
-        const int lx = S(48 + 40 * l.depth); Put(i == row ? fBold : fRow, live ? cText : cOff, { lx, r.top, W, r.bottom }, label);
-        if (in.cls == f4opt::RESTART) Put(fText, waits ? cAmber : cDim, { lx + Wide(i == row ? fBold : fRow, label) + S(18), r.top + S(3), W, r.bottom }, waits ? "after a restart" : "restart"); Control(l, i, r, live); y += rh;
+        const Line& l = page[i]; if (!i || strcmp(l.head, page[i - 1].head)) { if (y + hh > view.top && y < view.bottom) { Head(cFire, Box(left + S(20), y + S(12), S(900), hh - S(12)), l.head); Shape(Box(left + S(20), y + hh - S(3), edge - left - S(20), S(2)), 0, cEdge, RGB(34, 23, 16), 0.9f, true); } y += hh; }
+        if (y + rh <= view.top || y >= view.bottom) { y += rh; continue; }
+        F4RhiOptionInfo in = {}; in.size = sizeof in; f4opt::Info(l.option, &in); const bool live = Holds(l.needs, nullptr, 0), waits = Waits(l.option); const RECT r = { left, y, edge, y + rh }; const char* label = IngameShapeOf(l.option, in).label;
+        if (i == row) { Shape({ r.left, r.top + S(2), r.right, r.bottom - S(2) }, (float)S(12), RGB(96, 54, 24), RGB(48, 31, 21), 0.85f, true); Shape(Box(r.left, r.top + S(14), S(6), rh - S(28)), (float)S(3), cFire, cHot); } Catch(r, 1, i, 0);
+        const int lx = left + S(24 + 34 * l.depth); HFONT const f = i == row ? fBold : fRow; Put(f, live ? cText : cOff, { lx, r.top, edge, r.bottom }, label);
+        if (in.cls == f4opt::RESTART) Put(fHead, waits ? cNote : cOff, { lx + Wide(f, label) + S(16), r.top + S(4), edge, r.bottom }, waits ? "after a restart" : "restart"); Control(l, i, r, live); y += rh;
     }
+    if (scrollMost) { const RECT bar = { right - S(10), view.top + S(6), right, view.bottom - S(6) }; const int h = bar.bottom - bar.top, k = (std::max)(S(60), (int)((INT64)h * room / tall)), t = bar.top + (int)((INT64)(h - k) * scroll / scrollMost); Shape(bar, (float)S(5), cPit, cPit); Shape({ bar.left, t, bar.right, t + k }, (float)S(5), cFire, cHot); Catch({ bar.left - S(12), bar.top, bar.right, bar.bottom }, 6, 0, k); }
+    Clip(all);
     // what the chosen row does
-    const RECT box = Box(S(24), S(1086), W - S(48), S(436)); Fill(box, cBox); const int bx = S(48), bw = W - S(96);
+    const RECT box = Box(left, S(kRowsEnd + 18), right - left, S(kFoot - kRowsEnd - 36)); Shape(box, (float)S(16), RGB(22, 15, 11), RGB(28, 19, 14), 0.94f); Shape(box, (float)S(16), cEdge, cEdge, 0.6f, false, (float)(S(2) > 1 ? S(2) : 1)); const int bx = box.left + S(26), bw = box.right - box.left - S(52);
     if (row < n) {
-        const Line& l = page[row]; F4RhiOptionInfo in = {}; in.size = sizeof in; f4opt::Info(l.option, &in); char t[256], d[48], miss[160] = ""; NameOf(l.option, in.builtin, d, sizeof d); Put(fBold, cText, Box(bx, box.top + S(14), bw, S(48)), IngameShapeOf(l.option, in).label); sprintf_s(t, "Default: %s", in.builtin[0] ? d : "the game's own"); Put(fText, cDim, Box(bx, box.top + S(14), bw, S(48)), t, DT_RIGHT);
-        Put(fText, cText, Box(bx, box.top + S(68), bw, S(160)), in.description, DT_WORDBREAK); sprintf_s(t, "Cost: %s", l.cost); Put(fText, cDim, Box(bx, box.top + S(236), bw, S(80)), t, DT_WORDBREAK);
+        const Line& l = page[row]; F4RhiOptionInfo in = {}; in.size = sizeof in; f4opt::Info(l.option, &in); char t[256], d[48], miss[160] = ""; NameOf(l.option, in.builtin, d, sizeof d); Put(fBold, cFire, Box(bx, box.top + S(14), bw, S(46)), IngameShapeOf(l.option, in).label); sprintf_s(t, "Default: %s", in.builtin[0] ? d : "the game's own"); Put(fText, cDim, Box(bx, box.top + S(14), bw, S(46)), t, DT_RIGHT);
+        Put(fText, cText, Box(bx, box.top + S(66), bw, S(148)), in.description, DT_WORDBREAK); sprintf_s(t, "Cost: %s", l.cost); Put(fText, cDim, Box(bx, box.top + S(218), bw, S(76)), t, DT_WORDBREAK);
         char metal[8]; Get("F4RHI_METAL", metal, sizeof metal); char value[f4opt::VALUE]; Value(l.option, value, sizeof value); if (!strcmp(in.name, "F4RHI_RTREFLECT") && !_stricmp(value, "metal") && strcmp(metal, "1")) strcpy_s(miss, "The choice Metal needs \"Metal surfaces\", which is off.");
-        const bool live = Holds(l.needs, miss[0] ? nullptr : miss, sizeof miss); const char* note = !live || miss[0] ? miss : Waits(l.option) ? "Changed. It takes effect when the game is started again." : in.envSet ? "The start file of the game sets this too, and wins at the next start." : in.cls == f4opt::RESTART ? "Takes effect when the game is started again." : "Takes effect at once."; Put(fText, live && !miss[0] && !Waits(l.option) ? cDim : cAmber, Box(bx, box.top + S(324), bw, S(40)), note);
+        const bool live = Holds(l.needs, miss[0] ? nullptr : miss, sizeof miss); const char* const trouble = live && value[0] && strcmp(value, "0") ? Trouble(in.name) : nullptr; const char* note = !live || miss[0] ? miss : trouble ? trouble : Waits(l.option) ? "Changed. It takes effect when the game is started again." : in.envSet ? "The start file of the game sets this too, and wins at the next start." : in.cls == f4opt::RESTART ? "Takes effect when the game is started again." : "Takes effect at once."; Put(fText, live && !miss[0] && !trouble && !Waits(l.option) ? cDim : cNote, Box(bx, box.bottom - S(52), bw, S(40)), note);
     } else Put(fText, cText, Box(bx, box.top + S(20), bw, S(200)), row == n ? (tab == kTabCount - 1 ? "Puts every row of this page back to its default, except the fields of view." : "Puts every row of this page back to its default.") : world ? "Back to the game. Everything is saved." : "Back to the menu. Everything is saved.", DT_WORDBREAK);
-    if (row < n) Put(fHead, cDim, Box(bx, box.bottom - S(54), bw, S(40)), "Costs: RTX 5090 at 4K (7 to 8 ms a frame), unless it says otherwise.");
-    // the bottom line
-    char t[96]; const int w = Waiting(); if (w) sprintf_s(t, w == 1 ? "1 change waits for a restart" : "%d changes wait for a restart", w); else strcpy_s(t, "Changes are saved as you make them"); Put(fRow, w ? cAmber : cDim, Box(S(48), S(1540), S(800), S(64)), t);
-    const char* const reset = resetAsked == tab ? "Once more to reset" : "Reset this page"; const int cw = Wide(fBold, "Close") + S(64), rw = Wide(fBold, "Once more to reset") + S(64); const RECT c = Box(W - S(40) - cw, S(1540), cw, S(64)), rs = Box(c.left - S(16) - rw, S(1540), rw, S(64));
-    Fill(rs, row == n ? cSel : cSeg); if (row == n) Frame_(rs, cGreen, S(3)); Put(fBold, resetAsked == tab ? cAmber : cText, rs, reset, DT_CENTER); hits.push_back({ rs, 4, n, 0 }); Fill(c, row == n + 1 ? cSel : cSeg); if (row == n + 1) Frame_(c, cGreen, S(3)); Put(fBold, cText, c, "Close", DT_CENTER); hits.push_back({ c, 5, n + 1, 0 });
-    Put(fHead, cDim, Box(S(48), S(1622), W - S(96), S(48)), byPad ? "Stick: choose, change     A: next value     LB, RB: page     X: reset     B: close" : "Mouse, arrows: choose, change     Enter: next value     Tab: page     Esc: close"); GdiFlush();
+    // the bottom line, and under the pages what waits
+    char t[96]; const int w = Waiting(); if (w) sprintf_s(t, w == 1 ? "1 change waits for a restart" : "%d changes wait for a restart", w); else strcpy_s(t, "Changes are saved as you make them"); const RECT side = Box(S(32), S(kFoot - 130), S(kNav - 56), S(110)); Put(fText, w ? cNote : cDim, side, t, DT_WORDBREAK);
+    const char* const reset = resetAsked == tab ? "Once more to reset" : "Reset this page"; const int cw = Wide(fBold, "Close") + S(80), rw = Wide(fBold, "Once more to reset") + S(64); const RECT c = Box(right - cw, S(kFoot + 16), cw, S(74)), rs = Box(c.left - S(18) - rw, S(kFoot + 16), rw, S(74));
+    Button(rs, reset, row == n, resetAsked == tab); hits.push_back({ rs, 4, n, 0 }); Button(c, "Close", row == n + 1, false); hits.push_back({ c, 5, n + 1, 0 });
+    Put(fHead, cOff, Box(left, S(kFoot + 10), S(820), S(40)), "Costs: RTX 5090 at 4K, unless noted."); Put(fHead, cOff, Box(left, S(kFoot + 48), S(820), S(40)), byPad ? "Stick: choose, change   LB, RB: page   B: close" : "Arrows: choose, change   Tab: page   Esc: close"); GdiFlush();
 }
 
 // ---- doing it ----
@@ -321,7 +427,7 @@ static void Reset()
     for (const Line& l : lines[tab]) { F4RhiOptionInfo in = {}; in.size = sizeof in; char v[f4opt::VALUE]; if (!f4opt::Info(l.option, &in) || !in.builtin[0] || !f4opt::Get(l.option, v, sizeof v) || !_stricmp(v, in.builtin) || (in.type == f4opt::SLIDER && atof(v) == atof(in.builtin))) continue; f4opt::Apply() = OptionApply; if (f4opt::Set(l.option, in.builtin, false)) ++n; }
     if (n) g_optionsSaveAt.store(GetTickCount64() + 1000, std::memory_order_relaxed); Log("options window: page \"%s\" reset: %d options changed", kTabs[tab], n);
 }
-static void Page(int to) { tab = (to + kTabCount) % kTabCount; row = 0; resetAsked = -1; dirty = true; drag = false; hits.clear(); }   // (what was under the mouse is not there any more)
+static void Page(int to) { tab = (to + kTabCount) % kTabCount; row = 0; scroll = 0; follow = true; resetAsked = -1; dirty = true; drag = false; hits.clear(); }   // (what was under the mouse is not there any more)
 enum { aNone, aUp, aDown, aLeft, aRight, aPress, aBack, aPrev, aNext, aReset };
 static int Meaning(int device, int code)
 {
@@ -331,7 +437,7 @@ static int Meaning(int device, int code)
 }
 static void Do(int a, int device, int code)
 {
-    const int n = (int)lines[tab].size(); if (a != aReset && !(a == aPress && row == n) && resetAsked >= 0) { resetAsked = -1; dirty = true; }
+    follow = true; const int n = (int)lines[tab].size(); if (a != aReset && !(a == aPress && row == n) && resetAsked >= 0) { resetAsked = -1; dirty = true; }
     switch (a) {
     case aUp: if (row > 0) row = row > n ? n - 1 : row - 1; dirty = true; break;
     case aDown: if (row < n) ++row; dirty = true; break;
@@ -343,18 +449,18 @@ static void Do(int a, int device, int code)
     }
 }
 static const Hit* Under(int x, int y) { const Hit* found = nullptr; for (const Hit& h : hits) if (x >= h.r.left && x < h.r.right && y >= h.r.top && y < h.r.bottom) found = &h; return found; }   // (the last is the one on top)
-static void Slide(const Hit& h) { const double x = (double)(mx - h.r.left) / (h.r.right - h.r.left); Change(lines[tab][h.at], x < 0 ? 0 : x > 1 ? 1 : x); }
+static void Slide(const Hit& h) { if (h.kind == 6) { const int span = h.r.bottom - h.r.top - h.choice; const double t = span > 0 ? (my - h.r.top - h.choice * 0.5) / span : 0; scroll = (int)((t < 0 ? 0 : t > 1 ? 1 : t) * scrollMost); dirty = true; return; } const double x = (double)(mx - h.r.left) / (h.r.right - h.r.left); Change(lines[tab][h.at], x < 0 ? 0 : x > 1 ? 1 : x); }
 static void Act(const std::vector<In>& list, double now)
 {
     static int repDevice = -1, repCode = 0, stick = 0; static double repAt = 0; if (!open) return;
     for (const In& i : list) {
         if (!open) return; if (i.kind <= 2 && i.device == 2 && !byPad) { byPad = true; dirty = true; } if ((i.kind == 0 && i.device == 0) || i.kind == 3) if (byPad) { byPad = false; dirty = true; }
-        if (i.kind == 3) { if (!arrow && !mx && !my) { mx = W * 0.5f; my = H * 0.4f; } arrow = true; mx += i.x; my += i.y; mx = mx < 0 ? 0 : mx > W - 2 ? (float)(W - 2) : mx; my = my < 0 ? 0 : my > H - 2 ? (float)(H - 2) : my; if (drag) { Slide(dragged); continue; } if (const Hit* h = Under((int)mx, (int)my)) if (h->kind && h->at != row) { row = h->at; dirty = true; } continue; }
-        if (i.kind == 4) { const Hit* h = Under((int)mx, (int)my); if (arrow && h && h->kind == 3) Step(i.x > 0 ? 1 : -1, false); continue; }
+        if (i.kind == 3) { if (!arrow && !mx && !my) { mx = W * 0.5f; my = H * 0.4f; } arrow = true; mx += i.x; my += i.y; mx = mx < 0 ? 0 : mx > W - 2 ? (float)(W - 2) : mx; my = my < 0 ? 0 : my > H - 2 ? (float)(H - 2) : my; if (drag) { Slide(dragged); continue; } if (const Hit* h = Under((int)mx, (int)my)) if (h->kind && h->kind != 6 && h->at != row) { row = h->at; dirty = true; } continue; }
+        if (i.kind == 4) { if (scrollMost) { scroll -= (int)(i.x * S(132)); scroll = scroll < 0 ? 0 : scroll > scrollMost ? scrollMost : scroll; dirty = true; continue; } const Hit* h = Under((int)mx, (int)my); if (arrow && h && h->kind == 3) Step(i.x > 0 ? 1 : -1, false); continue; }
         if (i.kind == 5) { const int a = i.code == 1 ? aUp : i.code == 2 ? aRight : i.code == 3 ? aDown : i.code == 4 ? aLeft : aNone; if (i.code != stick) { stick = i.code; repAt = now + 400; if (a) { if (!byPad) byPad = dirty = true; arrow = false; Do(a, 2, 0); } } else if (a && now >= repAt) { repAt = now + 80; Do(a, 2, 0); } continue; }
         if (i.device == 1) {
             if (i.code == 0 && i.kind == 2) drag = false; if (i.code != 0 || i.kind != 0) continue; const Hit* h = Under((int)mx, (int)my); if (!arrow || !h) continue; const Hit at = *h; if (at.kind != 4 && resetAsked >= 0) { resetAsked = -1; dirty = true; }
-            if (at.kind == 0) { if (at.at != tab) Page(at.at); } else if (at.kind == 2) Change(lines[tab][at.at], at.choice); else if (at.kind == 3) { drag = true; dragged = at; Slide(at); } else if (at.kind == 4) Reset(); else if (at.kind == 5) Shut(1, 0); continue; }
+            if (at.kind == 0) { if (at.at != tab) Page(at.at); } else if (at.kind == 2) Change(lines[tab][at.at], at.choice); else if (at.kind == 3 || at.kind == 6) { drag = true; dragged = at; Slide(at); } else if (at.kind == 4) Reset(); else if (at.kind == 5) Shut(1, 0); continue; }
         const int a = Meaning(i.device, i.code); if (!a) continue;
         if (i.kind == 0) { repDevice = i.device; repCode = i.code; repAt = now + 400; arrow = false; Do(a, i.device, i.code); } else if (i.kind == 1 && a <= aRight && repDevice == i.device && repCode == i.code && now >= repAt) { repAt = now + 80; Do(a, i.device, i.code); }
     }
@@ -389,7 +495,7 @@ static void Give(const game::RendererData* rd)
     }
     cx->CopySubresourceRegion(bb.Get(), 0, (UINT)X, (UINT)Y, 0, tex.Get(), 0, nullptr);
     if (!arrow) return; static UINT mark[kTipW * kTipH]; static UINT64 wide[kTipW * kTipH]; const int ax = (int)mx, ay = (int)my, w = ax + kTipW > W ? W - ax : (int)kTipW, h = ay + kTipH > H ? H - ay : (int)kTipH; if (w < 1 || h < 1) return;
-    for (int y = 0; y < kTipH; ++y) for (int x = 0; x < kTipW; ++x) { bool edge; const bool in = InArrow(x, y, &edge); mark[y * kTipW + x] = in ? (edge ? 0x000000u : 0xf0f5f0) : x < w && y < h ? px[(size_t)(ay + y) * W + ax + x] & 0xffffffu : 0u; }
+    for (int y = 0; y < kTipH; ++y) for (int x = 0; x < kTipW; ++x) { bool edge; const bool in = InArrow(x, y, &edge); mark[y * kTipW + x] = in ? (edge ? 0x1a0c04u : 0xffd9a0) : x < w && y < h ? px[(size_t)(ay + y) * W + ax + x] & 0xffffffu : 0u; }
     Convert(kind, mark, kTipW * kTipH, wide); cx->UpdateSubresource(tip.Get(), 0, nullptr, wide, kTipW * bytes, 0); const D3D11_BOX part = { 0, 0, 0, (UINT)w, (UINT)h, 1 }; cx->CopySubresourceRegion(bb.Get(), 0, (UINT)(X + ax), (UINT)(Y + ay), 0, tip.Get(), 0, &part);
 }
 static int Key()   // F4RHI_OPTIONS_KEY, read again twice a second
@@ -418,12 +524,19 @@ static void Frame(const game::RendererData* rd)   // every frame of the main thr
 static bool Console(const char* c)
 {
     int a = 0, b = 0; float x = 0, y = 0; char file[260] = ""; if (!strcmp(c, "open")) return Open(false); if (!strcmp(c, "shut")) { if (open) Shut(-1, 0); return true; } if (!open) return false;
-    if (sscanf_s(c, "page %d", &a) == 1 && a >= 0 && a < kTabCount) { Page(a); return true; } if (sscanf_s(c, "row %d", &a) == 1 && a >= 0 && a <= (int)lines[tab].size() + 1) { row = a; dirty = true; return true; }
+    if (sscanf_s(c, "page %d", &a) == 1 && a >= 0 && a < kTabCount) { Page(a); return true; } if (sscanf_s(c, "row %d", &a) == 1 && a >= 0 && a <= (int)lines[tab].size() + 1) { row = a; follow = true; dirty = true; return true; }
     if (sscanf_s(c, "press %d %x", &a, &b) == 2) { Act({ { 0, a, b, 0, 0 }, { 2, a, b, 0, 0 } }, NowMs()); return true; }
     if (sscanf_s(c, "mouse %f %f", &x, &y) == 2) { if (!px) return false; if (dirty) { Draw(); shown_.clear(); } arrow = true; mx = x * s; my = y * s; Act({ { 3, 1, 0, 0, 0 }, { 0, 1, 0, 0, 0 }, { 2, 1, 0, 0, 0 } }, NowMs()); return true; }
     a = 3840; b = 2160; if (sscanf_s(c, "picture %259s %d %d", file, (unsigned)sizeof file, &a, &b) >= 1) {
         if (!Fit(a, b)) return false; Draw(); BITMAPINFOHEADER h = { sizeof h, W, -H, 1, 32 }; BITMAPFILEHEADER fh = {}; fh.bfType = 0x4d42; fh.bfOffBits = sizeof fh + sizeof h; fh.bfSize = fh.bfOffBits + (DWORD)(W * H * 4); FILE* f = nullptr; if (fopen_s(&f, file, "wb") || !f) return false; fwrite(&fh, sizeof fh, 1, f); fwrite(&h, sizeof h, 1, f); fwrite(px, 4, (size_t)W * H, f); fclose(f); shown_.clear(); dirty = true; return true; }
     return false;
+}
+static const char* Trouble(const char* name)
+{
+    if (!strcmp(name, "F4RHI_PATHTRACE") && pathTune.failed) return "The path tracer could not start; Afterglow.log says why.";
+    if (strcmp(name, "F4RHI_MOCHI")) return nullptr;
+    if (const char* const t = agmochi::told.load()) return t;
+    return agmochi::askedAt.load() + 600 < g_presentIndex ? "Waiting: it runs with FSR only, and in the game world." : nullptr;
 }
 }   // namespace optwin
 extern "C" __declspec(dllexport) int __cdecl F4RHI_OptionsWindowTest(const char* words) { return words && optwin::Ready() && !optwin::handOut && optwin::Console(words) ? 1 : 0; }   // without the game only

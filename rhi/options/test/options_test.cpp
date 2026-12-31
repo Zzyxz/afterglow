@@ -13,7 +13,7 @@ int main(int argc, char** argv)
 {
     const int phase = argc > 1 ? atoi(argv[1]) : 1;
     f4opt::Table& t = f4opt::T(); const int dlss = f4opt::IndexOf("F4RHI_DLSS"), rays = f4opt::IndexOf("F4RHI_GODRAYS_SCALE"), gi = f4opt::IndexOf("F4RHI_GI"), body = f4opt::IndexOf("F4RHI_PLAYERSHADOW");
-    CHECK(t.count == 86 && t.count <= f4opt::Table::MAX); { F4RhiOptionInfo b = {}; b.size = sizeof b; const int i = f4opt::IndexOf("F4RHI_GI_INDOORS"); CHECK(i >= 0 && f4opt::Info(i, &b) && b.cls == f4opt::LIVE && b.type == f4opt::CHOICE && !strcmp(b.choices, "0|1|2")); CHECK(f4opt::Set(i, "3") == 0); } CHECK(dlss >= 0 && rays >= 0 && gi >= 0 && body >= 0); CHECK(f4opt::IndexOf("F4RHI_NOPE") < 0); CHECK(f4opt::IndexOf("X") < 0);
+    printf("count %d ok\n", t.count); CHECK(t.count == 135 && t.count <= f4opt::Table::MAX); { F4RhiOptionInfo b = {}; b.size = sizeof b; const int i = f4opt::IndexOf("F4RHI_GI_INDOORS"); CHECK(i >= 0 && f4opt::Info(i, &b) && b.cls == f4opt::LIVE && b.type == f4opt::CHOICE && !strcmp(b.choices, "0|1|2")); CHECK(f4opt::Set(i, "3") == 0); } CHECK(dlss >= 0 && rays >= 0 && gi >= 0 && body >= 0); CHECK(f4opt::IndexOf("F4RHI_NOPE") < 0); CHECK(f4opt::IndexOf("X") < 0);
     char v[64]; int src = -1;
     if (phase == 1) {   // no file, F4RHI_GI=1 and F4RHI_TESTONLY=7 in the environment: exactly the environment
         CHECK(!t.fileRead);
@@ -21,7 +21,7 @@ int main(int argc, char** argv)
         CHECK(f4opt::Env("F4RHI_GI", nullptr, 0) == 2);   // the size needed, as GetEnvironmentVariableA answers
         CHECK(f4opt::Get(dlss, v, sizeof v, &src) && !strcmp(v, "0") && src == f4opt::SRC_DEFAULT);
         CHECK(f4opt::Get(gi, v, sizeof v, &src) && !strcmp(v, "1") && src == f4opt::SRC_ENV);
-        CHECK(f4opt::Set(dlss, "nonsense") == 0); CHECK(f4opt::Set(rays, "101") == 0); CHECK(f4opt::Set(body, "2") == 0); CHECK(f4opt::Set(99, "1") == 0);
+        CHECK(f4opt::Set(dlss, "nonsense") == 0); CHECK(f4opt::Set(rays, "101") == 0); CHECK(f4opt::Set(body, "2") == 0); CHECK(f4opt::Set(170, "1") == 0);
         CHECK(GetFileAttributesA(t.path) == INVALID_FILE_ATTRIBUTES);   // nothing refused creates the file
         CHECK(f4opt::Set(dlss, "Balanced") == 2);   // restart class: saved, not in effect
         CHECK(Is("F4RHI_DLSS", nullptr)); CHECK(f4opt::Get(dlss, v, sizeof v, &src) && !strcmp(v, "balanced") && src == f4opt::SRC_SESSION);

@@ -12,6 +12,8 @@ static bool OptionApply(int, const char* name, const char* value)
     if (!strcmp(n, "LIGHTFILL_SCALE")) { if (lcls.wanted >= 0) lcls.fillScale = f; return true; }
     if (!strcmp(n, "LIGHTSHADOWS_SHADE")) { if (lcls.wanted < 0) return true; if (lcls.wanted == 0 || !(f > 0) || !(lcls.shade > 0)) return false; lcls.shade = f; return true; }   // (0 and "classification off" are start-up decisions, f4rhi.cpp LightClassWanted)
     if (!strcmp(n, "CASTER_RANGE")) { if (cf.read) { if (cf.skinRange == cf.range) cf.skinRange = f; cf.range = f; } return true; }
+    if (!strcmp(n, "PATHTRACE") || !strncmp(n, "PT_", 3)) return true;   // read again a few frames later by PathRead
+    if (!strcmp(n, "MOCHI") || !strncmp(n, "MOCHI_", 6)) return true;   // read per FSR frame by agmochi::Record
     if (!strcmp(n, "FG")) return FgSwitch(value);
     if (!strcmp(n, "LOWLATENCY")) return LowLatencySwitch(value);
     if (!strcmp(n, "PLAYERSHADOW")) { g_playerShadowAsk.store(-1, std::memory_order_relaxed); return true; }
@@ -22,7 +24,7 @@ static bool OptionApply(int, const char* name, const char* value)
     if (!strcmp(n, "LOADSCALE")) { g_loadScale.asked = -1; return true; }       // (a bracket already open closes on its own state: stage 2 looks at `saved`)
     if (!strcmp(n, "PIPBOYSCALE")) { g_menuScale.pipAsked = -1; return true; }
     if (!strcmp(n, "POSTSCALE")) { g_menuScale.postAsked = -1; return true; }
-    for (const char* k : { "HDR_PAPERWHITE", "HDR_PEAK", "HDR_COLOUR", "LAMPAIR", "WETGROUND", "RAINBOW", "LOWSUN", "CLOUDS", "CLOUDSHADOWS", "SMOKE", "OPTIONS_KEY", "CHARLIGHT", "SKIN", "HAIR", "FIRE", "FIRE_LIGHT", "FOAM", "WATER_COLOUR", "MIRROR_MOTION", "GI_SHADE", "GI_SKY", "GLASS_LIGHT", "WAVES", "FOG_BRIGHT", "FOG_FAR", "FOG_STYLE", "AIR", "AIR_WARM", "GRASS_FAR", "CLASSIC", "CLASSIC_SELF", "CLASSIC_WASD", "CLASSIC_CLEANSTEP", "CLASSIC_SECTIONS", "CLASSIC_BOUNCES", "CLASSIC_PIPLIGHT", "FAR_COLOUR", "GI_COLOUR", "GI_SUNSCALE", "DLSS_RR_HUE", "COUNTER" }) if (!strcmp(n, k)) return true;   // (read again within half a second, through f4opt::Env)
+    for (const char* k : { "HDR_PAPERWHITE", "HDR_PEAK", "HDR_COLOUR", "LAMPAIR", "WETGROUND", "RAINBOW", "LOWSUN", "CLOUDS", "CLOUDSHADOWS", "SMOKE", "OPTIONS_KEY", "CHARLIGHT", "SKIN", "HAIR", "FIRE", "FIRE_LIGHT", "FOAM", "WATER_COLOUR", "MIRROR_MOTION", "GI_SHADE", "GI_SKY", "GLASS_LIGHT", "WAVES", "FOG_BRIGHT", "FOG_FAR", "FOG_STYLE", "AIR", "AIR_WARM", "GRASS_FAR", "FARLAND", "CLASSIC", "CLASSIC_SELF", "CLASSIC_WASD", "CLASSIC_CLEANSTEP", "CLASSIC_SECTIONS", "CLASSIC_BOUNCES", "CLASSIC_PIPLIGHT", "FAR_COLOUR", "GI_COLOUR", "GI_SUNSCALE", "DLSS_RR_HUE", "COUNTER" }) if (!strcmp(n, k)) return true;   // (read again within half a second, through f4opt::Env)
     if (!strncmp(n, "FOV_", 4)) { fovopt::again = true; return true; }
     if (!strcmp(n, "FLARESCALE")) { g_flareAsked = -1; return true; }
     if (!strcmp(n, "DLSS_HDR")) return true;   // (DlssHdrPresent reads it again within a quarter of a second)

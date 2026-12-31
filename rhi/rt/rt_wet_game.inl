@@ -9,6 +9,7 @@ static struct WetGround {
     ComPtr<ID3D11Texture2D> out11, alb11; ComPtr<ID3D12Resource> out12, alb12; ComPtr<ID3D11ShaderResourceView> outSrv; ComPtr<ID3D11PixelShader> add, fade, dark; ComPtr<ID3D11BlendState> plus, times, blue;
 } rfg;
 static bool WetRan() { return rfg.ranAt == g_presentIndex + 1; }
+static ID3D11ShaderResourceView* WetMirror() { return WetRan() ? rfg.outSrv.Get() : nullptr; }
 static ID3D12Resource* WetMotion() { return WetRan() && rfg.pass.settings.motion ? rfg.pass.Motion() : nullptr; }
 static rtp::Reflections& WetPass() { return rfg.pass; }
 static float WetFilmNow() { return rfg.film; } static float WetRainNow() { return rfg.rain; }
@@ -64,9 +65,22 @@ static bool WetRun12(const rtp::Frame& frame, bool reset)
     ID3D12Resource* from = rfg.pass.Result(); Transition(from, kRead, D3D12_RESOURCE_STATE_COPY_SOURCE); Transition(rfg.out12.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST); { D3D12_TEXTURE_COPY_LOCATION dst = {}, src = {}; dst.pResource = rfg.out12.Get(); src.pResource = from; const D3D12_BOX box = { 0, 0, 0, (std::min)((UINT)RenderW(), dv.width), (std::min)((UINT)RenderH(), dv.height), 1 }; g.list->CopyTextureRegion(&dst, 0, 0, 0, &src, &box); } Transition(rfg.out12.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON); Transition(from, D3D12_RESOURCE_STATE_COPY_SOURCE, kRead);
     rfg.ranAt = g_presentIndex + 1; if (++rfg.frames % 900 == 30) Log("wet ground: rain %.2f, soaked %.2f, puddles %.2f, hour %.2f; last picture %d", rfg.rain, rfg.film, rfg.pools, rfg.hour, (int)color); return true;
 }
+// The path tracer's view "Light alone" (F4RHI_PT_VIEW): every surface grey, so that only the light is left to see.
+static void PathGrey(const game::RendererData* rd, const UINT* rtIds)
+{
+    if (!PathOn() || !pathTune.view || rtIds[26] >= 101) return; ID3D11RenderTargetView* alb = rd->renderTargets[rtIds[26]].rtView; if (!alb) return;
+    static ComPtr<ID3D11PixelShader> ps; static ComPtr<ID3D11BlendState> rgb; static bool bad = false; if (bad) return;
+    if (!ps) {
+        static const char text[] = "float4 ps(float4 pos : SV_Position) : SV_Target { return float4(0.5, 0.5, 0.5, 1); }"; ComPtr<ID3DBlob> b, err; D3D11_BLEND_DESC d = {}; d.RenderTarget[0].RenderTargetWriteMask = 7;
+        if (FAILED(D3DCompile(text, sizeof text - 1, "grey", nullptr, nullptr, "ps", "ps_5_0", 0, 0, &b, &err)) || FAILED(g.device11->CreateBlendState(&d, &rgb)) || FAILED(g.device11->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &ps))) { bad = true; return; }
+    }
+    ID3D11DeviceContext* c = dv.deferred.Get(); D3D11_VIEWPORT v = { 0, 0, (float)RenderW(), (float)RenderH(), 0, 1 }; const float one[4] = { 1, 1, 1, 1 }; c->RSSetViewports(1, &v); c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); c->VSSetShader(dv.vs11.Get(), nullptr, 0);
+    c->OMSetRenderTargets(1, &alb, nullptr); c->OMSetBlendState(rgb.Get(), one, ~0u); c->PSSetShader(ps.Get(), nullptr, 0); c->Draw(3, 0);
+    ComPtr<ID3D11CommandList> cl; if (SUCCEEDED(c->FinishCommandList(FALSE, &cl))) g.context11->ExecuteCommandList(cl.Get(), TRUE);
+}
 static void WetCompose(const game::RendererData* rd, const UINT* rtIds, int secondTarget)
 {
-    if (!WetRan() || !rfg.outSrv || !secondTarget) return; auto view = [&](UINT i) { return rtIds[i] < 101 ? rd->renderTargets[rtIds[i]].rtView : (ID3D11RenderTargetView*)nullptr; }; ID3D11RenderTargetView* spec = view(34), *env = view(29), *alb = view(26); if (!spec) return;
+    PathGrey(rd, rtIds); if (!WetRan() || !rfg.outSrv || !secondTarget) return; auto view = [&](UINT i) { return rtIds[i] < 101 ? rd->renderTargets[rtIds[i]].rtView : (ID3D11RenderTargetView*)nullptr; }; ID3D11RenderTargetView* spec = view(34), *env = view(29), *alb = view(26); if (!spec) return;
     ID3D11DeviceContext* c = dv.deferred.Get(); D3D11_VIEWPORT v = { 0, 0, (float)RenderW(), (float)RenderH(), 0, 1 }; ID3D11ShaderResourceView* sr = rfg.outSrv.Get(); const float one[4] = { 1, 1, 1, 1 }; c->RSSetViewports(1, &v); c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); c->VSSetShader(dv.vs11.Get(), nullptr, 0); c->PSSetShaderResources(0, 1, &sr);
     auto draw = [&](ID3D11RenderTargetView* to, ID3D11BlendState* how, ID3D11PixelShader* ps) { if (!to) return; c->OMSetRenderTargets(1, &to, nullptr); c->OMSetBlendState(how, one, ~0u); c->PSSetShader(ps, nullptr, 0); c->Draw(3, 0); }; draw(spec, rfg.plus.Get(), rfg.add.Get()); draw(env, rfg.blue.Get(), rfg.fade.Get()); draw(alb, rfg.times.Get(), rfg.dark.Get());
     ComPtr<ID3D11CommandList> cl; if (SUCCEEDED(c->FinishCommandList(FALSE, &cl))) g.context11->ExecuteCommandList(cl.Get(), TRUE);

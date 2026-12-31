@@ -17,7 +17,7 @@ int main()
     auto get = reinterpret_cast<int (__cdecl*)(int, char*, int)>(GetProcAddress(dll, "F4RHI_OptionGet"));
     auto set = reinterpret_cast<int (__cdecl*)(int, const char*)>(GetProcAddress(dll, "F4RHI_OptionSet"));
     if (!count || !find || !info || !get || !set) { printf("FAIL: an F4RHI_Option export is missing\n"); return 1; }
-    const int n = count(); CHECK(n == 86); char v[64];
+    const int n = count(); CHECK(n == 135); char v[64];
     for (int i = 0; i < n; ++i) {
         F4RhiOptionInfo in = {}; in.size = sizeof in; CHECK(info(i, &in) == 1); CHECK(get(i, v, sizeof v) >= 0); CHECK(find(in.name) == i);
         printf("%2d %-26s %-7s %-8s %-12s %s\n", i, in.name, in.type == 0 ? "toggle" : in.type == 1 ? "choice" : "slider", in.cls == 0 ? "live" : "restart", v[0] ? v : "(unset)", in.label);
@@ -39,14 +39,14 @@ int main()
     CHECK(rowOf && change);
     if (rowOf && change) {
         int rows = 0; Row r = {}; r.size = sizeof r;
-        for (; rows < 96 && rowOf(rows, &r); ++rows) {
+        for (; rows < 176 && rowOf(rows, &r); ++rows) {
             printf("row %2d id %08x type %d value %.3f %s", rows, r.id, r.movieType, r.value, r.text); for (int c = 0; c < r.choiceCount; ++c) printf(" [%s]", r.choices[c]); printf("\n");
             CHECK(r.id >= 0xFF400000u && r.id < 0xFF400100u); CHECK(r.movieType >= 0 && r.movieType <= 2); CHECK((r.movieType == 1) == (r.choiceCount > 0)); CHECK(r.value >= 0 && (r.movieType == 1 || r.value <= 1));
         }
-        CHECK(rows == 66);   // the 26 live options that menus offer and 14 restart ones
+        printf("%d rows, %d options\n", rows, n); CHECK(rows == 116);   // the 26 live options that menus offer and 14 restart ones
         {   // the order (options.h MenuOrder): every offered live option once, the list followed exactly, an option below the one it needs
-            int places = 0; f4opt::MenuPlace k[96] = {}; { int all = 0; const f4opt::MenuPlace* o = f4opt::MenuOrder(&all); for (int i = 0; i < all; ++i) { const int at = find(o[i].name); F4RhiOptionInfo oi = {}; oi.size = sizeof oi; if (at >= 0 && info(at, &oi) && (!oi.offered || oi.offered[0]) && places < 96) k[places++] = o[i]; } }   // (rows a build leaves out, HDR in the plugin, are not looked for)
-            int at[96], live = 0, liveRows = 0; CHECK(places == rows);
+            int places = 0; f4opt::MenuPlace k[176] = {}; { int all = 0; const f4opt::MenuPlace* o = f4opt::MenuOrder(&all); for (int i = 0; i < all; ++i) { const int at = find(o[i].name); F4RhiOptionInfo oi = {}; oi.size = sizeof oi; if (at >= 0 && info(at, &oi) && (!oi.offered || oi.offered[0]) && places < 176) k[places++] = o[i]; } }   // (rows a build leaves out, HDR in the plugin, are not looked for)
+            int at[176], live = 0, liveRows = 0; for (int i = places; i < rows; ++i) { rowOf(i, &r); printf("FAIL: row %d is not in the order: %s\n", i, r.text); } printf("%d places, %d rows\n", places, rows); CHECK(places == rows);
             for (int i = 0; i < rows; ++i) { r.size = sizeof r; rowOf(i, &r); at[i] = (int)(r.id - 0xFF400000u); for (int j = 0; j < i; ++j) CHECK(at[j] != at[i]); F4RhiOptionInfo oi = {}; oi.size = sizeof oi; CHECK(info(at[i], &oi)); liveRows += oi.cls == 0; if (i < places && strcmp(k[i].name, oi.name)) { printf("FAIL: row %d is %s, the order says %s\n", i, oi.name, k[i].name); ++g_fail; } }
             for (int i = 0; i < n; ++i) { F4RhiOptionInfo oi = {}; oi.size = sizeof oi; info(i, &oi); live += oi.cls == 0 && strcmp(oi.group, "Gameplay") && (!oi.offered || oi.offered[0]); } CHECK(live == liveRows);
             auto rowNamed = [&](const char* name) { for (int i = 0; i < places; ++i) if (!strcmp(k[i].name, name)) return i; return -1; };
@@ -55,7 +55,7 @@ int main()
                 for (int j = p + 1; j < i; ++j) { bool within = false; for (int q = j; q >= 0 && k[q].under[0]; q = rowNamed(k[q].under)) if (!strcmp(k[q].under, k[i].under)) { within = true; break; } if (!within) { printf("FAIL: %s stands between %s and %s\n", k[j].name, k[i].under, k[i].name); ++g_fail; } } }
         }
         {   // no row writes over another: what each row handed out is still there when all have been asked for
-            static Row all[96]; static char texts[96][96], names[96][8][40];
+            static Row all[176]; static char texts[176][96], names[176][8][40];
             for (int i = 0; i < rows; ++i) { all[i].size = sizeof(Row); rowOf(i, &all[i]); strcpy_s(texts[i], all[i].text); for (int c = 0; c < all[i].choiceCount; ++c) strcpy_s(names[i][c], all[i].choices[c]); }
             for (int i = 0; i < rows; ++i) { CHECK(!strcmp(texts[i], all[i].text)); for (int c = 0; c < all[i].choiceCount; ++c) CHECK(!strcmp(names[i][c], all[i].choices[c])); for (int j = 0; j < i; ++j) CHECK(all[i].text - all[j].text >= 96 || all[j].text - all[i].text >= 96); }
         }

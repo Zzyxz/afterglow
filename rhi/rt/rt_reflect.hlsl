@@ -238,8 +238,17 @@ bool ScreenColor(GbufView v, float3 at, float3 dir, float3 n, bool haveNormal, b
 }
 // A hit lit here, as the indirect-light pass lights its hits (rt_gi.hlsl): what the game's deferred passes would put
 // on that surface, less everything the per-instance record does not know (texture detail, normal maps, fog).
+#ifdef RT_PATH
+float3 Thrown(float3 albedo) { return lerp(albedo, Luma(albedo).xxx, saturate(g_pad2)); }   // (as rt_gi.hlsl)
+float3 SunTint(float3 light, float share, float3 d) { return light; }
+float3 PathTail(uint2 px, uint k, float3 at, RtHit h, float3 d) { return g_offscreenBounce * Sky(h.normal); }
+#include "rt_path.hlsli"
+#endif
 float3 ShadeHit(uint2 h, float3 at, RtHit ht)
 {
+#ifdef RT_PATH
+    return PathLight(h, g_frame, at, float3(0, 0, 1), ht, g_ptBounces);
+#endif
     if (ht.back && (g_flags & RT_FLAG_BACK_BLACK)) return 0;
     float3 from = at + ht.normal * g_rayBias, light = Sky(ht.normal) * r_hitAmbient;
     if (g_flags & RT_FLAG_SUN) {
