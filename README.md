@@ -11,7 +11,7 @@ with DLSS or FSR upscaling, frame generation and fixes for high frame rates.
 </p>
 
 <p align="center">
-<a href="https://github.com/local-ai-demon/afterglow/releases/latest"><img alt="version: 0.6.0" src="https://img.shields.io/badge/version-0.6.0-E8A33D?style=flat-square"></a>
+<a href="https://github.com/local-ai-demon/afterglow/releases/latest"><img alt="version: 0.7.0" src="https://img.shields.io/badge/version-0.7.0-E8A33D?style=flat-square"></a>
 <a href="#requirements"><img alt="game: Fallout 4 1.10.163 and 1.11.240" src="https://img.shields.io/badge/game-Fallout%204%201.10.163%20%7C%201.11.240-3B6EA5?style=flat-square"></a>
 <a href="#how-it-works"><img alt="renderer: Direct3D 12 + DXR 1.1" src="https://img.shields.io/badge/renderer-Direct3D%2012%20+%20DXR%201.1-3B6EA5?style=flat-square"></a>
 <a href="#licence"><img alt="licence: MIT and CC0" src="https://img.shields.io/badge/licence-MIT%20and%20CC0-4C9A5B?style=flat-square"></a>
@@ -21,18 +21,18 @@ with DLSS or FSR upscaling, frame generation and fixes for high frame rates.
 <a href="https://www.nexusmods.com/fallout4/mods/113483"><img alt="Download on Nexus Mods" height="48" src="https://img.shields.io/badge/Download%20on-Nexus%20Mods-E6832B?style=for-the-badge&labelColor=1D1D21"></a>
 </p>
 
-<p align="center"><b>Afterglow 0.6.0</b> &nbsp;·&nbsp; Choose the file that matches your game version</p>
+<p align="center"><b>Afterglow 0.7.0</b> &nbsp;·&nbsp; Choose the file that matches your game version</p>
 
 <div align="center">
 
 | Fallout 4 | F4SE | Download |
 |---|---|---|
-| **1.10.163** | 0.6.23 | [Afterglow v0.6.0 - 1.10.163.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.6.0/Afterglow.v0.6.0.-.1.10.163.zip) |
-| **1.11.240** | 0.7.9 | [Afterglow v0.6.0 - 1.11.240.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.6.0/Afterglow.v0.6.0.-.1.11.240.zip) |
+| **1.10.163** | 0.6.23 | [Afterglow v0.7.0 - 1.10.163.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.7.0/Afterglow.v0.7.0.-.1.10.163.zip) |
+| **1.11.240** | 0.7.9 | [Afterglow v0.7.0 - 1.11.240.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.7.0/Afterglow.v0.7.0.-.1.11.240.zip) |
 
 </div>
 
-<p align="center"><a href="https://github.com/local-ai-demon/afterglow/releases/tag/v0.6.0">Release notes</a> &nbsp;·&nbsp; <a href="https://www.nexusmods.com/fallout4/mods/113483?tab=description">Nexus Mods</a></p>
+<p align="center"><a href="https://github.com/local-ai-demon/afterglow/releases/tag/v0.7.0">Release notes</a> &nbsp;·&nbsp; <a href="https://www.nexusmods.com/fallout4/mods/113483?tab=description">Nexus Mods</a></p>
 
 <p align="center">
 <a href="#side-by-side"><b>Screenshots</b></a> &nbsp;·&nbsp;
@@ -47,14 +47,14 @@ with DLSS or FSR upscaling, frame generation and fixes for high frame rates.
 ## Quick start
 
 1. Install the matching [Fallout 4 Script Extender](https://f4se.silverlock.org) and add the Afterglow ZIP to your mod manager.
-2. Launch your copy of Fallout 4 through `f4se_loader.exe`. The first run can stutter while shaders compile.
+2. Launch your copy of Fallout 4 through `f4se_loader.exe`. The first start takes about 30 seconds longer while shaders are prepared.
 3. Press **F10** to open Afterglow options. Each setting explains its effect and performance cost.
 
 Ray tracing needs a **DXR 1.1** graphics card (GeForce RTX, Radeon RX 6000 or newer, or Intel Arc).
 The [plugin](plugin/README.md) leaves `Fallout4.exe` untouched. To uninstall, remove Afterglow in your mod manager.
 
 > [!IMPORTANT]
-> Testing for 0.6.0 so far covers one PC with an AMD card running Linux and Proton.
+> Testing for 0.7.0 so far covers one PC with an AMD card running Linux and Proton.
 > See [compatibility and testing](#compatibility-and-testing) for Windows, other graphics cards and other mods.
 
 > [!NOTE]
