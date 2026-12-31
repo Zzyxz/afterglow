@@ -46,6 +46,14 @@ void temporal(uint3 id : SV_DispatchThreadID, uint3 inGroup : SV_GroupThreadID, 
     float4 geo = t_geo.Load(int3(px, 0)); float3 raw = Signal(px);
     if (geo.w <= 0) { u_0[px] = float4(raw, 0); u_1[px] = 0; u_2[px] = float4(raw, 0); return; }
 
+    // p_d bit 8, the lamps' shares where no lamp reaches, here or two pixels around: 1, and it multiplies nothing. Nothing to average; a lamp that is
+    // switched on starts from its own rays.
+    if (p_d & 256) {
+        bool lit = false;
+        for (int k = 0; k < 25 && !lit; ++k) { const float4 c = gs_tap[(inGroup.y + k / 5) * TW + inGroup.x + k % 5]; lit = c.a > 0 && (c.a > 2e-6 || any(abs(c.rgb - 1) > 0.002)); }
+        if (!lit) { u_0[px] = 1; u_1[px] = float4(1, 1, 0, 0); u_2[px] = float4(1, 1, 1, 0); return; }
+    }
+
     // this frame's neighbourhood: mean and spread, of the colour (for the clamp) and of the luma (variance while the history is short)
     float3 m1 = 0, m2 = 0; float n = 0, alike = 0;   // alike: at the pixel's distance and facing the same way (the pixel itself counts)
     for (int y = -2; y <= 2; ++y) for (int x = -2; x <= 2; ++x) {

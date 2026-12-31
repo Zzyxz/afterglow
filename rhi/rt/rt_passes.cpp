@@ -361,7 +361,7 @@ void Passes::Denoise(ID3D12GraphicsCommandList4* list, const char* what, UINT sc
     for (UINT i = 0; i < iterations; ++i) {
         Tex* srv[kSrvs - 4] = { &geo[c], nullptr, &filt[i & 1], nullptr, nullptr, nullptr }; Tex* uav[kUavs] = { &filt[(i & 1) ^ 1], nullptr, nullptr };
         snprintf(name, sizeof name, "%s atrous %u", what, i);
-        Dispatch(list, P_ATROUS, name, w, h, srv, uav, scale, 1u << i, sigma, nullptr, sun && settings.atrousSkipFlat ? 4u : 0u);   // (scatter: told by the sign of the variance)
+        Dispatch(list, P_ATROUS, name, w, h, srv, uav, scale, 1u << i, sigma, nullptr, (sun || light) && settings.atrousSkipFlat ? 4u : 0u);   // (scatter: told by the sign of the variance)
     }
     *result = &filt[iterations & 1];
 }
@@ -592,7 +592,7 @@ bool Passes::Lights(ID3D12GraphicsCommandList4* list, const Frame& frameIn, cons
             }
             if (answer == DENOISE_BUILTIN) {
                 if (denoiser) { const bool was = lsReset_; if (!chain(ch, rw, rh)) { reset_ = wasReset; return false; } if (lsReset_ && !was) reset_ = true; }
-                Denoise(list, ch ? "lights specular" : "lights diffuse", half ? 2 : 1, *noisy, hist, mom, filt, half ? geoHalf_ : geo_, settings.lightsHistory, settings.lightsClamp, settings.lightsAtrous, settings.lightsSigma, &out, (ch ? 16u : 0u) | 8u | (settings.lightsCalm ? 32u : 0u) | (settings.scatter ? 128u : 0u), settings.lightsCalm ? ud : nullptr);   // bit 3: the shadow kind of history clamp at half resolution too
+                Denoise(list, ch ? "lights specular" : "lights diffuse", half ? 2 : 1, *noisy, hist, mom, filt, half ? geoHalf_ : geo_, settings.lightsHistory, settings.lightsClamp, settings.lightsAtrous, settings.lightsSigma, &out, (ch ? 16u : 0u) | 8u | (settings.lightsCalm ? 32u : 0u) | (settings.lightsCalm && settings.atrousSkipFlat ? 256u : 0u) | (settings.scatter ? 128u : 0u), settings.lightsCalm ? ud : nullptr);   // bit 3: the shadow kind of history clamp at half resolution too
             }
             if (out) { if (ch) { shareS = out; sBits = 0; } else shareD = out; }
         }
