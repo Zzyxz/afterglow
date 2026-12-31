@@ -59,7 +59,7 @@
 #include "rt_reflect.h"
 struct RtReflect {
     bool read = false, failed = false, reuse = true, keepCube = false, colorFailed = false, denoiseAsked = true, lite = false, rrRaw = true, off = false, metal = false; float jitterScale = 1; UINT ratio = 2, rawRatio = 2;
-    bool madeRaw = false, asPath = false; UINT madeRatio = 0; UINT64 hitAt = 0;   // what the pass was made for (Init); the frame + 1 its hit distances are of
+    bool madeRaw = false, asPath = false, matBound = false; UINT madeRatio = 0; UINT64 hitAt = 0;   // what the pass was made for (Init); the frame + 1 its hit distances are of
     rtp::Reflections pass; UINT width = 0, height = 0, inWidth = 0, inHeight = 0;
     ComPtr<ID3D11Texture2D> mat11, env11, color11, out11, alb11; ComPtr<ID3D12Resource> mat12, env12, color12, out12, alb12;
     ComPtr<ID3D11ShaderResourceView> outSrv; ComPtr<ID3D11PixelShader> psAdd, psFade; ComPtr<ID3D11BlendState> add, fade;
@@ -207,13 +207,14 @@ static bool ReflectRun12(const rtp::Frame& frame, bool reset)
         rfl.pass.mark = [](ID3D12GraphicsCommandList4* l, const char* name) { Crumb(l, name); g_gpuTime.Mark(l, !strcmp(name, "reflect trace") ? "reflections trace" : !strcmp(name, "reflect water") ? "reflections water" : !strcmp(name, "reflect resolve") ? "reflections resolve" : "reflections filter"); };   // the "gpu time:" line
         rfl.pass.SetMaterialTexture(0, scene.atlas12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM);
         if (scene.table12) rfl.pass.SetMaterialTexture(1, scene.table12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM);
-        rfl.width = dv.width; rfl.height = dv.height; reset = true;
+        rfl.width = dv.width; rfl.height = dv.height; reset = true; rfl.matBound = false;
         const rtp::ReflectSettings& s = rfl.pass.settings;
         if (rfl.lite || s.missKeep || s.maxDist > 0 || !rfl.rrRaw || !s.ground) Log("rt reflections: profile %s: surfaces within %.0f units (0: any); rays that meet nothing %s; under Ray Reconstruction %s; weight x cube-map scale %d; ground %s; hits lit by the pass take %.2f of the cube map's place",
             rfl.lite ? "lite" : rfl.metal ? "metal" : "full, changed by switches", s.maxDist, s.missKeep ? "leave the game's cube map its share" : "take the ambient", rfl.rrRaw ? "the raw trace and its hit distance" : "the pass's own filter stays on", (int)s.envScaleWeight, s.ground ? "traced" : "left to the game's cube map, tops of objects traced (F4RHI_RTREFLECT_GROUND=0)", s.shadedKeep);
         Log("rt reflections: ready at %ux%u (one ray for %ux%u pixels; gloss from %.2f; weight for %s lighting, cube-map gain %.2f%s; reuse of last frame's picture %d; denoiser %d, %u frames; rays %.0f units; debug %u; %.0f MB of textures)",
             dv.width, dv.height, ratio, ratio, s.glossMin, s.weight == 2 ? "GGX" : "the game's", s.envGain, s.envOnly ? ", cube-mapped surfaces only" : "", (int)rfl.reuse, (int)s.denoise, s.history, s.rayLength, s.debug, rfl.pass.TextureBytes() / 1048576.0);
     }
+    if (!rfl.matBound && g_mat.made) { rfl.matBound = true; for (UINT k = 0; k < 2; ++k) rfl.pass.SetMaterialTexture(3 + k, g_mat.t12[k].Get(), DXGI_FORMAT_R8G8B8A8_UNORM); }
     if (reset || rfl.ranAt != g_presentIndex) rfl.pass.ResetHistory();
     rfl.pass.settings.motion = MirrorMotionOn();
     rtp::ReflectFrame f; f.scene = frame; f.scene.lit = nullptr;
@@ -229,8 +230,10 @@ static bool ReflectRun12(const rtp::Frame& frame, bool reset)
     const D3D12_RESOURCE_STATES kRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
     ID3D12Resource* in[4] = { rfl.mat12.Get(), rfl.env12.Get(), f.prevColor, f.albedo };
     for (ID3D12Resource* r : in) if (r) Transition(r, D3D12_RESOURCE_STATE_COMMON, kRead);
+    const bool matIn = g_mat.made && rfl.matBound && PathOn(); if (matIn) for (auto& r : g_mat.t12) Transition(r.Get(), D3D12_RESOURCE_STATE_COMMON, kRead);
     rfl.pass.Run(rt.list.Get(), f);
     for (ID3D12Resource* r : in) if (r) Transition(r, kRead, D3D12_RESOURCE_STATE_COMMON);
+    if (matIn) for (auto& r : g_mat.t12) Transition(r.Get(), kRead, D3D12_RESOURCE_STATE_COMMON);
     Transition(rfl.pass.Result(), kRead, D3D12_RESOURCE_STATE_COPY_SOURCE); Transition(rfl.out12.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
     { const UINT w = (std::min)((UINT)RenderW(), dv.width), h = (std::min)((UINT)RenderH(), dv.height);   // (the resolve pass writes the rendered rectangle alone, ReflectCompose draws it alone)
       D3D12_TEXTURE_COPY_LOCATION dst = {}, src = {}; dst.pResource = rfl.out12.Get(); src.pResource = rfl.pass.Result(); dst.Type = src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;

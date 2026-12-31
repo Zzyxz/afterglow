@@ -222,9 +222,9 @@ void rg_sample(uint3 id : SV_DispatchThreadID)
         bool same = v && (prev.sky ? !hit : (hit && abs(h.t - lenv) < r_validateTol * lenv + 2 * g_rayBias));
         uint sd = same ? prev.seed : MakeSeed(hp, n);
         float3 lo = ClampLuma(hit ? ShadeSeeded(sd, from + d * h.t, d, h) : Sky(d));
-        if (v) { if (!same) { prev.seed = sd; prev.sky = !hit; prev.pos = hit ? from + d * h.t : d; prev.n = h.normal; } prev.Lo = lo; prev.age = 0; StoreReservoir(hp, prev); return; }
+        if (v) { if (!same) { prev.seed = sd; prev.sky = !hit; prev.pos = hit ? from + d * h.t : d; prev.n = HIT_FACE(h); } prev.Lo = lo; prev.age = 0; StoreReservoir(hp, prev); return; }
         float w = Luma(lo) * 3.14159265; wSum += w;
-        if (k == 1 || Next(seed) * wSum < w) { r.seed = sd; r.sky = !hit; r.pos = hit ? from + d * h.t : d; r.n = h.normal; r.Lo = lo; }
+        if (k == 1 || Next(seed) * wSum < w) { r.seed = sd; r.sky = !hit; r.pos = hit ? from + d * h.t : d; r.n = HIT_FACE(h); r.Lo = lo; }
     }
     r.M = spp; r.age = 0;
     if (have) {
@@ -297,9 +297,9 @@ void rg_sample_packed(uint3 id : SV_DispatchThreadID, uint me : SV_GroupIndex)
     if (!traces) { StoreReservoir(hp, prev); return; }
     // from here as rg_sample
     float3 lo = ClampLuma(base + UnpackC(gs_slot[me].sun) + UnpackC(gs_slot[me].lamp));
-    if (validate) { if (!same) { prev.seed = sd; prev.sky = !hit; prev.pos = hit ? from + d * h.t : d; prev.n = h.normal; } prev.Lo = lo; prev.age = 0; StoreReservoir(hp, prev); return; }
+    if (validate) { if (!same) { prev.seed = sd; prev.sky = !hit; prev.pos = hit ? from + d * h.t : d; prev.n = HIT_FACE(h); } prev.Lo = lo; prev.age = 0; StoreReservoir(hp, prev); return; }
     Reservoir r = Empty(); float wSum = Luma(lo) * 3.14159265;
-    r.seed = sd; r.sky = !hit; r.pos = hit ? from + d * h.t : d; r.n = h.normal; r.Lo = lo; r.M = 1;
+    r.seed = sd; r.sky = !hit; r.pos = hit ? from + d * h.t : d; r.n = HIT_FACE(h); r.Lo = lo; r.M = 1;
     if (have) {
         float w = Target(prev, s.pos, s.n) * prev.W * prev.M; wSum += w;
         if (Next(seed) * wSum < w) { float m = r.M; r = prev; r.M = m; }

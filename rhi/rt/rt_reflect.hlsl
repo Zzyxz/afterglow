@@ -239,15 +239,16 @@ bool ScreenColor(GbufView v, float3 at, float3 dir, float3 n, bool haveNormal, b
 // A hit lit here, as the indirect-light pass lights its hits (rt_gi.hlsl): what the game's deferred passes would put
 // on that surface, less everything the per-instance record does not know (texture detail, normal maps, fog).
 #ifdef RT_PATH
+#define PT_ALPHA_MIN 0.12   // (a mirrored thing shows its own shine sharper than bounced light needs it)
 float3 Thrown(float3 albedo) { return lerp(albedo, Luma(albedo).xxx, saturate(g_pad2)); }   // (as rt_gi.hlsl)
 float3 SunTint(float3 light, float share, float3 d) { return light; }
 float3 PathTail(uint2 px, uint k, float3 at, RtHit h, float3 d) { return g_offscreenBounce * Sky(h.normal); }
 #include "rt_path.hlsli"
 #endif
-float3 ShadeHit(uint2 h, float3 at, RtHit ht)
+float3 ShadeHit(uint2 h, float3 at, float3 d, RtHit ht)
 {
 #ifdef RT_PATH
-    return PathLight(h, g_frame, at, float3(0, 0, 1), ht, g_ptBounces);
+    return PathLight(h, g_frame, at, d, ht, g_ptBounces);
 #endif
     if (ht.back && (g_flags & RT_FLAG_BACK_BLACK)) return 0;
     float3 from = at + ht.normal * g_rayBias, light = Sky(ht.normal) * r_hitAmbient;
@@ -318,9 +319,9 @@ void trace(uint3 id : SV_DispatchThreadID)
                 // rays into the flat geometry it sits on; what they bring is the surface's own (wet, dark) colour in place
                 // of the cube map. Such a ray counts as one that met nothing. (Applied after the branches below, not as
                 // one of them: as a first branch the software adapter never finished a frame.)
-                self = (r_flags & REFL_MISSKEEP) && abs(dot(ht.normal, n)) > 0.5 && abs(dot(ht.normal, at - pos)) < 0.5 + Bias(dist) + 0.02 * ht.t;
-                if ((r_flags & REFL_REUSE) && ScreenColor(v, at, d, ht.normal, haveNormal, false, c)) source = SRC_SCREEN;
-                else { c = ShadeHit(h, at, ht); source = SRC_SHADED; if (r_flags & REFL_MISSKEEP) c *= r_shadedKeep; }   // (lit without indirect light or texture detail: it takes only this share of the cube map's place, Met)
+                self = (r_flags & REFL_MISSKEEP) && abs(dot(HIT_FACE(ht), n)) > 0.5 && abs(dot(HIT_FACE(ht), at - pos)) < 0.5 + Bias(dist) + 0.02 * ht.t;
+                if ((r_flags & REFL_REUSE) && ScreenColor(v, at, d, HIT_FACE(ht), haveNormal, false, c)) source = SRC_SCREEN;
+                else { c = ShadeHit(h, at, d, ht); source = SRC_SHADED; if (r_flags & REFL_MISSKEEP) c *= r_shadedKeep; }   // (lit without indirect light or texture detail: it takes only this share of the cube map's place, Met)
             } else if ((r_flags & REFL_REUSE) && ScreenColor(v, 0, d, 0, false, true, c)) source = SRC_SKY_SCREEN;
             else {
                 source = SRC_SKY;

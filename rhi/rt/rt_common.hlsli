@@ -109,6 +109,7 @@ static uint g_rtBody = RT_BODY_ALL;
 #define RT_INST_THIN_TRI 32u  // with RT_INST_THIN and RT_INST_UV: only the triangles whose normal word in triAttr has bit 0 set are thin; the others stop the ray (a trunk drawn with the leaves' material: rt_thin.h)
 #define RT_INST_NOGLOW  64u  // its glow is in the lights' lists as lights of its own (F4RHI_EMISSIVE_LIGHTS, rt_emissive.h): the indirect light's hits leave its emissive out (reflections still show it)
 #define RT_INST_VALPHA 128u  // with RT_INST_CUTOUT: the alpha test takes the texture's alpha times the vertices' (three bytes a triangle, triangle t at g_triAttr[attrBase - 1 - t]): skirts that fade out over solid texture
+#define RT_INST_MAT    256u  // a solid thing whose material has a tile of the path tracer's sheets (rt_mat_game.inl; g_matTex 3 and 4): alphaRef is the tile, and g_triAttr[attrBase - 1 - t] triangle t's tangent
 struct RtInstance {
     uint   attrBase;   // where the mesh's triangles start in g_triAttr, ~0: none
     uint   tex;        // index into g_matTex, ~0: none (albedo alone)
@@ -354,7 +355,27 @@ float3 VisibilityT(float3 o, float3 d, float tMin, float tMax, out float t)
     return ThinShown(through, layers);
 }
 
-struct RtHit { float t; float3 normal; float3 albedo; float3 emissive; uint inst; bool back; };   // back: the ray met the back of a one-sided surface
+#ifdef RT_PATH   // face: the triangle's own normal (normal: with the bumps); f0, gloss: of its shine; metal: 0 or 1
+struct RtHit { float t; float3 normal; float3 albedo; float3 emissive; uint inst; bool back; float3 face; float f0, gloss, metal; };
+#define HIT_FACE(h) (h).face
+// The surface's own texture, bumps and shine in place of the colour table's texel.
+void HitMaterial(RtInstance i, uint prim, float2 bary, float3x3 toWorld, float3 d, bool flip, inout RtHit h)
+{
+    const uint tile = uint(i.alphaRef + 0.5); const float2 f = clamp(frac(HitUv(i, prim, bary)), 0.5 / 128, 1 - 0.5 / 128), at = (float2(tile % 64, tile / 64) + f) / float2(64, 32);
+    const float4 a = g_matTex[3].SampleLevel(g_clampSampler, at, 0), b = g_matTex[4].SampleLevel(g_clampSampler, at, 0);
+    h.albedo = (g_flags & RT_FLAG_TEX_GAMMA) ? pow(a.rgb, 2.2) : a.rgb; h.metal = a.a; h.f0 = 0.2 * b.z; h.gloss = b.w;   // (0.2: ggx_brdf.hlsl's GGX_F0_SCALE)
+    const uint w = g_triAttr[i.attrBase - 1 - prim]; if (!w) return;
+    const float3 n = flip ? -h.face : h.face; float3 t = mul(toWorld, OctDecode(w)); t -= n * dot(t, n); const float l = length(t); if (l < 1e-6) return; t /= l;
+    const float2 m = b.xy * 2 - 1; const float3 side = cross(n, t) * ((w & 1u) ? 1 : -1);
+    float3 bent = t * m.x + side * m.y + n * sqrt(saturate(1 - dot(m, m))); if (flip) bent = -bent;
+    const float up = dot(bent, -d); if (up < 0.05) bent -= d * (0.05 - up);   // turned away from the ray: brought back to its side
+    h.normal = normalize(bent);
+}
+#else
+struct RtHit { float t; float3 normal; float3 albedo; float3 emissive; uint inst; bool back; };
+#define HIT_FACE(h) (h).normal
+#endif
+//   // back: the ray met the back of a one-sided surface
 // The nearest surface along a ray (glass is passed through unseen: the mask leaves it out).
 bool Closest(float3 o, float3 d, float tMin, float tMax, out RtHit h)
 {
@@ -368,6 +389,9 @@ bool Closest(float3 o, float3 d, float tMin, float tMax, out RtHit h)
             q.CommitNonOpaqueTriangleHit();
     }
     h.t = 0; h.normal = -d; h.albedo = 0; h.emissive = 0; h.inst = ~0u; h.back = false;
+#ifdef RT_PATH
+    h.face = -d; h.f0 = h.gloss = h.metal = 0;
+#endif
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return false;
     RtInstance i = g_instances[q.CommittedInstanceIndex()];
     h.t = q.CommittedRayT();
@@ -375,9 +399,14 @@ bool Closest(float3 o, float3 d, float tMin, float tMax, out RtHit h)
     bool have = dot(n, n) > 0;
     if (have) n = normalize(mul((float3x3)q.CommittedObjectToWorld3x4(), n)); else n = -d;   // (the game's transforms are a rotation and one scale)
     h.inst = q.CommittedInstanceIndex();
-    if (dot(n, d) > 0) { h.back = have && !(i.flags & RT_INST_TWOSIDED); n = -n; }
+    const bool flip = dot(n, d) > 0;
+    if (flip) { h.back = have && !(i.flags & RT_INST_TWOSIDED); n = -n; }
     h.normal = n;
     h.albedo = Material(i, HitUv(i, q.CommittedPrimitiveIndex(), q.CommittedTriangleBarycentrics())).rgb;
+#ifdef RT_PATH
+    h.face = n; h.f0 = h.gloss = h.metal = 0;
+    if (i.flags & RT_INST_MAT) HitMaterial(i, q.CommittedPrimitiveIndex(), q.CommittedTriangleBarycentrics(), (float3x3)q.CommittedObjectToWorld3x4(), d, flip, h);
+#endif
     h.emissive = i.emissive;
     if (i.glow && g_tableTex != ~0u) { float3 m = g_matTex[NonUniformResourceIndex(g_tableTex)].Load(int3((i.glow - 1) & 255, ((i.glow - 1) >> 8) & 255, 0)).rgb; h.emissive *= (g_flags & RT_FLAG_TEX_GAMMA) ? pow(m, 2.2) : m; }
     return true;

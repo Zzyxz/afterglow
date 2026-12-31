@@ -38,6 +38,7 @@ static const Place kPlaces[] = {
     { "F4RHI_GI_INDOORS",         0, "Bounced light", "F4RHI_GI", "Many: 0.4 to 0.8 ms a frame indoors." },
     { "F4RHI_AO",                 0, "Bounced light", "", "About 2 ms a frame outdoors (at 2560 x 1440)." },
     { "F4RHI_PATHTRACE",           1, "Rays", "F4RHI_GI", "About 2 to 4 ms a frame at 2560 x 1440 with FSR Quality on an RX 7900 XTX." },
+    { "F4RHI_PT_MATERIALS",        1, "Rays", "F4RHI_GI&F4RHI_PATHTRACE", "256 MB of video memory." },
     { "F4RHI_PT_RES",              1, "Rays", "F4RHI_GI&F4RHI_PATHTRACE", "Full: about 8 ms more a frame than Half at 2560 x 1440 with FSR Quality on an RX 7900 XTX." },
     { "F4RHI_PT_PATHS",            1, "Rays", "F4RHI_GI&F4RHI_PATHTRACE", "Each further path costs about as much as the first." },
     { "F4RHI_PT_BOUNCES",          1, "Rays", "F4RHI_GI&F4RHI_PATHTRACE", "Every bounce adds rays; those after the third are cheap, as few paths get that far." },

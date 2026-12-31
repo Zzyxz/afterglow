@@ -14,8 +14,24 @@ So this is a path tracer behind a rasterised first surface. Glass is passed thro
 
 - `rt_path_gi.hlsl`: the sampling pass of ReSTIR GI (`rt_restir_gi.hlsl`) with whole paths as samples
 - `rt_path_reflect.hlsl`: the trace of the reflections with paths at the hits
+- `rt_mat_game.inl`: the surfaces' materials (next section)
 - `rt_path_game.inl`: the settings, read again every 15 frames
 - `PathRender` in `f4rhi.cpp`: the pass in the frame
+
+## Materials at the hits (F4RHI_PT_MATERIALS, on)
+
+What a ray meets has its own texture, bumps, shine and metal, in place of one mean colour a material and one flat normal a triangle.
+Each material is drawn once into a 128 x 128 tile of two sheets (2,048 tiles, 256 MB): colour and metal; normal, specular strength and
+gloss. Solid meshes carry texture coordinates and a tangent a triangle for it. Light goes on by shine or by body colour, drawn by how
+much each sends on; after a bounce shine is never sharper than a roughness of 0.35 (0.12 at what a reflection shows).
+
+- Cut-outs (leaves, fences, walls with holes) keep their atlas texture and have no bumps or shine. Skinned meshes stay plain.
+- Meshes from before it was switched on are built again. The old structure and its pool ranges are held until no list in flight
+  names them (`BlasPool::Free` with hold, `PoolHold`). Without that the GPU read freed memory and the device was lost at a load.
+- Checked 2026-12-30: 95 % of the bumped pixels in the Museum lie nearer to the game's own normals than the flat triangle does;
+  no scene check violations in four places. Frame time: -0.4 to +0.8 ms. In still pictures the difference is within the
+  noise between two shots: bounced light averages a texture out. It is meant for reflections, which were not compared by themselves.
+- `F4RHI_PT_MATDEBUG`: 1 logs addresses, 2 draws no tile, 4 uses no tile, 8 gives no mesh coordinates, 16 builds none again.
 
 ## Cost
 
