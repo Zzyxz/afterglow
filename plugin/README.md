@@ -94,6 +94,10 @@ The last row: these need the graphics card's Direct3D 11 device to themselves, s
 water and no upscaling from Afterglow. Only its repairs of the game's speed at high frame rates stay. For ray tracing together with
 upscaling, leave those four off and use Afterglow's own Upscaling and Frame generation.
 
+**No feature can be switched on?** Community Shaders shows its settings only through [Dear Modding UI](https://www.nexusmods.com/fallout4/mods/108874),
+a mod of its own; without it nothing opens. With it: End, *Community Shaders > Advanced > Load on startup*, tick the feature, restart the game. All
+20 features outside the last row were tested together with Afterglow, on both game versions.
+
 `Afterglow.log` says what was found: the lines begin with `community shaders:`. How it works: [`docs/port/community_shaders.md`](../docs/port/community_shaders.md).
 
 ## How it is made
