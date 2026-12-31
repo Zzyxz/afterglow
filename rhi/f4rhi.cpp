@@ -8269,6 +8269,7 @@ static void GgxStart(ID3D11Device** device, ID3D11DeviceContext** context)
     { static bool once = false; if (!once) { once = true; metal::Start(); } }
     if (device && *device && Ggx_Init([](const char* line) { Log("%s", line); })) {
         Ggx_Attach(*device, context ? *context : nullptr);
+        N11_SetTuning(9, GameNew() ? 1.0f : 0.0f);   // for shaders both versions of the game share
         Ggx_OnReplace(N11_PsoAlias);   // the pipeline plan names the game's shaders (rhi/native/n11_plan.h)
     }
 }
