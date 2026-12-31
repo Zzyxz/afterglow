@@ -16,5 +16,5 @@ bash linux/build/build_optiscaler_nr.sh "$o" > "$o/build.log" 2>&1 || { tail -30
 wait $bridge; wait $shaders
 objs=(); for n in model session config interop vram_ledger log vkdevice nr_runtime nr_native_plan nr_renodx nr_wilsjo2 renodx_route control screenshot; do objs+=("$o/$n.o"); done
 x86_64-w64-mingw32-g++ -shared -o "$out/AfterglowMochi.dll" "$o/bridge.o" "${objs[@]}" "$o"/mh_*.o "$o/vulkan_lazy_s.o" "$o/vulkan_lazy_c.o" -ld3d12 -ldxgi -lole32 -lversion -static -static-libgcc -static-libstdc++
-cp LICENSE "$out/Mochi-LICENSE.txt"; cp THIRD_PARTY.md "$out/Mochi-THIRD_PARTY.md"; cp "$model" "$data/dlssnr-small.bin"
+cp LICENSE "$out/Mochi-LICENSE.txt"; cp THIRD_PARTY.md "$out/Mochi-THIRD_PARTY.md"; cp "$model" "$data/dlssnr-small.bin"; big=$(dirname "$model")/dlssnr.bin; [ ! -f "$big" ] || cp "$big" "$data/"
 x86_64-w64-mingw32-objdump -p "$out/AfterglowMochi.dll" | grep -E 'AfterglowMochiRecord|DLL Name'; ls -la "$out" "$data"; ls "$data/shaders" | wc -l

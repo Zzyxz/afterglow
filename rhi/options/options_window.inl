@@ -72,6 +72,7 @@ static const Place kPlaces[] = {
     { "F4RHI_MOCHI_FULL",          3, "Network", "F4RHI_DLSS&F4RHI_MOCHI", "About 14 ms at 2560 x 1440 on an RX 7900 XTX." },
     { "F4RHI_MOCHI_SCALE",         2, "Network", "F4RHI_DLSS&F4RHI_MOCHI", "At 4K on an RX 7900 XTX, by its makers: 56 ms at 100 %, 34 at 75 %, 16 at 50 %, 11 at 37.5 %, 8 at 25 %." },
     { "F4RHI_MOCHI_STRENGTH",      2, "Network", "F4RHI_DLSS&F4RHI_MOCHI", "None." },
+    { "F4RHI_MOCHI_NETWORK",       2, "Network", "F4RHI_DLSS&F4RHI_MOCHI", "The large network takes about 1.6 times as long." },
     { "F4RHI_MOCHI_STYLE",         2, "Network", "F4RHI_DLSS&F4RHI_MOCHI", "None." },
     { "F4RHI_MOCHI_PASSES",        2, "Network", "F4RHI_DLSS&F4RHI_MOCHI", "Nothing with Fast passes on; without, each pass costs as much as the first." },
     { "F4RHI_MOCHI_FAST",          2, "Network", "F4RHI_DLSS&F4RHI_MOCHI", "Two or three passes for little more than the price of one." },

@@ -51,6 +51,7 @@ static int record(const Frame& f, char* why, unsigned size)
     // Afterglow owns one device and serializes the FSR pass on its render thread.
     static Session* session = create();
     if (!session) { std::snprintf(why, size, "companion directory unavailable"); return Failed; }
+    session->set_call_network(f.network ? nr::kSilverAardwold : nr::kSmallFp8);
     nr::wilsjo2::Settings style{};
     style.working_scale = f.scale;
     style.intensity = f.strength;
@@ -104,7 +105,7 @@ extern "C" __declspec(dllexport) int __cdecl AfterglowMochiRecordV2(const agmoch
     if (!f || f->bytes != sizeof(*f) || f->route != route || !f->device || !f->list || !f->target ||
         !f->motion || !f->depth || !f->width || !f->height ||
         !(f->scale >= .25f && f->scale <= 1 && f->strength > 0 && f->strength <= 1) ||
-        f->style > 2 || f->passes < 1 || f->passes > 3 || f->enlarge > 3 || f->view > 3 || f->fast > 3 || !(f->limit >= 1 && f->limit <= 8)) {
+        f->style > 2 || f->passes < 1 || f->passes > 3 || f->enlarge > 3 || f->view > 3 || f->fast > 3 || f->network > 1 || !(f->limit >= 1 && f->limit <= 8)) {
         std::snprintf(why, size, "incompatible companion or frame");
         return agmochi::Failed;
     }

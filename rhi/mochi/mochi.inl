@@ -86,7 +86,7 @@ static float Scale() { return Full() ? 1.0f : Percent("F4RHI_MOCHI_SCALE", 0.6f,
 // The network's own settings, by the window's rows.
 static void Style(Frame& f)
 {
-    f.style = unsigned(Number("F4RHI_MOCHI_STYLE", 0, 0, 2)); f.fast = unsigned(Number("F4RHI_MOCHI_FAST", 1, 0, 3)); f.passes = Full() && !f.fast ? 1 : unsigned(Number("F4RHI_MOCHI_PASSES", 2, 1, 3));
+    f.network = unsigned(Number("F4RHI_MOCHI_NETWORK", 0, 0, 1)); f.style = unsigned(Number("F4RHI_MOCHI_STYLE", 0, 0, 2)); f.fast = unsigned(Number("F4RHI_MOCHI_FAST", 1, 0, 3)); f.passes = Full() && !f.fast ? 1 : unsigned(Number("F4RHI_MOCHI_PASSES", 2, 1, 3));
     f.enlarge = unsigned(Number("F4RHI_MOCHI_ENLARGE", 1, 0, 3)); f.view = unsigned(Number("F4RHI_MOCHI_VIEW", 0, 0, 3));
     f.mask = unsigned(Number("F4RHI_MOCHI_MASK", 1, 0, 1));
     f.structure = Number("F4RHI_MOCHI_STRUCTURE", 1, 0, 2); f.tone = Number("F4RHI_MOCHI_TONE", 0.4f, 0, 2);
