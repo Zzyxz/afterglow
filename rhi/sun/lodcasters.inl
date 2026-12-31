@@ -263,12 +263,19 @@ static void LodCasters()
 //   s[5]:    terrain LOD: a node splits while nearer than its half diagonal times this (ShouldSplitTerrain 0x1407c7210).
 //            F4RHI_LODDIST_TERRAIN=<m>: times m.
 // m from 0.25 to 4; unset or 1: the table is left as it is. s[3] (how far any object LOD is shown) and s[4] are not changed.
+// F4RHI_FARLAND=1 or 2 (live; "Distant land" in the menu): floors under the five distances, whatever preset the game is at: 1 a little over its Ultra, 2 as far as
+// the land goes (Boston's skyline from Sanctuary). A mod or an ini that asks for more keeps it. The game loads the blocks one by one as it does when he travels.
 // Any thread the game updates its terrain on; reads its own statics only.
 extern "C" __declspec(dllexport) void __cdecl F4RHI_LodDistances(float* s)
 {
     static const float obj = [] { char e[32]; if (!GetEnvironmentVariableA("F4RHI_LODDIST", e, sizeof e)) return 1.0f; const float m = (float)atof(e); return m >= 0.25f && m <= 4.0f ? m : 1.0f; }();
     static const float land = [] { char e[32]; if (!GetEnvironmentVariableA("F4RHI_LODDIST_TERRAIN", e, sizeof e)) return 1.0f; const float m = (float)atof(e); return m >= 0.25f && m <= 4.0f ? m : 1.0f; }();
-    if (!s || (obj == 1.0f && land == 1.0f)) return;
+    if (!s) return;
+    {   static const float far_[2][5] = { { 60000, 90000, 110000, 250000, 125000 }, { 150000, 200000, 250000, 400000, 250000 } }; static std::atomic<int> was{ 0 };
+        char e[8]; const int v = f4opt::Env("F4RHI_FARLAND", e, sizeof e) ? atoi(e) : 0;
+        if (v == 1 || v == 2) for (int i = 0; i < 5; ++i) s[i] = (std::max)(s[i], far_[v - 1][i] * far_[v - 1][i]);
+        if (was.exchange(v) != v) Log("distant land (F4RHI_FARLAND %d): buildings in full detail to %.0f units, shown to %.0f, trees to %.0f", v, sqrtf(s[0]), sqrtf(s[3]), sqrtf(s[4])); }
+    if (obj == 1.0f && land == 1.0f) return;
     static std::atomic<int> said{ 0 }; static std::atomic<float> last{ 0 };
     const float in0 = s[0], in1 = s[1], in2 = s[2], in5 = s[5];
     s[0] *= obj * obj; s[1] *= obj * obj; s[2] *= obj * obj; s[5] *= land;

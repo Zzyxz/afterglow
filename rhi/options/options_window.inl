@@ -67,6 +67,7 @@ static const Place kPlaces[] = {
     { "F4RHI_FOAM",               3, "Water and grass", "F4RHI_RTREFLECT_WATER", "Free." },
     { "F4RHI_WATER_COLOUR",       3, "Water and grass", "F4RHI_RTREFLECT_WATER", "Free." },
     { "F4RHI_GRASS_FAR",          3, "Water and grass", "", "Far: 0.05 to 0.14 ms a frame. Farthest: 0.3 ms." },
+    { "F4RHI_FARLAND",            3, "Water and grass", "", "Outdoors up to 0.3 ms a frame." },
     { "F4RHI_DLSS",               4, "Upscaling", "", "9.6 ms a frame at Quality and 8.0 ms at Balanced in the same place." },
     { "F4RHI_UPSCALER",           4, "Upscaling", "F4RHI_DLSS", "8.5 ms a frame with DLSS and Ray Reconstruction, 6.4 ms with FSR." },
     { "F4RHI_DLSS_RR",            4, "Upscaling", "F4RHI_DLSS", "About 1.5 ms a frame." },

@@ -161,6 +161,7 @@ Both fixes still need confirmation from affected players. If either problem pers
 | **HDR** | HDR10 output: lamps, fire and the sun go beyond white, up to what the display can show; the rest of the picture and the menus look as before. Switched on in the settings; HDR must be on for the display. [How it works](docs/port/hdr_output.md) |
 | **Skin and hair** | Light spreads under the skin, ears and fingers glow with the light behind them, and hair shines strand by strand. [How it works](docs/port/skin_hair.md). |
 | **Settings** | A window of its own with six pages: Settings > Display > Afterglow options, or F10 while playing (the key can be changed there). It says what each setting does and costs. |
+| **Distant land** | Buildings, roads and trees show much farther out (Off, Far, Farthest), without loading more cells. Off by default. |
 | **High frame rates** | Game speed and jump height no longer change with the frame rate. With High FPS Physics Fix installed, Afterglow leaves this to that mod. |
 | **Script extender** | An F4SE plugin: the game's program file stays as it is, and other F4SE plugins load beside it. [With other mods](plugin/README.md#with-other-mods) |
 | **Card setup** | [`tools/get-gpu-files.sh`](tools/get-gpu-files.sh) finds the graphics card (Linux) and fetches the files its maker publishes for it. |
