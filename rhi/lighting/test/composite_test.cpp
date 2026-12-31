@@ -29,12 +29,13 @@
 
 static const UINT kW = 96, kH = 64, kCubes = 4, kCubeSize = 16, kCubeMips = 5;
 
+static float g_part = 0.75f;   // 1.11.240: the share of the targets in use
 struct Inputs
 {
     std::vector<float> tex[16];          // rgba per slot, kW x kH
     Tex t[16];
     ComPtr<ID3D11ShaderResourceView> cubes;
-    float cb0[3 * 4] = {}, cb2[3 * 4] = {}, cb11[4 * 4] = {}, cb12[47 * 4] = {};
+    float cb0[3 * 4] = {}, cb2[6 * 4] = {}, cb11[4 * 4] = {}, cb12[47 * 4] = {};
     Camera world, firstPerson;
     void Init()
     {
@@ -42,6 +43,7 @@ struct Inputs
         world.Set(1.2f, (float)kW / kH, 10.0f, 30000.0f); firstPerson.Set(1.2f, (float)kW / kH, 1.0f, 2000.0f);
         world.InverseRows(&cb12[20 * 4]); firstPerson.InverseRows(&cb12[24 * 4]);
         cb2[0] = 1.0f / kW; cb2[1] = 1.0f / kH;
+        if (g_ae) { const float part = g_part; cb2[2] = cb2[3] = 1 / part; cb2[20] = part - 1.0f / kW; cb2[21] = part - 1.0f / kH; cb2[22] = cb2[23] = 1; }   // 1.11.240
     }
     void Row12(int r, float a, float b, float c, float d) { cb12[r * 4] = a; cb12[r * 4 + 1] = b; cb12[r * 4 + 2] = c; cb12[r * 4 + 3] = d; }
     void Ray(UINT x, UINT y, float* d) const { d[0] = ((x + 0.5f) / kW * 2 - 1) / world.sx; d[1] = ((1 - (y + 0.5f) / kH) * 2 - 1) / world.sy; d[2] = 1; }
@@ -80,16 +82,18 @@ static bool RunComposite(const Bytes& code, Inputs& in, std::vector<float>& out)
     ComPtr<ID3D11PixelShader> ps;
     if (FAILED(g_device->CreatePixelShader(code.data(), code.size(), nullptr, &ps))) { Say("CreatePixelShader failed"); return false; }
     Tex target = MakeTex(kW, kH, nullptr, true);
-    const float clear[4] = { -1, -1, -1, -1 }; g_context->ClearRenderTargetView(target.rtv.Get(), clear);
+    const float clear[4] = {}; g_context->ClearRenderTargetView(target.rtv.Get(), clear);
     ComPtr<ID3D11Buffer> b0 = MakeCb(in.cb0, sizeof in.cb0), b2 = MakeCb(in.cb2, sizeof in.cb2), b11 = MakeCb(in.cb11, sizeof in.cb11), b12 = MakeCb(in.cb12, sizeof in.cb12);
     ID3D11Buffer* p0[1] = { b0.Get() }; ID3D11Buffer* p2[1] = { b2.Get() }; ID3D11Buffer* p12[1] = { b12.Get() };
     g_context->PSSetConstantBuffers(0, 1, p0); g_context->PSSetConstantBuffers(2, 1, p2); g_context->PSSetConstantBuffers(12, 1, p12); ID3D11Buffer* p11[1] = { b11.Get() }; g_context->PSSetConstantBuffers(11, 1, p11);
     ID3D11ShaderResourceView* srvs[16]; ID3D11SamplerState* samplers[16];
     for (int i = 0; i < 16; ++i) { srvs[i] = in.t[i].srv.Get(); samplers[i] = g_point.Get(); }
     srvs[8] = in.cubes.Get(); samplers[8] = g_linear.Get();
+    if (g_ae) samplers[9] = samplers[14] = g_linear.Get();
     g_context->PSSetShaderResources(0, 16, srvs); g_context->PSSetSamplers(0, 16, samplers);
     ID3D11RenderTargetView* rtv[1] = { target.rtv.Get() }; g_context->OMSetRenderTargets(1, rtv, nullptr);
-    D3D11_VIEWPORT vp = { 0, 0, (float)kW, (float)kH, 0, 1 }; g_context->RSSetViewports(1, &vp);
+    const float part = g_ae ? g_part : 1.0f;
+    D3D11_VIEWPORT vp = { 0, 0, kW * part, kH * part, 0, 1 }; g_context->RSSetViewports(1, &vp);
     g_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); g_context->IASetInputLayout(nullptr);
     g_context->VSSetShader(g_vs.Get(), nullptr, 0); g_context->PSSetShader(ps.Get(), nullptr, 0);
     g_context->Draw(3, 0);
@@ -172,7 +176,7 @@ static bool LoadCompositeVariants()
 }
 static bool BuildComposite(const Variant& v, int model, Bytes& out, const std::string& more = "")
 {
-    return Compile(g_lighting + "\\" + v.source, v.defines + ";DF_MODEL=" + std::to_string(model) + more, "ps_5_0", out);
+    return Compile(g_lighting + "\\" + v.source, v.defines + ";DF_MODEL=" + std::to_string(model) + (g_ae ? ";DF_AE" : "") + more, "ps_5_0", out);
 }
 
 static void TestCompatibility()
@@ -219,6 +223,7 @@ static void TestParity()
 // the same as unmarked without light from behind; switched on, what is grey, dark and shiny is metal and what is rusty, painted, pale or dull is not.
 static void TestMetal(const char* older)
 {
+    g_part = 1.0f;   // the materials below are laid out by pixel
     Say("\n== 4. metal ==");
     for (auto& v : g_variants)
     {
@@ -244,6 +249,7 @@ static void TestMetal(const char* older)
 // envmap scale 1, diffuse light 1 (stored 1/3). Column -> n.v, row -> gloss.
 static void TestWeight()
 {
+    g_part = 1.0f;   // the view angles below are laid out by pixel
     Say("\n== 3. weight of the cube map by view angle and gloss (read back from the shaders; envmap scale 1, diffuse light 1) ==");
     const Variant* v = nullptr; for (auto& x : g_variants) if (x.name == "comp_20") v = &x;
     if (!v) { Check(false, "comp_20 not in composite_variants.tsv"); return; }
@@ -302,6 +308,24 @@ static void TestWeight()
     }
 }
 
+// The shaders both versions of the game share have one build in the table (make_table.ps1): told the version (b11), it must draw what the build for 1.11.240 draws,
+// with bare metal in the picture, whose reflections depend on the view angle.
+static void TestShared()
+{
+    if (!g_ae) return;
+    g_part = 0.75f;
+    Say("\n== 5. the builds both versions of the game share ==");
+    for (const char* name : { "comp_8", "comp_10008" })
+    {
+        const Variant* v = nullptr; for (auto& x : g_variants) if (x.name == name) v = &x;
+        Bytes one, own; if (!v || !Compile(g_lighting + "\\" + v->source, v->defines + ";DF_MODEL=1", "ps_5_0", one) || !BuildComposite(*v, 1, own)) { Check(false, "%s: does not compile", name); continue; }
+        std::mt19937 rng(91); Inputs in; RandomInputs(in, rng, 0); for (size_t p = 0; p < (size_t)kW * kH; ++p) { in.tex[0][p * 4 + 3] = (224 + p % 12) / 255.0f; in.tex[3][p * 4 + 1] = 0.6f; } in.Upload();
+        in.cb11[4] = 1; in.cb11[5] = 0.35f; in.cb11[6] = 0.6f; in.cb11[7] = 5; in.cb11[10] = 1;
+        std::vector<float> a, b, c; Difference d, e; RunComposite(own, in, a); RunComposite(one, in, c); in.cb11[9] = 1; RunComposite(one, in, b); Compare(a, b, d); Compare(a, c, e);
+        Check(d.over1 == 0 && d.nanMismatch == 0, "%-10s told the version: the same picture (worst %.1e; untold %zu values differ)", name, d.worst, (size_t)e.over1);
+    }
+}
+
 int main(int argc, char** argv)
 {
     if (argc < 4) { printf("usage: composite_test <rhi\\lighting> <bytecode folder> <output folder>\n"); return 2; }
@@ -324,6 +348,7 @@ int main(int argc, char** argv)
     TestParity();
     TestWeight();
     TestMetal(argc > 4 ? argv[4] : nullptr);
+    TestShared();
     HRESULT removed = g_device->GetDeviceRemovedReason();
     Check(removed == S_OK, "device still present at the end (0x%08x)", (unsigned)removed);
     Say("\n%s: %d failure(s)", g_failures ? "FAILED" : "ALL PASSED", g_failures);

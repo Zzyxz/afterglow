@@ -157,18 +157,20 @@ static ComPtr<ID3D11Device> g_device;
 static ComPtr<ID3D11DeviceContext> g_context;
 static ComPtr<ID3D11VertexShader> g_vs;
 static std::string g_lighting, g_shaders, g_out;
+static const bool g_ae = getenv("GGX_TEST_AE") != nullptr;   // the shaders of 1.11.240 (DF_AE) in place of 1.10.163's
 
 static bool CreateDevice()
 {
     ComPtr<IDXGIFactory1> factory; if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return false;
     ComPtr<IDXGIAdapter1> pick;
+    const char* asked = getenv("N11_TEST_ADAPTER"); const std::wstring part = Wide(asked ? asked : "NVIDIA");
     for (UINT i = 0;; ++i)
     {
         ComPtr<IDXGIAdapter1> a; if (factory->EnumAdapters1(i, &a) == DXGI_ERROR_NOT_FOUND) break;
         DXGI_ADAPTER_DESC1 d; a->GetDesc1(&d);
-        if (wcsstr(d.Description, L"NVIDIA")) { pick = a; Say("adapter %u: %ls", i, d.Description); break; }
+        if (wcsstr(d.Description, part.c_str())) { pick = a; Say("adapter %u: %ls", i, d.Description); break; }
     }
-    if (!pick) { Say("no adapter whose name contains NVIDIA"); return false; }
+    if (!pick) { Say("no adapter whose name contains %ls", part.c_str()); return false; }
     D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0, got;
     return SUCCEEDED(D3D11CreateDevice(pick.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &g_device, &got, &g_context));
 }
@@ -295,6 +297,7 @@ struct Scene
     }
     void SetRatio(float r)
     {
+        if (g_ae) { cb2[0] = 1.0f / w; cb2[1] = 1.0f / h; cb2[2] = 1.0f / (r * w); cb2[3] = 1.0f / (r * h); return; }   // 1.11.240: multiplied by the game
         cb2[0] = 1.0f / (r * w); cb2[1] = 1.0f / (r * h); cb2[22 * 4] = cb2[22 * 4 + 1] = r; cb2[27 * 4] = cb2[27 * 4 + 1] = r;
     }
     // view-space direction of the ray through a pixel centre (z = 1)
@@ -377,7 +380,7 @@ static bool LoadVariants()
 static const Variant* Find(const char* name) { for (auto& v : g_variants) if (v.name == name) return &v; return nullptr; }
 static bool Build(const Variant& v, int model, Bytes& out, const char* more = "")
 {
-    std::string defines = v.defines + ";DF_MODEL=" + std::to_string(model) + more;
+    std::string defines = v.defines + ";DF_MODEL=" + std::to_string(model) + (g_ae ? ";DF_AE" : "") + more;
     return Compile(g_lighting + "\\" + v.source, defines, v.stage == "cs" ? "cs_5_0" : "ps_5_0", out);
 }
 
