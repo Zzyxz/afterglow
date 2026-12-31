@@ -101,6 +101,7 @@ static const Place kPlaces[] = {
     { "F4RHI_RTREFLECT_RAYS",     3, "Rays", "F4RHI_RTREFLECT&F4RHI_DLSS_RR", "Every pixel: 0.3 to 1.1 ms a frame, most where there is much metal. 1 in 2: up to 0.7. 1 in 4: up to 0.6." },
     { "F4RHI_RTREFLECT_WATER",    3, "Rays", "", "0.5 to 0.7 ms a frame where there is water in view, else free (Radeon RX 7900 XTX, 1440p)." },
     { "F4RHI_LIGHTSHADOWS",       4, "Rooms", "", "0.6 to 1.1 ms a frame indoors." },
+    { "F4RHI_PLAYER_LIGHT",       4, "Rooms", "F4RHI_GI&F4RHI_LIGHTSHADOWS", "Too little to measure." },
     { "F4RHI_LIGHTFILL_SCALE",    4, "Rooms", "F4RHI_LIGHTSHADOWS", "Free." },
     { "F4RHI_LIGHTSHADOWS_SHADE", 4, "Rooms", "F4RHI_LIGHTSHADOWS", "Free." },
     { "F4RHI_PIPBOYLIGHT_MODE",   4, "Your own light", "F4RHI_LIGHTSHADOWS", "0.2 to 0.4 ms a frame while it is lit." },

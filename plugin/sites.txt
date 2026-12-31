@@ -133,6 +133,7 @@ mid   LampsEnd            0x142855cce lights
 # the draw commands (patches_draw.inl)
 mid   DrawCommands        0x141d13ba7 packets
 mid   EffectLight         0x142886b22 glass
+call  PlayerLamps         0x140e76d0e playerlight
 
 # the world outdoors kept while the player is in a building
 wrap  LoadInterior        0x1400f7d50 extcache

@@ -169,7 +169,7 @@ bool CacheLight(float3 at, float3 n, uint rnd, out float3 e)
 float3 CacheBounce(uint2 px, uint k, float3 at, float3 n, float3 otherwise)
 {
     float3 e;
-#ifdef RT_CACHE_UPDATE
+#if defined(RT_CACHE_UPDATE) && !defined(RT_CACHE_SEEN)
     if (!(c_flags & RC_RECURSE)) return 0;   // the cache holds one bounce
     return CacheLight(at, n, RcHash(px.x + RcHash(px.y + RcHash(k + 0x51ed27u))), e) ? e : otherwise;
 #else

@@ -203,18 +203,19 @@ void traceHalf(uint3 group : SV_GroupID, uint3 at2 : SV_GroupThreadID, uint s : 
     if (s == 0) { gs_front = 0; gs_back = 0; }
     gs_slot[s].sun = 0; gs_slot[s].lamp = 0;
     GroupMemoryBarrierWithGroupSync();
-    float3 from, d, base = 0; float t = 0; bool surface = GiRay(hp, k, from, d);
+    float3 from, d, base = 0, albedo = 0; float t = 0; bool surface = GiRay(hp, k, from, d);
     if (surface) {
         RtHit h;
         if (Closest(from, d, 0, g_giRayLength, h)) {
             float3 p = from + d * h.t; bool lit; base = ShadeUnlit(hp, k, p, h, lit); t = h.t;
             if (lit) {
+                albedo = Thrown(h.albedo);
                 float3 off = p + h.normal * g_rayBias; gs_slot[s].from = off; gs_slot[s].body = g_rtBody;   // (the ray may be traced by another pixel's lane)
                 float nl = (g_flags & RT_FLAG_SUN) ? dot(h.normal, g_toSun) : 0;
-                if (nl > 0) { gs_slot[s].sun = PackC(h.albedo * g_sunColor * nl); InterlockedAdd(gs_front, 1, at); gs_list[at] = s; }
+                if (nl > 0) { gs_slot[s].sun = PackC(g_sunColor * nl); InterlockedAdd(gs_front, 1, at); gs_list[at] = s; }
                 uint first, lights; bool grid;
                 if (LightList(p, first, lights, grid)) {
-                    float3 to; float tMax; float3 c = h.albedo * LocalLightPick(p, h.normal, Rand(hp, k, 4), Rand(hp, k, 5), first, lights, grid, to, tMax);
+                    float3 to; float tMax; float3 c = albedo * LocalLightPick(p, h.normal, Rand(hp, k, 4), Rand(hp, k, 5), first, lights, grid, to, tMax);
                     if (tMax < 0) base += c;
                     else if (any(c > 0)) { gs_slot[s].lamp = PackC(c); gs_slot[s].to = to; gs_slot[s].tMax = tMax; InterlockedAdd(gs_back, 1, at); gs_list[2 * GN - 1 - at] = s; }
                 }
@@ -231,7 +232,7 @@ void traceHalf(uint3 group : SV_GroupID, uint3 at2 : SV_GroupThreadID, uint s : 
     }
     GroupMemoryBarrierWithGroupSync();
     const bool in0 = all(hp * p_a < uint2(g_size)), in1 = all(gap * p_a < uint2(g_size));
-    float3 c = 0; if (surface) { c = base + UnpackC(gs_slot[s].sun) + UnpackC(gs_slot[s].lamp); float l = Luma(c); if (l > g_giClamp) c *= g_giClamp / l; }
+    float3 c = 0; if (surface) { float3 sunlight = UnpackC(gs_slot[s].sun); if (any(sunlight > 0)) sunlight = albedo * SunTint(sunlight, 1, d); c = base + sunlight + UnpackC(gs_slot[s].lamp); float l = Luma(c); if (l > g_giClamp) c *= g_giClamp / l; }
     gs_lit[s] = float4(c, t); gs_at[s] = in0 ? t_geo.Load(int3(hp * p_a, 0)) : 0; if (in0) u_0[hp] = float4(c, t);
     GroupMemoryBarrierWithGroupSync();
     if (!in1) return;
