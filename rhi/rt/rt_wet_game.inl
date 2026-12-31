@@ -8,6 +8,7 @@ static struct WetGround {
     rtp::Reflections pass; bool failed = false, asked = false; UINT width = 0, height = 0, ratio = 1; float on = 0, film = 0, pools = 0, rain = 0; double hour = -1; UINT64 readAt = 0, inputsAt = 0, ranAt = 0; long frames = 0;
     ComPtr<ID3D11Texture2D> out11, alb11; ComPtr<ID3D12Resource> out12, alb12; ComPtr<ID3D11ShaderResourceView> outSrv; ComPtr<ID3D11PixelShader> add, fade, dark; ComPtr<ID3D11BlendState> plus, times, blue;
 } rfg;
+static bool WetOn() { return rfg.on > 0 && !rfg.failed; }
 static bool WetRan() { return rfg.ranAt == g_presentIndex + 1; }
 static ID3D11ShaderResourceView* WetMirror() { return WetRan() ? rfg.outSrv.Get() : nullptr; }
 static ID3D12Resource* WetMotion() { return WetRan() && rfg.pass.settings.motion ? rfg.pass.Motion() : nullptr; }

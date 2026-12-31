@@ -6941,7 +6941,7 @@ static bool GameLamps() { __try { const char* const s = *reinterpret_cast<const 
 __declspec(dllexport) int __cdecl F4RHI_Ambient(int stage, void* rendererData, void* renderTargetManager, int secondTarget)
 {
     const bool gi = (RtNextFlags() & 2) != 0;   // F4RHI_GI=1: the ambient is replaced by traced indirect light (the rhi\rt passes) instead of being multiplied by traced occlusion
-    const bool reflect = (RtNextFlags() & (16 | 32)) != 0;   // F4RHI_RTREFLECT=1: this is also where the traced reflections join the light targets
+    const bool reflect = (RtNextFlags() & (16 | 32)) != 0 || WetOn();   // F4RHI_RTREFLECT=1, F4RHI_WETGROUND: this is also where the traced reflections and the puddles join the light targets
     if (!Bridged() || dv.failed || !(g_ambientOcclusion.load(std::memory_order_relaxed) || gi || reflect)) return 0;
     if (stage == 0) return 1;
     if (!rendererData || !renderTargetManager) return 0;
