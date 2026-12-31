@@ -1257,6 +1257,17 @@ static void S13c_NullDescBufferViews(D dev, C ctx)
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); ctx->VSSetShader(VS(dev, nullptr, "VSFull").Get(), nullptr, 0); ctx->PSSetShader(PS(dev, kComputeSrc, "PSStruct").Get(), nullptr, 0);
     if (srv) ctx->PSSetShaderResources(1, 1, srv.GetAddressOf()); ctx->Draw(3, 0); CapTex(dev, ctx, "the buffer through the view", t.tex.Get(), 1);
 }
+// Levels a texture does not have: refused, no view handed out, and the device lives on (the game's streaming asks for 0 levels now and then).
+static void S13c2_ViewsOfMissingLevels(D dev, C ctx)
+{
+    auto tex = Tex2D(dev, 16, 8, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_SHADER_RESOURCE, 4);
+    static const UINT asked[][2] = { { 0, 0 }, { 0, 4 }, { 0, 5 }, { 0, ~0u }, { 3, 1 }, { 3, 2 }, { 4, 1 }, { 4, ~0u }, { 2, 0 } };
+    for (auto& q : asked) {
+        D3D11_SHADER_RESOURCE_VIEW_DESC d = {}; d.Format = DXGI_FORMAT_R8G8B8A8_UNORM; d.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; d.Texture2D.MostDetailedMip = q[0]; d.Texture2D.MipLevels = q[1];
+        ComPtr<ID3D11ShaderResourceView> got; char what[80]; sprintf_s(what, "view of levels %u + %d: result", q[0], (int)q[1]); CapI(what, (long long)(unsigned)dev->CreateShaderResourceView(tex.Get(), &d, &got)); CapI("a view was handed out", got != nullptr);
+    }
+    CapI("the device lives on", (long long)(unsigned)dev->GetDeviceRemovedReason());
+}
 static void S13d_ClearStateThenDraw(D dev, C ctx)
 {
     Target t = MakeTarget(dev, 32, 32), other = MakeTarget(dev, 32, 32); DepthT d = MakeDepth(dev, 32, 32); Clear(ctx, t.rtv.Get(), 0, 0, 0, 1); ColorPipe p(dev);
@@ -2509,6 +2520,35 @@ cbuffer C : register(b0) { uint4 c0, c1, c2; }
 static ComPtr<ID3D11UnorderedAccessView> WordsUav(D dev, ID3D11Buffer* b, UINT words, UINT flags = 0)
 { D3D11_UNORDERED_ACCESS_VIEW_DESC d = {}; d.Format = DXGI_FORMAT_UNKNOWN; d.ViewDimension = D3D11_UAV_DIMENSION_BUFFER; d.Buffer.NumElements = words; d.Buffer.Flags = flags; return UAV(dev, b, &d); }
 // A constant buffer smaller than the cbuffer the shader declares: what lies past its end reads as zero.
+// Parts of constant buffers (XXSetConstantBuffers1): AMD's FSR for Direct3D 11 binds slices of one ring buffer this way.
+static void S22a2_PartsOfConstantBuffers(D dev, C ctx)
+{
+    ComPtr<ID3D11DeviceContext1> c1; if (FAILED(ctx->QueryInterface(IID_PPV_ARGS(&c1)))) { CapI("no ID3D11DeviceContext1", 1); return; }
+    Target t = MakeTarget(dev, 48, 40); Clear(ctx, t.rtv.Get(), 0.5f, 0.5f, 0.5f, 0.5f); SetRT(ctx, t.rtv.Get());
+    ctx->IASetInputLayout(nullptr); ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); ctx->VSSetShader(VS(dev, kSmallCbSrc, "VSRows").Get(), nullptr, 0); ctx->PSSetShader(PS(dev, kSmallCbSrc, "PSRows").Get(), nullptr, 0);
+    int row = 0; auto draw = [&] { Viewport(ctx, 48, 8, 0, 1, 0, (float)(row++ * 8)); ctx->Draw(3, 0); };
+    float v[256]; for (int i = 0; i < 256; ++i) v[i] = (float)(i % 97) / 97; auto ring = DynCB(dev, 1024); Discard(ctx, ring.Get(), v, sizeof v); ID3D11Buffer* b = ring.Get(); auto fixed = Buf(dev, 1024, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, v); ID3D11Buffer* f = fixed.Get();
+    const UINT sixteen = 16; const auto bind = [&](ID3D11Buffer* x, UINT p0, UINT p4, UINT v1) { c1->PSSetConstantBuffers1(0, 1, &x, &p0, &sixteen); c1->PSSetConstantBuffers1(4, 1, &x, &p4, &sixteen); c1->VSSetConstantBuffers1(1, 1, &x, &v1, &sixteen); };
+    bind(b, 16, 32, 48); draw(); bind(b, 48, 16, 0); draw(); for (float& x : v) x = 1 - x; Discard(ctx, ring.Get(), v, sizeof v); draw(); bind(f, 32, 48, 16); draw();
+    ctx->PSSetConstantBuffers(0, 1, &b); ctx->PSSetConstantBuffers(4, 1, &b); ctx->VSSetConstantBuffers(1, 1, &b); draw();   // whole again
+    CapTex(dev, ctx, "rows: three parts, other parts, new contents, parts of a DEFAULT buffer, whole", t.tex.Get(), 1);
+    const UINT zero[16] = {}; auto ob = Buf(dev, 64, D3D11_USAGE_DEFAULT, D3D11_BIND_UNORDERED_ACCESS, 0, zero, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, 4); auto ov = WordsUav(dev, ob.Get(), 16); ID3D11UnorderedAccessView* none = nullptr;
+    ctx->CSSetShader(CS(dev, kSmallCbCs, "CSRows").Get(), nullptr, 0); const UINT first[2] = { 16, 48 }; for (UINT s = 0; s < 14; ++s) c1->CSSetConstantBuffers1(s, 1, &b, &first[s & 1], &sixteen);
+    ctx->CSSetUnorderedAccessViews(0, 1, ov.GetAddressOf(), nullptr); ctx->Dispatch(1, 1, 1); ctx->CSSetUnorderedAccessViews(0, 1, &none, nullptr); CapBuf(dev, ctx, "compute", ob.Get());
+}
+// A compute shader that writes past u7 (Direct3D 11.1 has 64 registers), between two that do not.
+static void S22a3_ManyOutputsOfADispatch(D dev, C ctx)
+{
+    static const char* src = "RWStructuredBuffer<uint> a : register(u0); RWStructuredBuffer<uint> b : register(u9); RWStructuredBuffer<uint> c : register(u20); StructuredBuffer<uint> t : register(t0);"
+        "[numthreads(16, 1, 1)] void Wide(uint3 i : SV_DispatchThreadID) { a[i.x] += 3 + t[i.x]; b[i.x] += i.x; c[i.x] = 100 + i.x; } [numthreads(16, 1, 1)] void Few(uint3 i : SV_DispatchThreadID) { a[i.x] = a[i.x] * 2 + t[i.x]; }";
+    const UINT zero[16] = {}; UINT in[16]; for (UINT i = 0; i < 16; ++i) in[i] = i * i; ComPtr<ID3D11Buffer> o[3]; ComPtr<ID3D11UnorderedAccessView> v[3];
+    for (int i = 0; i < 3; ++i) { o[i] = Buf(dev, 64, D3D11_USAGE_DEFAULT, D3D11_BIND_UNORDERED_ACCESS, 0, zero, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, 4); v[i] = WordsUav(dev, o[i].Get(), 16); }
+    auto t = Buf(dev, 64, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, in, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, 4); ComPtr<ID3D11ShaderResourceView> sv; dev->CreateShaderResourceView(t.Get(), nullptr, &sv); ctx->CSSetShaderResources(0, 1, sv.GetAddressOf());
+    const UINT at[3] = { 0, 9, 20 }; for (int i = 0; i < 3; ++i) ctx->CSSetUnorderedAccessViews(at[i], 1, v[i].GetAddressOf(), nullptr);
+    auto wide = CS(dev, src, "Wide"), few = CS(dev, src, "Few"); for (auto* s : { few.Get(), wide.Get(), few.Get(), wide.Get() }) { ctx->CSSetShader(s, nullptr, 0); ctx->Dispatch(1, 1, 1); }
+    ID3D11UnorderedAccessView* got = nullptr; ctx->CSGetUnorderedAccessViews(20, 1, &got); CapI("u20 comes back", got == v[2].Get()); if (got) got->Release(); ID3D11UnorderedAccessView* none = nullptr; for (UINT i : at) ctx->CSSetUnorderedAccessViews(i, 1, &none, nullptr);
+    for (int i = 0; i < 3; ++i) CapBuf(dev, ctx, i == 0 ? "u0" : i == 1 ? "u9" : "u20", o[i].Get());
+}
 static void S22a_ConstantBufferSmallerThanTheShaderDeclares(D dev, C ctx)
 {
     Target t = MakeTarget(dev, 48, 40); Clear(ctx, t.rtv.Get(), 0.5f, 0.5f, 0.5f, 0.5f); SetRT(ctx, t.rtv.Get());
@@ -3137,7 +3177,7 @@ static const Scenario kScenarios[] = {
     SC(S10a_ComputeWritesTexturePixelReads), SC(S10b_ComputeWritesRawBuffer), SC(S10c_ComputeChainSrvSamplerFloatTarget), SC(S10d_StructuredBufferUavReadbackAndStagingWrite),
     SC(S11_TessellationHullDomain),
     SC(S12a_EventQueryGetDataFlushes), SC(S12b_OcclusionQueryCounts), SC(S12c_TimestampQueries),
-    SC(S13a_StateGettersRoundTrip), SC(S13b_ViewResourceIdentityAndDescs), SC(S13c_NullDescBufferViews), SC(S13d_ClearStateThenDraw), SC(S13e_SameStateDescriptionSamePointer), SC(S13f_DeviceAndContextIdentity), SC(S13g_ReferenceCountsSeenByTheCaller), SC(S13h_ReferenceCountsOfBoundAndReleasedObjects),
+    SC(S13a_StateGettersRoundTrip), SC(S13b_ViewResourceIdentityAndDescs), SC(S13c_NullDescBufferViews), SC(S13c2_ViewsOfMissingLevels), SC(S13d_ClearStateThenDraw), SC(S13e_SameStateDescriptionSamePointer), SC(S13f_DeviceAndContextIdentity), SC(S13g_ReferenceCountsSeenByTheCaller), SC(S13h_ReferenceCountsOfBoundAndReleasedObjects),
     SC(S14_DeferredContext),
     SC(S15a_ViewportDepthRangeZero), SC(S15b_ManySmallDrawsWithStateChanges), SC(S15c_Churn2000Frames), SC(S15d_ReleaseBeforeFlush), SC(S15e_StagingReleasedBeforeFlush),
     SC(S16_SecondThreadCreatesTextures),
@@ -3148,7 +3188,7 @@ static const Scenario kScenarios[] = {
     SC(S21a_GeoWorkersMatchCalls), SC(S21b_GeoWorkersSkinnedDynamicNonIndexed), SC(S21c_GeoWorkersInterruptedRuns), SC(S21d_GeoWorkersOcclusionQueries), SC(S21e_GeoWorkersThousandsOfPackets),
     SW(S17_SwapChainFrames), SW(S17b_SwapChainChurn600Frames), SW(S17c_ResizeBuffers),
     // S22: the layer's open items
-    SC(S22a_ConstantBufferSmallerThanTheShaderDeclares), SC(S22b_UpdateSubresourceOnDepthTextures), SC(S22c_PredicatesAcrossFlushAndOnDeferredContexts), SC(S22d_GpuCopiesIntoDynamicBuffers), SC(S22e_ExecuteCommandListOnADeferredContext), SC(S22f_CommandListsNeverExecuted),
+    SC(S22a_ConstantBufferSmallerThanTheShaderDeclares), SC(S22a2_PartsOfConstantBuffers), SC(S22a3_ManyOutputsOfADispatch), SC(S22b_UpdateSubresourceOnDepthTextures), SC(S22c_PredicatesAcrossFlushAndOnDeferredContexts), SC(S22d_GpuCopiesIntoDynamicBuffers), SC(S22e_ExecuteCommandListOnADeferredContext), SC(S22f_CommandListsNeverExecuted),
     SC(S22k_ViewsStoodIn),
     // S23: draw packets on worker threads together with the above
     SC(S23a_GeoPacketsConstantBuffersSmallerThanTheShaderDeclares), SC(S23d_GeoWorkersQueriesAndPredicatesAcrossSubmits),

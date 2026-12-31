@@ -11,6 +11,7 @@
 #include "rt_shadow_cs.h"
 #include "rt_gi_trace_cs.h"
 #include "rt_gi_packed_cs.h"
+#include "rt_gi_half_cs.h"
 #include "rt_regen_cs.h"
 #include "rt_gi_upsample_cs.h"
 #include "rt_gi_downsample_cs.h"
@@ -31,7 +32,7 @@ namespace rtp {
 static_assert(sizeof(Constants) == 624, "Constants must match RtCb in rt_common.hlsli");
 static_assert(sizeof(Light) == 64, "Light must match RtLight in rt_common.hlsli");
 static_assert(sizeof(Instance) == 64, "Instance must match RtInstance in rt_common.hlsli");
-enum { P_PREP, P_SHADOW, P_GI_TRACE, P_GI_UPSAMPLE, P_TEMPORAL, P_ATROUS, P_LS_TRACE, P_LS_ACCUMULATE, P_LS_RESOLVE, P_LS_DOWN, P_LS_CENSUS, P_GI_DOWNSAMPLE, P_GI_PACKED, P_REGEN, P_CHANGE, P_SPOTS_GIVE, P_SPOTS_TAKE, P_COUNT };
+enum { P_PREP, P_SHADOW, P_GI_TRACE, P_GI_UPSAMPLE, P_TEMPORAL, P_ATROUS, P_LS_TRACE, P_LS_ACCUMULATE, P_LS_RESOLVE, P_LS_DOWN, P_LS_CENSUS, P_GI_DOWNSAMPLE, P_GI_PACKED, P_REGEN, P_CHANGE, P_SPOTS_GIVE, P_SPOTS_TAKE, P_GI_HALF, P_COUNT };
 enum { kFrameSets = 4, kCbSlots = 64, kCbSize = 768 };
 const D3D12_RESOURCE_STATES kRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, kWrite = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 
@@ -168,7 +169,7 @@ bool Passes::Init(ID3D12Device5* device, UINT width, UINT height, UINT maxMateri
     static const struct { const unsigned char* code; size_t size; } shaders[P_COUNT] = {
         { kRtPrepCs, sizeof kRtPrepCs }, { kRtShadowCs, sizeof kRtShadowCs }, { kRtGiTraceCs, sizeof kRtGiTraceCs },
         { kRtGiUpsampleCs, sizeof kRtGiUpsampleCs }, { kRtTemporalCs, sizeof kRtTemporalCs }, { kRtAtrousCs, sizeof kRtAtrousCs },
-        { kRtLightsTraceCs, sizeof kRtLightsTraceCs }, { kRtLightsAccumulateCs, sizeof kRtLightsAccumulateCs }, { kRtLightsResolveCs, sizeof kRtLightsResolveCs }, { kRtLightsDownCs, sizeof kRtLightsDownCs }, { kRtLightsCensusCs, sizeof kRtLightsCensusCs }, { kRtGiDownsampleCs, sizeof kRtGiDownsampleCs }, { kRtGiPackedCs, sizeof kRtGiPackedCs }, { kRtRegenCs, sizeof kRtRegenCs }, { kRtChangeCs, sizeof kRtChangeCs }, { kRtSpotsGiveCs, sizeof kRtSpotsGiveCs }, { kRtSpotsTakeCs, sizeof kRtSpotsTakeCs } };
+        { kRtLightsTraceCs, sizeof kRtLightsTraceCs }, { kRtLightsAccumulateCs, sizeof kRtLightsAccumulateCs }, { kRtLightsResolveCs, sizeof kRtLightsResolveCs }, { kRtLightsDownCs, sizeof kRtLightsDownCs }, { kRtLightsCensusCs, sizeof kRtLightsCensusCs }, { kRtGiDownsampleCs, sizeof kRtGiDownsampleCs }, { kRtGiPackedCs, sizeof kRtGiPackedCs }, { kRtRegenCs, sizeof kRtRegenCs }, { kRtChangeCs, sizeof kRtChangeCs }, { kRtSpotsGiveCs, sizeof kRtSpotsGiveCs }, { kRtSpotsTakeCs, sizeof kRtSpotsTakeCs }, { kRtGiHalfCs, sizeof kRtGiHalfCs } };
     for (int i = 0; i < P_COUNT; ++i) {
         D3D12_COMPUTE_PIPELINE_STATE_DESC d = {}; d.pRootSignature = root_.Get(); d.CS.pShaderBytecode = shaders[i].code; d.CS.BytecodeLength = shaders[i].size;
         if (FAILED(device->CreateComputePipelineState(&d, IID_PPV_ARGS(&pso_[i])))) { error_ = "pipeline state"; return false; }
@@ -361,7 +362,7 @@ void Passes::Denoise(ID3D12GraphicsCommandList4* list, const char* what, UINT sc
     for (UINT i = 0; i < iterations; ++i) {
         Tex* srv[kSrvs - 4] = { &geo[c], nullptr, &filt[i & 1], nullptr, nullptr, nullptr }; Tex* uav[kUavs] = { &filt[(i & 1) ^ 1], nullptr, nullptr };
         snprintf(name, sizeof name, "%s atrous %u", what, i);
-        Dispatch(list, P_ATROUS, name, w, h, srv, uav, scale, 1u << i, sigma, nullptr, (sun || light) && settings.atrousSkipFlat ? 4u : 0u);   // (scatter: told by the sign of the variance)
+        Dispatch(list, P_ATROUS, name, w, h, srv, uav, scale, 1u << i, sigma, nullptr, ((sun || light) && settings.atrousSkipFlat ? 4u : 0u) | (!sun && i && settings.atrousNarrow ? 2u : 0u));   // (scatter: told by the sign of the variance)
     }
     *result = &filt[iterations & 1];
 }
@@ -413,8 +414,9 @@ void Passes::Gi(ID3D12GraphicsCommandList4* list)
         giResult_ = giRawFull_.r.Get(); giHalfResult_ = giPrev_.r.Get(); giHistory_ = giPrev_.r.Get();
         return;
     }
+    const bool half = settings.giHalf && settings.denoise && !(settings.nrdGi && nrdBegun_) && !giDenoiser && frame_.c.giSpp <= 1 && !(frame_.c.flags & FLAG_ALL_LIGHTS);   // (the own denoiser alone knows of it)
     { Tex* srv[kSrvs - 4] = { &geo_[c], &geoHalf_[p], &giPrev_ }; Tex* uav[kUavs] = { &giRaw_, nullptr, nullptr };
-      Dispatch(list, trace, "gi trace", rhw_, rhh_, srv, uav, 2, 0, 0, (frame_.c.flags & FLAG_LIT) ? frame_.lit : nullptr); }
+      Dispatch(list, half ? (int)P_GI_HALF : trace, "gi trace", half ? (rhw_ + 1) / 2 : rhw_, rhh_, srv, uav, 2, 0, 0, (frame_.c.flags & FLAG_LIT) ? frame_.lit : nullptr); }
     Tex* out = &giRaw_;
     if (settings.denoise && settings.nrdGi && nrdBegun_) {   // ReLAX at half resolution
         rtnrd::RadianceArgs a; a.diffuse = giRaw_.r.Get(); a.frames = settings.nrdGiFrames; a.fastFrames = settings.nrdGiFastFrames; a.atrous = settings.nrdGiAtrous; a.prepassBlur = settings.nrdGiPrepass; a.label = "gi nrd";
@@ -422,7 +424,7 @@ void Passes::Gi(ID3D12GraphicsCommandList4* list)
         if (nrd->Radiance(list, *this, nrdGiSignal, a, giFilt_[0].r.Get())) { out = &giFilt_[0]; nrdRan_ |= 2; }
     }
     if (settings.denoise && !(nrdRan_ & 2) && giDenoiser && GiHook(list)) out = &giFilt_[0];
-    else if (settings.denoise && !(nrdRan_ & 2)) Denoise(list, "gi", 2, giRaw_, giHist_, giMom_, giFilt_, geoHalf_, settings.giHistory, settings.giClamp, settings.giAtrous, settings.giSigma, &out, settings.scatter ? 128u : 0u);
+    else if (settings.denoise && !(nrdRan_ & 2)) Denoise(list, "gi", 2, giRaw_, giHist_, giMom_, giFilt_, geoHalf_, settings.giHistory, settings.giClamp * (half ? 1.414f : 1.0f) /* half the samples around a pixel are copies: the mean's error is that much larger than their count says */, settings.giAtrous, settings.giSigma, &out, settings.scatter ? 128u : 0u);
     Use(list, *out, D3D12_RESOURCE_STATE_COPY_SOURCE); Use(list, giPrev_, D3D12_RESOURCE_STATE_COPY_DEST);
     { D3D12_TEXTURE_COPY_LOCATION dst = {}, src = {}; dst.pResource = giPrev_.r.Get(); src.pResource = out->r.Get(); D3D12_BOX box = { 0, 0, 0, rhw_, rhh_, 1 };
       list->CopyTextureRegion(&dst, 0, 0, 0, &src, &box); }   // next frame's hits read it (further bounces); only the rendered rectangle
@@ -557,11 +559,14 @@ bool Passes::Lights(ID3D12GraphicsCommandList4* list, const Frame& frameIn, cons
     reset_ = lsReset_ || !carry;
     const UINT c = geoCur_, p = c ^ 1; const Constants& k = frame_.c;
     Tex* const rawT = hold ? &lsShare_[c] : &lsRaw_; if (hold) lsHeldAt_ = prepFrame_;
-    { Tex* srv[kSrvs - 4] = { &geo_[c], &geo_[p], nullptr, nullptr, reuse ? &lsRes_[p] : nullptr, centre || holdPrev ? &lsShare_[p] : nullptr }; Tex* uav[kUavs] = { rawT, signal ? &lsSig_ : reuse ? &lsRes_[c] : nullptr, &lsUd_, &lsUs_ };
+    // Reservoirs and averages are written only while a cell holds more lights than are looked at: after a break the textures are of an older time (StarMrGamer, Fallout4-RT pull request 28)
+    const bool resPrev = reuse && !lsReset_ && lsResAt_ + 1 == prepFrame_, accPrev = accumulate && !lsReset_ && lsAccAt_ + 1 == prepFrame_;
+    if (reuse) lsResAt_ = prepFrame_; if (accumulate) lsAccAt_ = prepFrame_;
+    { Tex* srv[kSrvs - 4] = { &geo_[c], &geo_[p], nullptr, nullptr, resPrev ? &lsRes_[p] : nullptr, centre || holdPrev ? &lsShare_[p] : nullptr }; Tex* uav[kUavs] = { rawT, signal ? &lsSig_ : reuse ? &lsRes_[c] : nullptr, &lsUd_, &lsUs_ };
       extAFormat_ = in.albedoFormat; Dispatch(list, P_LS_TRACE, "lights trace", rw, rh, srv, uav, half ? 1u : 0u, holdPrev ? 1u : 0u, 0, in.material, 0, in.albedo); extAFormat_ = DXGI_FORMAT_UNKNOWN; }
     Tex* ud = &lsUd_; Tex* us = &lsUs_;
     if (accumulate) {
-        Tex* srv[kSrvs - 4] = { &geo_[c], &geo_[p], &lsUd_, &lsUs_, &lsAccD_[p], &lsAccS_[p] }; Tex* uav[kUavs] = { &lsAccD_[c], &lsAccS_[c], nullptr, nullptr };
+        Tex* srv[kSrvs - 4] = { &geo_[c], &geo_[p], &lsUd_, &lsUs_, accPrev ? &lsAccD_[p] : nullptr, accPrev ? &lsAccS_[p] : nullptr }; Tex* uav[kUavs] = { &lsAccD_[c], &lsAccS_[c], nullptr, nullptr };
         Dispatch(list, P_LS_ACCUMULATE, "lights accumulate", rw, rh, srv, uav, 0, (std::max)(settings.lightsHistory, 1u), 0);
         ud = &lsAccD_[c]; us = &lsAccS_[c];
     }

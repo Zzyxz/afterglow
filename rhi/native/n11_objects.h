@@ -31,7 +31,7 @@ struct Device {
     std::mutex recycleLock; std::vector<ComPtr<ID3D12CommandAllocator>> recycleAllocators; subq::ListPool recycleLists; UINT64 recycled = 0;
     DescriptorPool srvPool, rtvPool, dsvPool, samplerPool;
     VisibleBlocks visible; UploadPool upload; PlacedPool placed; HeapPool pool;   // (declared before the graveyard: they must outlive what is buried). placed: F4RHI_PLACED=1; pool: F4RHI_PLACED=2 (n11_pool.h)
-    ComPtr<ID3D12RootSignature> rootGraphics, rootCompute;
+    ComPtr<ID3D12RootSignature> rootGraphics, rootCompute, rootComputeWide;   // Wide: for shaders that write past u7. A layout of its own, so that the pipelines stored for the usual one stay good
     // shader-visible samplers: tables of 16, one per distinct combination
     ComPtr<ID3D12DescriptorHeap> samplerHeap; SIZE_T samplerCpu = 0; UINT64 samplerGpu = 0; UINT samplerStep = 0, samplerTables = 0; std::mutex samplerLock;
     std::unordered_map<UINT64, UINT> samplerTableOf; std::vector<ComPtr<ID3D12DescriptorHeap>> oldSamplerHeaps; UINT samplerGen = 0, samplerUsed = 0;   // a full heap is replaced by a new one (samplerGen counts them); old ones stay for lists that name them
@@ -482,7 +482,7 @@ inline ShaderInfo ParseShader(const void* bytecode, SIZE_T size)
                 if (op == 89) { if (reg < 14) { o.cbMask |= 1u << reg; o.cbRows[reg] = p + 1 < total ? t[p + 1] : 0; if (reg + 1 > o.cbCount) o.cbCount = reg + 1; } }
                 else if (op == 90) { if (reg < 16) { o.samplerMask |= 1u << reg; if (reg + 1 > o.samplerCount) o.samplerCount = reg + 1; } }
                 else if (resource) { if (reg < ShaderInfo::kMaxSrv) { (reg < 64 ? o.srvMask : o.srvMaskHigh) |= 1ull << (reg & 63); o.srvDim[reg] = (unsigned char)(op == 88 ? SrvDimensionOf((tok >> 11) & 31) : D3D12_SRV_DIMENSION_BUFFER); if (reg + 1 > o.srvCount) o.srvCount = reg + 1; } }
-                else if (uav) { if (reg < 8) { o.uavMask |= 1u << reg; if (reg + 1 > o.uavCount) o.uavCount = reg + 1; } }
+                else if (uav) { if (reg < 64) { if (reg < 32) o.uavMask |= 1u << reg; if (reg + 1 > o.uavCount) o.uavCount = reg + 1; } }
             }
             i += len;
         }

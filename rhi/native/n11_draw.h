@@ -27,7 +27,7 @@ inline bool Context::HazardWithOutputs(const ShaderResourceView* v) const
 // texture, that level read as nothing, the coarse levels became 0 ("at the eye"), and everything near the camera went black: the Pip-Boy's glass.
 inline bool Context::WrittenByDispatch(const ShaderResourceView* v) const
 {
-    for (const UnorderedAccessView* u : csUav) if (u && u->core == v->core && Overlap(u->range, v->range)) return true;
+    for (UINT i = 0; i < csUavEnd; ++i) if (const UnorderedAccessView* u = csUav[i]; u && u->core == v->core && Overlap(u->range, v->range)) return true;
     return false;
 }
 inline unsigned char* Context::Rename(Buffer* b)
@@ -221,6 +221,7 @@ inline ID3D12PipelineState* Context::MakePipeline(bool mask)
     if (dev->dxil && !mask) { UINT have = 0, miss = 0; for (ShaderCore* s : bound) if (s) { if (s->dxil) ++have; else ++miss; } useDxil = have && !miss; if (have && miss) { ++dev->dxilPartial; if (g_shaders.log) Log("native: pipeline stays on the original shaders: %u of its stages have no replacement (keys vs %016llx ps %016llx hs %016llx ds %016llx gs %016llx; * marks the missing ones:%s%s%s%s%s)", miss, bound[0] ? bound[0]->key : 0ull, bound[1] ? bound[1]->key : 0ull, bound[2] ? bound[2]->key : 0ull, bound[3] ? bound[3]->key : 0ull, bound[4] ? bound[4]->key : 0ull, bound[0] && !bound[0]->dxil ? " *vs" : "", bound[1] && !bound[1]->dxil ? " *ps" : "", bound[2] && !bound[2]->dxil ? " *hs" : "", bound[3] && !bound[3]->dxil ? " *ds" : "", bound[4] && !bound[4]->dxil ? " *gs" : ""); } }
     shaders(false);
     p.BlendState = b->d12; p.SampleMask = sampleMask; p.RasterizerState = r->d12; p.DepthStencilState = d->d12; if (tops && !mask) p.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    TieBias(p);
     if (!dsv) { p.DepthStencilState.DepthEnable = FALSE; p.DepthStencilState.StencilEnable = FALSE; }
     else { if (dsv->readOnlyDepth) p.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO; if (!HasStencil(dsv->format)) p.DepthStencilState.StencilEnable = FALSE; else if (dsv->readOnlyStencil) p.DepthStencilState.StencilWriteMask = 0; }
     if (layout) { p.InputLayout.pInputElementDescs = layout->elements.data(); p.InputLayout.NumElements = (UINT)layout->elements.size(); }
@@ -255,7 +256,7 @@ inline ID3D12PipelineState* Context::MakePipeline(bool mask)
     }
     std::vector<unsigned char> planBlob; bool planned = false;
     for (int originals = useDxil ? 0 : 1; originals < 2; ++originals) {   // with the replacements first; if Direct3D 12 refuses that, with the originals
-        shaders(!originals); if (originals) p.RasterizerState = r->d12; p.CachedPSO = {}; stored = false; planned = false;
+        shaders(!originals); if (originals) { p.RasterizerState = r->d12; TieBias(p); } p.CachedPSO = {}; stored = false; planned = false;
         if (cache.active) {
             StableKey(p, stable);   // (of the bytes in the description: a pipeline on DXIL and the same one on the originals are two records)
             if (ComPtr<ID3D12PipelineState> ahead = cache.TakeAhead(stable)) { if (!originals) ++dev->dxilPipelines; dev->pso[hash] = ahead; recent.hash = hash; recent.pso = ahead.Get(); return recent.pso; }   // created by the cache's threads after the file was read
@@ -298,10 +299,10 @@ inline void Context::BindStage(Stage s, UINT rootBase)
     if (st.dirtyCb) { for (auto& a : st.cbAddr) a = ~0ull; st.dirtyCb = false; }
     const UINT rootMask = (s == kVS || s == kPS) ? kRootCbMask : 0u; bool table = false;
     for (UINT m = in.cbMask; m; m &= m - 1) {
-        unsigned long i; _BitScanForward(&i, m); Buffer* b = st.cb[i]; const D3D12_GPU_VIRTUAL_ADDRESS a = b ? AddressOf(b) : i == kTuneSlot && s == kPS ? dev->tune.gpu : dev->zeros.gpu;   // nothing bound: zeros (b11 of a pixel shader: the module's own constants, N11_SetTuning)
+        unsigned long i; _BitScanForward(&i, m); Buffer* b = st.cb[i]; const D3D12_GPU_VIRTUAL_ADDRESS a = b ? AddressOf(b) + st.cbFirst[i] * 16ull : i == kTuneSlot && s == kPS ? dev->tune.gpu : dev->zeros.gpu;   // nothing bound: zeros (b11 of a pixel shader: the module's own constants, N11_SetTuning)
         if (b && b->kind == Buffer::kGpu) RequireAll(&b->core.r, kBufferRead);
-        if (b && in.cbRows[i] > RowsOf(b)) {   // the buffer is smaller than the shader declares: Direct3D 11 reads zeros past its end, and an address alone would read whatever follows it
-            if (rootMask >> i & 1) { const D3D12_GPU_VIRTUAL_ADDRESS padded = PaddedConstants(b, in.cbRows[i]); st.cbAddr[i] = padded; list->SetGraphicsRootConstantBufferView(kRootCbBase + (s == kPS ? kRootCbPerStage : 0) + RootCbSlot(i), padded); }   // (cbAddr: what the list has; this branch never compares it, and a chunk of draw packets starts from it: GeoSnapshot)
+        if (b && in.cbRows[i] + st.cbFirst[i] > RowsOf(b)) {   // the buffer is smaller than the shader declares: Direct3D 11 reads zeros past its end, and an address alone would read whatever follows it
+            if (rootMask >> i & 1) { const D3D12_GPU_VIRTUAL_ADDRESS padded = PaddedConstants(b, in.cbRows[i], st.cbFirst[i]); st.cbAddr[i] = padded; list->SetGraphicsRootConstantBufferView(kRootCbBase + (s == kPS ? kRootCbPerStage : 0) + RootCbSlot(i), padded); }   // (cbAddr: what the list has; this branch never compares it, and a chunk of draw packets starts from it: GeoSnapshot)
             else table = true;
             continue;
         }
@@ -323,7 +324,8 @@ __declspec(noinline) inline void Context::BindCbTable(Stage s, UINT rootBase)
         const UINT i = first + k; D3D12_CONSTANT_BUFFER_VIEW_DESC d; Buffer* b = st.cb[i];
         const UINT rows = in.cbRows[i] > 4096 ? 4096 : in.cbRows[i]; bool padded = false;
         if (b && (in.cbMask >> i & 1)) {
-            if (rows > RowsOf(b)) { d.BufferLocation = PaddedConstants(b, rows); d.SizeInBytes = (UINT)AlignUp(rows * 16, 256); padded = true; }   // (see BindStage)
+            const UINT from = st.cbFirst[i]; if (rows + from > RowsOf(b)) { d.BufferLocation = PaddedConstants(b, rows, from); d.SizeInBytes = (UINT)AlignUp(rows * 16, 256); padded = true; }   // (see BindStage)
+            else if (from) { d.BufferLocation = AddressOf(b) + from * 16ull; d.SizeInBytes = (UINT)AlignUp(rows * 16, 256); }
             else { d.BufferLocation = AddressOf(b); d.SizeInBytes = (UINT)AlignUp(b->kind == Buffer::kGpu && rows * 16 > b->desc.ByteWidth ? rows * 16 : b->desc.ByteWidth, 256); }   // kGpu: the resource has zeros after the contents, up to 64 KB
         }
         else { d.BufferLocation = dev->zeros.gpu; d.SizeInBytes = 65536; }
@@ -372,17 +374,17 @@ __declspec(noinline) inline void Context::BindTables(Stage s, UINT rootBase)
 // A constant buffer smaller than the shader's declaration (rows of 16 bytes): its contents with zeros after them, in
 // upload memory of the open list. Made again for every draw that binds it so (the buffer's contents may have changed);
 // the game is not known to do this, and the log says so once if it does.
-__declspec(noinline) inline D3D12_GPU_VIRTUAL_ADDRESS Context::PaddedConstants(Buffer* b, UINT rows)
+__declspec(noinline) inline D3D12_GPU_VIRTUAL_ADDRESS Context::PaddedConstants(Buffer* b, UINT rows, UINT first)
 {
     { static std::atomic<bool> said{ false }; if (!said.exchange(true)) Log("native: a constant buffer of %u bytes is bound where the shader declares %u: a copy with zeros after it is bound instead, made at every such draw (said once)", b->desc.ByteWidth, rows * 16); }
-    if (rows > 4096) rows = 4096; const UINT bytes = rows * 16, have = b->desc.ByteWidth < bytes ? b->desc.ByteWidth : bytes;
+    if (rows > 4096) rows = 4096; const UINT bytes = rows * 16, skip = (std::min)(first * 16, b->desc.ByteWidth), left = b->desc.ByteWidth - skip, have = left < bytes ? left : bytes;
     // The same contents padded to the same length earlier in this list: that copy (a renamed buffer, the usual kind, gets
     // new memory with every Map(WRITE_DISCARD), so the same address means the same contents).
-    const Chunk& from = ChunkOf(b); PadEntry* e = b->kind == Buffer::kRenamed && from.gpu ? &padCache[(from.gpu >> 6 ^ rows) & 15] : nullptr;
+    const Chunk& from = ChunkOf(b); PadEntry* e = b->kind == Buffer::kRenamed && from.gpu && !first ? &padCache[(from.gpu >> 6 ^ rows) & 15] : nullptr;
     if (e && e->src == from.gpu && e->rows == rows && e->recId == rec->id) { g_paddedHits.fetch_add(1, std::memory_order_relaxed); return e->gpu; }
     g_paddedCopies.fetch_add(1, std::memory_order_relaxed); g_paddedBytes.fetch_add(bytes, std::memory_order_relaxed); Chunk c = TakeChunk(UploadPool::ClassFor(bytes), bytes); if (!c) return dev->zeros.gpu;
-    memcpy(c.cpu, from.cpu, have); memset(c.cpu + have, 0, bytes - have); rec->retired.push_back(c);
-    if (b->kind == Buffer::kRenamed && rows > b->padRows) { b->padRows = rows; b->padClass = UploadPool::ClassFor(bytes); }   // its next Map(WRITE_DISCARD) on the immediate context gets memory this long: this copy reads the contents back from upload memory, which is slow (0.45 ms a frame for 57 such draws in the game)
+    memcpy(c.cpu, static_cast<const char*>(static_cast<const void*>(from.cpu)) + skip, have); memset(c.cpu + have, 0, bytes - have); rec->retired.push_back(c);
+    if (b->kind == Buffer::kRenamed && !first && rows > b->padRows) { b->padRows = rows; b->padClass = UploadPool::ClassFor(bytes); }   // its next Map(WRITE_DISCARD) on the immediate context gets memory this long: this copy reads the contents back from upload memory, which is slow (0.45 ms a frame for 57 such draws in the game)
     if (e) { e->src = from.gpu; e->rows = rows; e->recId = rec->id; e->gpu = c.gpu; }
     return c.gpu;
 }
@@ -575,11 +577,12 @@ inline void Context::PrepareCompute()
     Note("dispatch"); CheckAlive(dev, "start of a dispatch"); hitch::Scope hs(hitch::kDraw);
     StageState& st = stage[kCS]; if (!st.shader || FAILED(Open())) return;
     ID3D12GraphicsCommandList* list = rec->list.Get();
-    if (!computeRootSet) { list->SetComputeRootSignature(dev->rootCompute.Get()); computeRootSet = true; st.dirtyCb = st.dirtySrv = st.dirtySampler = true; dirtyUav = true; }
+    const bool wide = st.shader->info.uavCount > kUavSlots;
+    if (!computeRootSet || wide != computeRootWide) { list->SetComputeRootSignature(wide ? dev->rootComputeWide.Get() : dev->rootCompute.Get()); computeRootSet = true; computeRootWide = wide; st.dirtyCb = st.dirtySrv = st.dirtySampler = true; dirtyUav = true; }
     if (dirtyUav) st.dirtySrv = true;   // other outputs: which views collide with them has changed
     const ShaderInfo& in = st.shader->info;
     bool writes = false;
-    for (UINT i = 0; i < in.uavCount && i < kUavSlots; ++i) if (UnorderedAccessView* u = csUav[i]) { Require(&u->core->r, u->range, u->core, D3D12_RESOURCE_STATE_UNORDERED_ACCESS); if (u->counter.res) RequireAll(&u->counter, D3D12_RESOURCE_STATE_UNORDERED_ACCESS); writes = true; }
+    for (UINT i = 0; i < in.uavCount && i < kCsUavSlots; ++i) if (UnorderedAccessView* u = csUav[i]) { Require(&u->core->r, u->range, u->core, D3D12_RESOURCE_STATE_UNORDERED_ACCESS); if (u->counter.res) RequireAll(&u->counter, D3D12_RESOURCE_STATE_UNORDERED_ACCESS); writes = true; }
     if (writes) { D3D12_RESOURCE_BARRIER b = {}; b.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV; list->ResourceBarrier(1, &b); }   // Direct3D 11 runs dispatches in order: this one sees what the last one wrote
     in.EachSrv([&](UINT i) { if (st.srv[i] && !WrittenByDispatch(st.srv[i])) Require(&st.srv[i]->core->r, st.srv[i]->range, st.srv[i]->core, ReadStateOf(st.srv[i]->core)); });
     for (UINT i = 0; i < in.cbCount; ++i) if (st.cb[i] && st.cb[i]->kind == Buffer::kGpu) RequireAll(&st.cb[i]->core.r, kBufferRead);
@@ -591,7 +594,7 @@ inline void Context::PrepareCompute()
         if (it != dev->pso.end()) p = it->second.Get();
         else {
             hitch::Scope hsPso(hitch::kPsoOther);
-            D3D12_COMPUTE_PIPELINE_STATE_DESC d = {}; d.pRootSignature = dev->rootCompute.Get(); d.CS.pShaderBytecode = cs->s.bytes.data(); d.CS.BytecodeLength = cs->s.bytes.size();
+            D3D12_COMPUTE_PIPELINE_STATE_DESC d = {}; d.pRootSignature = wide ? dev->rootComputeWide.Get() : dev->rootCompute.Get(); d.CS.pShaderBytecode = cs->s.bytes.data(); d.CS.BytecodeLength = cs->s.bytes.size();
             PipelineCache& cache = dev->psoCache; UINT64 stable[2] = {}; bool stored = false;
             ComPtr<ID3D12PipelineState> made; HRESULT hr = S_OK;
             bool useDxil = dev->dxil && cs->s.dxil;   // the replacement shader (n11_dxil.h): one stage, so nothing to mix
@@ -599,7 +602,7 @@ inline void Context::PrepareCompute()
             for (int originals = useDxil ? 0 : 1; originals < 2 && !made; ++originals) {   // with the replacement first; if Direct3D 12 refuses that, with the original
                 d.CS.pShaderBytecode = originals ? cs->s.bytes.data() : cs->s.dxil; d.CS.BytecodeLength = originals ? cs->s.bytes.size() : cs->s.dxilSize; d.CachedPSO = {}; stored = false;
                 std::vector<unsigned char> planBlob; bool planned = false;
-                if (cache.active) { StableKey(d, stable); made = cache.TakeAhead(stable); if (!made) stored = cache.Find(stable, &d.CachedPSO); if (!made && !stored && (planned = dev->psoPlan.Take(stable, planBlob)) == true) { d.CachedPSO.pCachedBlob = planBlob.data(); d.CachedPSO.CachedBlobSizeInBytes = planBlob.size(); } }   // (F4RHI_PSOPLAN, n11_plan.h)
+                if (cache.active && !wide) { StableKey(d, stable); made = cache.TakeAhead(stable); if (!made) stored = cache.Find(stable, &d.CachedPSO); if (!made && !stored && (planned = dev->psoPlan.Take(stable, planBlob)) == true) { d.CachedPSO.pCachedBlob = planBlob.data(); d.CachedPSO.CachedBlobSizeInBytes = planBlob.size(); } }   // (F4RHI_PSOPLAN, n11_plan.h)
                 if (!made) {
                     hr = dev->d12->CreateComputePipelineState(&d, IID_PPV_ARGS(&made));
                     if (stored && FAILED(hr) && !IsLoss(hr) /* hitch-s1d */) { cache.Reject(hr); stored = false; d.CachedPSO = {}; hr = dev->d12->CreateComputePipelineState(&d, IID_PPV_ARGS(&made)); }
@@ -607,8 +610,8 @@ inline void Context::PrepareCompute()
                     if (planned && SUCCEEDED(hr)) ++dev->psoPlan.hits;
                     if (FAILED(hr) && !originals && !IsLoss(hr)) { if (++dev->dxilFallbacks <= 32) Log("native: compute pipeline state with the replacement shader -> 0x%08lx; made from the original shader instead (key %016llx)", hr, cs->s.key); continue; }
                     if (IsLoss(hr)) ReportLoss(dev, "compute pipeline creation");
-                    if (FAILED(hr)) Log("native: compute pipeline state -> 0x%08lx", hr);
-                    if (stored) ++cache.loaded; else if (cache.active && SUCCEEDED(hr)) cache.Add(stable, made.Get(), nullptr, &d);
+                    if (FAILED(hr)) Log("native: compute pipeline state -> 0x%08lx (shader %016llx, %zu bytes: constant buffers 0x%x, resources up to t%u, unordered access 0x%x, samplers 0x%x)", hr, cs->s.key, cs->s.bytes.size(), cs->s.info.cbMask, cs->s.info.srvCount, cs->s.info.uavMask, cs->s.info.samplerMask);
+                    if (stored) ++cache.loaded; else if (cache.active && !wide && SUCCEEDED(hr)) cache.Add(stable, made.Get(), nullptr, &d);
                     ++dev->psoCreated;
                 }
                 if (made && !originals) ++dev->dxilPipelines;
@@ -621,8 +624,8 @@ inline void Context::PrepareCompute()
     list->SetPipelineState(p); currentPso = nullptr; dirtyPipeline = true;
     BindStage(kCS, 0); if (rebind) { rebind = false; BindStage(kCS, 0); }
     if (dirtyUav && in.uavCount) {
-        D3D12_CPU_DESCRIPTOR_HANDLE cpu; D3D12_GPU_DESCRIPTOR_HANDLE gpu; AllocVisible(in.uavCount, &cpu, &gpu); D3D12_CPU_DESCRIPTOR_HANDLE src[kUavSlots];
-        for (UINT i = 0; i < in.uavCount; ++i) src[i] = i < kUavSlots && csUav[i] ? csUav[i]->handle : dev->nullUav;
+        D3D12_CPU_DESCRIPTOR_HANDLE cpu; D3D12_GPU_DESCRIPTOR_HANDLE gpu; AllocVisible(in.uavCount, &cpu, &gpu); D3D12_CPU_DESCRIPTOR_HANDLE src[kCsUavSlots];
+        for (UINT i = 0; i < in.uavCount; ++i) src[i] = i < kCsUavSlots && csUav[i] ? csUav[i]->handle : dev->nullUav;
         dev->d12->CopyDescriptors(1, &cpu, &in.uavCount, in.uavCount, src, nullptr, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
         list->SetComputeRootDescriptorTable(2, gpu);
     }
@@ -638,7 +641,7 @@ inline void Context::OutputUavStates()
 }
 inline void Context::BindOutputUavs()
 {
-    dirtyOmUav = false; StageState& st = stage[kPS]; if (!st.shader || !st.shader->info.uavCount) return; const UINT n = st.shader->info.uavCount;
+    dirtyOmUav = false; StageState& st = stage[kPS]; if (!st.shader || !st.shader->info.uavCount) return; const UINT n = (std::min)(st.shader->info.uavCount, (UINT)kUavSlots);
     D3D12_CPU_DESCRIPTOR_HANDLE cpu; D3D12_GPU_DESCRIPTOR_HANDLE gpu; AllocVisible(n, &cpu, &gpu); D3D12_CPU_DESCRIPTOR_HANDLE src[kUavSlots];
     for (UINT i = 0; i < n; ++i) src[i] = i < kUavSlots && omUav[i] ? omUav[i]->handle : dev->nullUav;
     dev->d12->CopyDescriptors(1, &cpu, &n, n, src, nullptr, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);

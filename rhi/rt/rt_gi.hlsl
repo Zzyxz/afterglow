@@ -140,12 +140,12 @@ groupshared GiSlot gs_slot[GN];
 groupshared uint gs_list[2 * GN], gs_front, gs_back;   // gs_list: sun rays from the front, lamp rays from the back
 uint2 PackC(float3 c) { c = min(c, 65000); return uint2(f32tof16(c.x) | f32tof16(c.y) << 16, f32tof16(c.z)); }
 float3 UnpackC(uint2 v) { return float3(f16tof32(v.x & 0xffff), f16tof32(v.x >> 16), f16tof32(v.y)); }
-bool GiRay(uint2 hp, out float3 from, out float3 d)
+bool GiRay(uint2 hp, uint k, out float3 from, out float3 d)
 {
     uint2 px = hp * p_a; float3 pos; from = 0; d = float3(0, 0, 1);
     if (px.x >= (uint)g_size.x || px.y >= (uint)g_size.y || !SurfaceAt(px, pos)) return false;
     float3 n = ShadingNormal(px); from = pos + n * Bias(length(pos - g_cameraPos));
-    d = CosineSample(n, float2(Rand(hp, g_frame, 0), Rand(hp, g_frame, 1))); return true;
+    d = CosineSample(n, float2(Rand(hp, k, 0), Rand(hp, k, 1))); return true;
 }
 [numthreads(GG, GG, 1)]
 void tracePacked(uint3 group : SV_GroupID, uint3 at2 : SV_GroupThreadID, uint s : SV_GroupIndex)
@@ -154,7 +154,7 @@ void tracePacked(uint3 group : SV_GroupID, uint3 at2 : SV_GroupThreadID, uint s 
     if (s == 0) { gs_front = 0; gs_back = 0; }
     gs_slot[s].sun = 0; gs_slot[s].lamp = 0;
     GroupMemoryBarrierWithGroupSync();
-    float3 from, d, base = 0; float t = 0; bool surface = GiRay(hp, from, d);
+    float3 from, d, base = 0; float t = 0; bool surface = GiRay(hp, k, from, d);
     if (surface) {
         RtHit h;
         if (Closest(from, d, 0, g_giRayLength, h)) {
@@ -187,6 +187,66 @@ void tracePacked(uint3 group : SV_GroupID, uint3 at2 : SV_GroupThreadID, uint s 
     float3 c = base + UnpackC(gs_slot[s].sun) + UnpackC(gs_slot[s].lamp);
     float l = Luma(c); if (l > g_giClamp) c *= g_giClamp / l;
     u_0[hp] = float4(c, p_a == 1 ? 1 : t);
+}
+// traceHalf (Settings::giHalf; F4RHI_GI_HALF): half the pixels a frame, in a checkerboard that swaps every frame, the rays packed as above. A thread has two pixels
+// side by side: it traces one and fills the other from the traced ones around it on the same surface, so no part of a wave stands idle. After StarMrGamer's
+// F4RHI_GI_CHECKER (Fallout4-RT pull request 27), written anew for the packed lists.
+groupshared float4 gs_lit[GN], gs_at[GN];
+uint2 HalfOf(uint2 id) { return uint2(id.x * 2 + ((id.y + g_frame) & 1), id.y); }
+[numthreads(GG, GG, 1)]
+void traceHalf(uint3 group : SV_GroupID, uint3 at2 : SV_GroupThreadID, uint s : SV_GroupIndex)
+{
+    uint2 corner = group.xy * GG; const uint2 id = corner + at2.xy, hp = HalfOf(id), gap = uint2(id.x * 2 + 1 - (hp.x & 1), id.y); uint k = g_frame >> 1, at;   // (a pixel traced every other frame still gets every member of its sequence)
+    if (s == 0) { gs_front = 0; gs_back = 0; }
+    gs_slot[s].sun = 0; gs_slot[s].lamp = 0;
+    GroupMemoryBarrierWithGroupSync();
+    float3 from, d, base = 0; float t = 0; bool surface = GiRay(hp, k, from, d);
+    if (surface) {
+        RtHit h;
+        if (Closest(from, d, 0, g_giRayLength, h)) {
+            float3 p = from + d * h.t; bool lit; base = ShadeUnlit(hp, k, p, h, lit); t = h.t;
+            if (lit) {
+                float3 off = p + h.normal * g_rayBias; gs_slot[s].from = off; gs_slot[s].body = g_rtBody;   // (the ray may be traced by another pixel's lane)
+                float nl = (g_flags & RT_FLAG_SUN) ? dot(h.normal, g_toSun) : 0;
+                if (nl > 0) { gs_slot[s].sun = PackC(h.albedo * g_sunColor * nl); InterlockedAdd(gs_front, 1, at); gs_list[at] = s; }
+                uint first, lights; bool grid;
+                if (LightList(p, first, lights, grid)) {
+                    float3 to; float tMax; float3 c = h.albedo * LocalLightPick(p, h.normal, Rand(hp, k, 4), Rand(hp, k, 5), first, lights, grid, to, tMax);
+                    if (tMax < 0) base += c;
+                    else if (any(c > 0)) { gs_slot[s].lamp = PackC(c); gs_slot[s].to = to; gs_slot[s].tMax = tMax; InterlockedAdd(gs_back, 1, at); gs_list[2 * GN - 1 - at] = s; }
+                }
+            }
+        } else { base = Sky(d); if (g_flags & RT_FLAG_OCCLUDER_DIST) t = min(g_giRayLength, 60000.0); }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint suns = gs_front, rays = suns + gs_back;
+    for (uint r = s; r < rays; r += GN) {
+        bool sun = r < suns; uint o = sun ? gs_list[r] : gs_list[2 * GN - 1 - (r - suns)]; uint2 op = HalfOf(corner + uint2(o % GG, o / GG));
+        float3 to = sun ? SunSample(float2(Rand(op, k, 2), Rand(op, k, 3))) : gs_slot[o].to; g_rtBody = gs_slot[o].body;
+        float3 v = Visibility(gs_slot[o].from, to, 0, sun ? g_shadowRayLength : gs_slot[o].tMax);
+        if (sun) gs_slot[o].sun = PackC(UnpackC(gs_slot[o].sun) * v); else gs_slot[o].lamp = PackC(UnpackC(gs_slot[o].lamp) * v);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    const bool in0 = all(hp * p_a < uint2(g_size)), in1 = all(gap * p_a < uint2(g_size));
+    float3 c = 0; if (surface) { c = base + UnpackC(gs_slot[s].sun) + UnpackC(gs_slot[s].lamp); float l = Luma(c); if (l > g_giClamp) c *= g_giClamp / l; }
+    gs_lit[s] = float4(c, t); gs_at[s] = in0 ? t_geo.Load(int3(hp * p_a, 0)) : 0; if (in0) u_0[hp] = float4(c, t);
+    GroupMemoryBarrierWithGroupSync();
+    if (!in1) return;
+    const float4 g = t_geo.Load(int3(gap * p_a, 0)); if (g.w <= 0) { u_0[gap] = 0; return; }
+    const int side = (hp.x & 1) ? 1 : -1; float4 sum = 0, loose = 0; float w = 0, lw = 0;   // the traced ones left, right, above and below (those this group has)
+    const int2 near[4] = { int2(at2.xy), int2(at2.xy) + int2(side, 0), int2(at2.xy) + int2(0, -1), int2(at2.xy) + int2(0, 1) };
+    for (uint j = 0; j < 4; ++j) {
+        if (any(near[j] < 0) || any(near[j] >= GG)) continue;
+        const uint q = near[j].y * GG + near[j].x; const float4 gq = gs_at[q]; if (gq.w <= 0) continue;
+        const float v = pow(saturate(dot(gq.xyz, g.xyz)), 8) * exp(-abs(gq.w - g.w) / (0.02 * g.w + 1)); sum += gs_lit[q] * v; w += v;
+        const float u = (0.15 + saturate(dot(gq.xyz, g.xyz))) * exp(-abs(gq.w - g.w) / (0.12 * g.w)); loose += gs_lit[q] * u; lw += u;   // grass and twigs: no two pixels face one way, the denoiser averages them by distance as well
+    }
+    if (w > 0.05) { u_0[gap] = sum / w; return; }
+    if (lw > 0.15) { u_0[gap] = loose / lw; return; }
+    float3 o2, d2; float4 own = 0; if (GiRay(gap, k, o2, d2)) {   // nothing of its surface around it: a ray of its own
+        RtHit h; if (Closest(o2, d2, 0, g_giRayLength, h)) { own.rgb = Shade(gap, k, o2 + d2 * h.t, d2, h); own.a = h.t; } else own.rgb = Sky(d2);
+        float l = Luma(own.rgb); if (l > g_giClamp) own.rgb *= g_giClamp / l; }
+    u_0[gap] = own;
 }
 #endif
 // Outlier split (rtp::Settings::giHalfSplit; F4RHI_RR_GIHALF=2; dispatch of the upsample's shader over the HALF

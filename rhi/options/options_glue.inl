@@ -24,7 +24,7 @@ static bool OptionApply(int, const char* name, const char* value)
     if (!strcmp(n, "LOADSCALE")) { g_loadScale.asked = -1; return true; }       // (a bracket already open closes on its own state: stage 2 looks at `saved`)
     if (!strcmp(n, "PIPBOYSCALE")) { g_menuScale.pipAsked = -1; return true; }
     if (!strcmp(n, "POSTSCALE")) { g_menuScale.postAsked = -1; return true; }
-    for (const char* k : { "HDR_PAPERWHITE", "HDR_PEAK", "HDR_COLOUR", "LAMPAIR", "LAMPAIR_RAYS", "WETGROUND", "RAINBOW", "LOWSUN", "CLOUDS", "CLOUDSHADOWS", "SMOKE", "OPTIONS_KEY", "CHARLIGHT", "SKIN", "HAIR", "FIRE", "FIRE_LIGHT", "FOAM", "WATER_COLOUR", "MIRROR_MOTION", "GI_SHADE", "GI_SKY", "GLASS_LIGHT", "WAVES", "FOG_BRIGHT", "FOG_FAR", "FOG_STYLE", "AIR", "AIR_WARM", "GRASS_FAR", "FARLAND", "CLASSIC", "CLASSIC_SELF", "CLASSIC_WASD", "CLASSIC_CLEANSTEP", "CLASSIC_SECTIONS", "CLASSIC_BOUNCES", "CLASSIC_PIPLIGHT", "FAR_COLOUR", "GI_COLOUR", "GI_SUNSCALE", "DLSS_RR_HUE", "COUNTER" }) if (!strcmp(n, k)) return true;   // (read again within half a second, through f4opt::Env)
+    for (const char* k : { "PICTURE_BRIGHT", "PICTURE_CONTRAST", "PICTURE_COLOUR", "HDR_PAPERWHITE", "HDR_PEAK", "HDR_COLOUR", "LAMPAIR", "LAMPAIR_RAYS", "WETGROUND", "RAINBOW", "LOWSUN", "CLOUDS", "CLOUDSHADOWS", "SMOKE", "OPTIONS_KEY", "CHARLIGHT", "SKIN", "HAIR", "FIRE", "FIRE_LIGHT", "FOAM", "WATER_COLOUR", "MIRROR_MOTION", "GI_SHADE", "GI_SKY", "GLASS_LIGHT", "WAVES", "FOG_BRIGHT", "FOG_FAR", "FOG_STYLE", "AIR", "AIR_WARM", "GRASS_FAR", "FARLAND", "CLASSIC", "CLASSIC_SELF", "CLASSIC_WASD", "CLASSIC_CLEANSTEP", "CLASSIC_SECTIONS", "CLASSIC_BOUNCES", "CLASSIC_PIPLIGHT", "FAR_COLOUR", "GI_COLOUR", "GI_HALF", "GI_SUNSCALE", "DLSS_RR_HUE", "COUNTER" }) if (!strcmp(n, k)) return true;   // (read again within half a second, through f4opt::Env)
     if (!strncmp(n, "FOV_", 4)) { fovopt::again = true; return true; }
     if (!strcmp(n, "FLARESCALE")) { g_flareAsked = -1; return true; }
     if (!strcmp(n, "DLSS_HDR")) return true;   // (DlssHdrPresent reads it again within a quarter of a second)
@@ -106,7 +106,7 @@ static const IngameLook kIngameLook[] = {
     { "F4RHI_AO",                 "Ray-traced ambient occlusion",        0, 0, 0, nullptr, nullptr },
     { "F4RHI_CONTACTSHADOWS",     "Contact shadows",                     0, 0, 0, nullptr, nullptr },
 };
-static const char* const kIngameRestart[] = { "F4RHI_DLSS", "F4RHI_UPSCALER", "F4RHI_DLSS_RR", "F4RHI_SHADOWS", "F4RHI_SOFTSHADOWS", "F4RHI_GI", "F4RHI_CONTACTSHADOWS", "F4RHI_AO", "F4RHI_LIGHTSHADOWS", "F4RHI_METAL", "F4RHI_RTREFLECT", "F4RHI_RTREFLECT_WATER", "F4RHI_GODRAYS", "F4RHI_HDR", "F4RHI_SPEEDFIX" };
+static const char* const kIngameRestart[] = { "F4RHI_DLSS", "F4RHI_UPSCALER", "F4RHI_FSR_VERSION", "F4RHI_DLSS_RR", "F4RHI_SHADOWS", "F4RHI_SOFTSHADOWS", "F4RHI_GI", "F4RHI_CONTACTSHADOWS", "F4RHI_AO", "F4RHI_LIGHTSHADOWS", "F4RHI_METAL", "F4RHI_RTREFLECT", "F4RHI_RTREFLECT_WATER", "F4RHI_GODRAYS", "F4RHI_HDR", "F4RHI_SPEEDFIX" };
 static bool IngameAsked() { static int v = -1; if (v < 0) v = EnvIs("F4RHI_OPTIONS_INGAME", "1") ? 1 : 0; return v == 1; }
 
 // gameplay: the rows of the Gameplay page (the group of that name; classic/gamemenu.inl puts them there), else those of the Display page.

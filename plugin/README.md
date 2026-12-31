@@ -90,6 +90,7 @@ switched off again or the mod is removed.
 | Screen Space Shadows | contact shadows |
 | Light Limit Fix | lamp shadows |
 | Vanilla PBR | GGX lighting, metal surfaces, reflections |
+| True PBR (development builds after 0.6.0; not tested yet) | GGX lighting, metal surfaces, reflections, realistic skin and hair |
 | Dynamic Cubemaps | reflections |
 | Subsurface Scattering | realistic skin |
 | Water Effects, Unified Water | better water: reflections, waves, foam, depth |

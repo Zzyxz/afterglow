@@ -305,6 +305,21 @@ static void StatPresent(IDXGISwapChain* chain, bool native)   // right before th
     else { std::lock_guard<std::mutex> l(s.m); delay = s.doneN ? s.doneSum / s.doneN : 0; s.doneSum = 0; s.doneN = 0; }
     fprintf(s.f, "%.3f,%llu,%llu,%.2f\n", now, (unsigned long long)s.frames, shown, delay); fflush(s.f);
 }
+// The game aims at 60 pictures a second divided by iPresentInterval:Display (BSGraphics::CreateD3DAndSwapChain 0x141d17460): with the usual 1 it asks for every 2nd refresh of a 120 Hz display,
+// every 3rd of a 144 Hz one and every 4th at 240 Hz. Its speed is right at any rate here (F4RHI_SPEEDFIX), so 1 means every refresh. 2 and more, set by hand, stay as the game
+// works them out. (Fallout4-RT 1.4.4, issue 31.)
+static bool PresentIntervalIsOne()
+{
+    if (!GameKnown()) return false;
+    __try { const char* const s = reinterpret_cast<const char*>(GetModuleHandleA(nullptr)) + RVA(0x384fcb0); const char* const name = *reinterpret_cast<const char* const*>(s + 0x10); return name && !strcmp(name, "iPresentInterval:Display") && *reinterpret_cast<const UINT*>(s + 8) == 1; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+static UINT EveryRefresh(UINT asked)
+{
+    static const bool one = PresentIntervalIsOne();
+    static std::atomic<bool> said{ false }; if (!said.exchange(true)) Log("present: the game asks for a picture at every %u. refresh of the display; %s", asked, one ? "it gets every refresh (iPresentInterval=1)" : "kept (iPresentInterval is not 1)");
+    return one ? 1 : asked;
+}
 class ProxySwapChain final : public IDXGISwapChain {
 public:
     ProxySwapChain(ComPtr<IDXGISwapChain3> real, const DXGI_SWAP_CHAIN_DESC& asked, UINT realFlags)
@@ -372,7 +387,7 @@ public:
     HRESULT STDMETHODCALLTYPE Present(UINT sync, UINT flags) override
     {
         if (flags & DXGI_PRESENT_TEST) return m_real->Present(sync, flags);
-        { static int over = -2; if (over == -2) { char e[8]; over = GetEnvironmentVariableA("F4RHI_SYNC", e, sizeof e) ? atoi(e) : -1; if (over >= 0) Log("present: sync interval %d from F4RHI_SYNC (the game asks for %u)", over, sync); } if (over >= 0) sync = (UINT)over; }   // F4RHI_SYNC=0: measurements with frames presented but not held to the display's rate
+        { static int over = -2; if (over == -2) { char e[8]; over = GetEnvironmentVariableA("F4RHI_SYNC", e, sizeof e) ? atoi(e) : -1; if (over >= 0) Log("present: sync interval %d from F4RHI_SYNC (the game asks for %u)", over, sync); } if (over >= 0) sync = (UINT)over; else if (sync > 1) sync = EveryRefresh(sync); }   // F4RHI_SYNC=0: measurements with frames presented but not held to the display's rate
         FrameCap();
         m_stats.Frame(m_real3 ? "D3D11On12" : g.mode == 2 ? "two devices" : g.mode == 3 ? "native Direct3D 12" : "Direct3D 11");
         if (!m_real3) StatPresent(m_real.Get(), g.mode == 3);
@@ -1466,6 +1481,11 @@ static Scene scene;
 static double g_worldInViewMs = 0;      // when the draw count (over 1200 a frame) or the ray tracing scene (300 objects) first said the world is on screen (0: not yet); tests only
 static std::atomic<UINT64> g_worldLitAt{ ~0ull / 2 };   // the present before which the game last lit its world (F4RHI_CullMark(1))
 static UINT64 g_presentIndex = 0;        // counts the game's Present calls
+static bool GiHalf()   // F4RHI_GI_HALF=1 (F10, live): the bounced light's rays from every other half-resolution pixel, the rest next frame ("rttune 65536": the other way round)
+{
+    static int on = 0; static UINT64 readAt = ~0ull; if (readAt == ~0ull || g_presentIndex - readAt >= 30) { readAt = g_presentIndex; on = EnvIs("F4RHI_GI_HALF", "1"); }
+    return (on != 0) != ((g_rtTune & 65536) != 0);
+}
 static int g_viewOn = 0;                 // the debug view shown at Present (0 none)
 
 static void SceneTouch(const void* geometry, const MeshKey& key, const float* xf, UINT hints);
@@ -4317,7 +4337,7 @@ static void RtNextEndOfFrame(void* rendererData, void* renderTargetManager);
 static void FwdClear();   // forward surfaces (F4RHI_DXIL_RT), further down
 static void FogTick();   // F4RHI_FOG_FAR, further down
 namespace metal { static void Start(); static void Tick(); static float knobs[4]; } static void ColourTick(); static float g_skinHair[2] = {}; static float g_bounceGrey = 0; static float g_rrHue = 1;   // F4RHI_HDR_COLOUR, F4RHI_FAR_COLOUR, F4RHI_GI_COLOUR (1 - the share), further down
-namespace bumps { static void Tick(); } namespace stuck { static void Tick(); }   // camera/bumps.inl, gamefix/stuck.inl
+namespace bumps { static void Tick(); } namespace doorstep { static void Tick(); } namespace stuck { static void Tick(); }   // camera/bumps.inl, gamefix/stuck.inl
 namespace fovopt { static void Tick(); }      // F4RHI_FOV_FIRST, F4RHI_FOV_THIRD: camera/fov.inl
 namespace fargrass { static void Tick(); }   // F4RHI_GRASS_FAR: grass/far_grass.inl
 extern "C++" { namespace campath { static void Tick(); static void Counter(const game::RendererData* rd); static bool WalkTo(const char* s); static bool Holding(); } namespace optwin { static void Frame(const game::RendererData* rd); static void FrameStart(); static bool Console(const char* c); } }   // F4RHI_PATH, F4RHI_COUNTER: camera/path.inl; options/options_window.inl
@@ -4344,7 +4364,7 @@ static void PostScalePresent();   // dlss/menu_scale.inl (F4RHI_POSTSCALE, F4RHI
 __declspec(dllexport) void __stdcall F4RHI_Frame(void* rendererData, void* renderTargetManager, void* mainContext)
 {
     joblog::FrameMark jobFrame; hitchrep::Frame(); hitch::Scope hsFrame(hitch::kDllOther);   // hitch: the frame's line, then this function's own time
-    scenejobs::FeedArm(); loadhold::Frame(); gameload::Frame(); FogTick(); ColourTick(); metal::Tick(); VramTick(); TexRangeTick(); fargrass::Tick(); fovopt::Tick(); WetHoldTick(); bumps::Tick(); stuck::Tick(); campath::Tick(); if (!GameNew()) classic::Frame();   // hitch
+    scenejobs::FeedArm(); loadhold::Frame(); gameload::Frame(); FogTick(); ColourTick(); metal::Tick(); VramTick(); TexRangeTick(); fargrass::Tick(); fovopt::Tick(); WetHoldTick(); bumps::Tick(); doorstep::Tick(); stuck::Tick(); campath::Tick(); if (!GameNew()) classic::Frame();   // hitch
     { static bool profAsked = false; if (!profAsked && OnMainThread()) { profAsked = true; if (EnvIs("F4RHI_PROFILE", "1")) prof::Start(); } }
     { static bool stacksAsked = false; if (!stacksAsked) { stacksAsked = true; char t[16]; if (GetEnvironmentVariableA("F4RHI_STACKS", t, sizeof t) && atoi(t) > 0) prof::StartStacks(atoi(t)); } }
     static int on = 0; static bool wasDown = false, said = false, envRead = false;
@@ -5561,6 +5581,7 @@ static void LightSetsTake(LightSets& t, UINT64 lightBytes, UINT64 gridBytes, Com
     light = s.light; lightAt = static_cast<rtp::Light*>(s.lightAt); grid = s.grid; gridAt = static_cast<UINT*>(s.gridAt); t.now = pick; ++t.taken; ++g_lightSetTaken;
 }
 struct RtNext {
+    bool sunDark = false;   // the sun gives no light this frame: its shadows are not traced
     bool failed = false; UINT width = 0, height = 0;
     rtp::Passes passes;
     rtnrd::Denoiser nrd; bool nrdLost = false; UINT nrdW = 0, nrdH = 0;   // F4RHI_RTDENOISE=nrd; nrdW, nrdH: the rendered rectangle NRD's textures were made for (0: NRD is not running)
@@ -6031,6 +6052,10 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
     if (!reading || !ReadCameraMore(pick.picked, &more)) return 0;
     const bool haveSun = ReadSun(ray.toSun), haveLight = ReadSunAndAmbient(&lr);
     if (!haveSun) want &= ~1;
+    {   // A sun that gives no light at all (most interiors): its mask would be multiplied into black, so nothing is traced for it and RtNextSunMask says "done" (StarMrGamer, Fallout4-RT pull request 29). F4RHI_RTSUNSKIP=0, "rttune 16384": traced all the same
+        static const bool on = !EnvIs("F4RHI_RTSUNSKIP", "0"); const bool dark = on && !(g_rtTune & 16384) && haveSun && haveLight && !(lr.sun[0] > 0 || lr.sun[1] > 0 || lr.sun[2] > 0);
+        static int times = 0; if (dark != rn.sunDark && times < 40) { ++times; Log("rt passes: the sun's colour is %.4f %.4f %.4f (interior %d): %s", lr.sun[0], lr.sun[1], lr.sun[2], (int)lr.interior, dark ? "its shadows are not traced" : "its shadows are traced"); }
+        rn.sunDark = dark; if (dark) want &= ~1; }
     if (!haveLight) want &= ~(2 | 16 | 32);
     if (!want && !lamps) return 0;
     memcpy(ray.posAdjust, cam.posAdjust, sizeof ray.posAdjust); memcpy(g_cameraPos, cam.posAdjust, sizeof g_cameraPos);
@@ -6298,7 +6323,9 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
 
         {   // F4RHI_GI_PACK=0 | 1: the indirect light's shadow rays gathered into lists before they are traced (rt_gi.hlsl, tracePacked; the same picture). Unset: on AMD's cards, where it more than halves the trace; not measured on others
             static int pack = -1; if (pack < 0) { char e[8]; pack = GetEnvironmentVariableA("F4RHI_GI_PACK", e, sizeof e) ? e[0] != '0' : AdapterVendor() == 0x1002; Log("rt passes: indirect light traced with %s (F4RHI_GI_PACK)", pack ? "packed shadow rays" : "each pixel's own shadow rays"); }
-            rn.passes.settings.giPacked = rn.restir.settings.packed = (pack != 0) != ((g_rtTune & 512) != 0); static const bool flat = EnvIs("F4RHI_RTSKIPFLAT", "1") || (AdapterVendor() == 0x1002 && !EnvIs("F4RHI_RTSKIPFLAT", "0")); /* unset: on for AMD's cards, a third of the shadow denoiser's time in a street */ rn.passes.settings.atrousSkipFlat = flat != ((g_rtTune & 1024) != 0); }
+            rn.passes.settings.giPacked = rn.restir.settings.packed = (pack != 0) != ((g_rtTune & 512) != 0); static const bool flat = EnvIs("F4RHI_RTSKIPFLAT", "1") || (AdapterVendor() == 0x1002 && !EnvIs("F4RHI_RTSKIPFLAT", "0")); /* unset: on for AMD's cards, a third of the shadow denoiser's time in a street */ rn.passes.settings.atrousSkipFlat = flat != ((g_rtTune & 1024) != 0);
+            static const bool narrow = !EnvIs("F4RHI_ATROUS_NARROW", "0"); rn.passes.settings.atrousNarrow = narrow != ((g_rtTune & 32768) != 0);   // ("rttune 32768": the other way round)
+            rn.passes.settings.giHalf = GiHalf(); { static int was = -1; if (was != (int)rn.passes.settings.giHalf) { was = rn.passes.settings.giHalf; Log("indirect light: %s", was ? "half the rays a frame (F4RHI_GI_HALF=1)" : "a ray at every half-resolution pixel"); } } }
         if (RtTransmit()) { c.flags |= rtp::FLAG_TRANSMIT | (rn.thinDebug ? rtp::FLAG_TRANSMIT_DEBUG : 0); c.thinLayers = rn.thinLayers; c.thinTint = rn.thinTint; }
         if (RtContact()) {
             static const float len = [] { char e[32]; return GetEnvironmentVariableA("F4RHI_CONTACTSHADOWS_LEN", e, sizeof e) ? (float)atof(e) : 0.0f; }(), reach = [] { char e[32]; return GetEnvironmentVariableA("F4RHI_CONTACTSHADOWS_REACH", e, sizeof e) ? (float)atof(e) : 1000.0f; }();
@@ -6415,7 +6442,8 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
 // The soft mask multiplied into the game's light targets (what DepthViewDraw does with the one-ray mask). 1 when done.
 static int RtNextSunMask(const game::RendererData* rd, const UINT* rtIds, const UINT* dsIds, const ApplyTargets& t)
 {
-    if (!(RtNextRun(rd, rtIds, dsIds) & 1)) return 0;
+    const int ran = RtNextRun(rd, rtIds, dsIds); if (rn.sunDark && rn.okAt == g_presentIndex + 1) return 1;
+    if (!(ran & 1)) return 0;
     ID3D11DeviceContext* c = dv.deferred.Get(); D3D11_VIEWPORT v = { 0, 0, (float)dv.width, (float)dv.height, 0, 1 };
     ID3D11ShaderResourceView* sr = rn.maskSrv.Get(); const float factor[4] = { 1, 1, 1, 1 };
     c->OMSetRenderTargets((UINT)t.count, t.rtv, nullptr); c->OMSetBlendState(dv.multiply11.Get(), factor, ~0u);
@@ -7078,6 +7106,7 @@ __declspec(dllexport) int __cdecl F4RHI_Ambient(int stage, void* rendererData, v
 #include "classic/camera.inl"    // the classic mode: its camera, mouse and ears
 #include "classic/visibility.inl" // ... what the game leaves out because its own camera could not see it
 #include "materials/metal.inl"    // which materials are metal (F4RHI_METAL)
+#include "camera/doorstep.inl"    // F4RHI_DOORSTEP
 #include "classic/cutobj.inl"    // ... which placed object every drawn triangle belongs to
 #include "classic/world.inl"     // ... the floors, ceilings and hexes round the player, and what is cut away
 #include "grass/far_grass.inl"   // grass beyond the loaded cells (F4RHI_GRASS_FAR, F4RHI_GRASS_BUILD)
@@ -8117,6 +8146,7 @@ static int PostScaleRestore(char* mgr);   // dlss/menu_scale.inl: F4RHI_POSTSCAL
 #include "dlss/dlss_hdr.inl"
 // <<< F4RHI_DLSS_HDR
 #include "dlss/load_scale.inl"   // F4RHI_LOADSCALE: loading screens drawn at the output size; export F4RHI_LoadScale
+#include "dlss/picture.inl"   // F4RHI_PICTURE_BRIGHT, _CONTRAST, _COLOUR
 #include "dlss/menu_scale.inl"   // F4RHI_PIPBOYSCALE: the render scale kept with the Pip-Boy open, export F4RHI_PipboyScale; F4RHI_POSTSCALE: effects after DLSS at the output size
 extern "C++" {   // (this stretch of the file is inside an extern "C" block; OptionsLog was declared outside it)
 #include "options/options_glue.inl"   // the settings store inside this file: live changes, the "options:" log line, exports F4RHI_OptionCount / Info / Get / Set / Find

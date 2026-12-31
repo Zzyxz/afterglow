@@ -4,6 +4,9 @@
 #include <intrin.h>
 #include <stdio.h>
 #include <string.h>
+#include <string>
+#include <windows.h>
+#include <psapi.h>
 void PluginLog(const char* format, ...);   // rhi/f4rhi.cpp
 
 char* g_exe;
@@ -121,8 +124,23 @@ bool HooksInstall(const HookSite* sites, int count)
     return true;
 }
 
+// The names of the other plugins, and of a dxgi.dll or the like in the game's folder (ReShade, ENB): a report's log should say what else runs. Names only, no paths.
+static void WhoElse()
+{
+    static bool done = false; if (done) return; done = true; HMODULE m[1024]; DWORD size = 0; if (!K32EnumProcessModules(GetCurrentProcess(), m, sizeof m, &size)) return;
+    char game[MAX_PATH]; GetModuleFileNameA(nullptr, game, MAX_PATH); if (char* s = strrchr(game, '\\')) s[1] = 0; const size_t n = strlen(game);
+    std::string plugins, beside; int count = 0;
+    for (DWORD i = 0; i < size / sizeof(HMODULE) && i < 1024; ++i) {
+        char p[MAX_PATH]; if (!GetModuleFileNameA(m[i], p, MAX_PATH)) continue; const char* const name = strrchr(p, '\\') ? strrchr(p, '\\') + 1 : p; std::string low(p); for (char& c : low) c = (char)tolower((unsigned char)c);
+        if (low.find("\\f4se\\plugins\\") != std::string::npos) { if (low.find("\\plugins\\afterglow") == std::string::npos) { ++count; plugins += plugins.empty() ? "" : ", "; plugins += name; } }
+        else if (!_strnicmp(p, game, n) && !strchr(p + n, '\\')) for (const char* d : { "dxgi.dll", "d3d11.dll", "d3d12.dll", "d3d9.dll", "dinput8.dll", "winmm.dll", "version.dll", "xinput1_3.dll", "d3dcompiler_46e.dll" }) if (!_stricmp(name, d)) { beside += beside.empty() ? "" : ", "; beside += name; }
+    }
+    for (size_t i = 0; i < plugins.size() || !i; i += 700) PluginLog("compatibility: %d other F4SE plugins loaded: %s", count, plugins.empty() ? "none" : plugins.substr(i, 700).c_str());
+    if (!beside.empty()) PluginLog("compatibility: in the game's folder and loaded: %s (ReShade, ENB or a mod loader)", beside.c_str());
+}
 void HooksLookForOthers(const char* when)
 {
+    WhoElse();
     int found = 0;
     for (int i = 0; i < g_count; ++i) {
         const HookSite& s = g_sites[i]; Installed& d = g_done[i]; if (!d.on || d.told || !memcmp(g_exe + s.rva, d.bytes, d.size)) continue;

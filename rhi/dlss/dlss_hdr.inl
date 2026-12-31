@@ -301,6 +301,7 @@ static int DlssHdrUpscale(void* rendererData, void* renderTargetManager, const f
 }
 
 static void FgTakeHudless();   // f4rhi.cpp
+static void PictureDraw(void* rendererData, char* mgr);   // dlss/picture.inl
 extern "C" __declspec(dllexport) int __cdecl F4RHI_DlssHdr(int stage, void* rendererData, void* renderTargetManager, float* offsets)
 {
     if (stage == 0) return DlssHdrUpscale(rendererData, renderTargetManager, offsets);
@@ -324,6 +325,7 @@ extern "C" __declspec(dllexport) int __cdecl F4RHI_DlssHdr(int stage, void* rend
     }
     if (stage == 2) {
         const char* exe = reinterpret_cast<const char*>(GetModuleHandleA(nullptr)); const IMAGE_NT_HEADERS* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(exe + reinterpret_cast<const IMAGE_DOS_HEADER*>(exe)->e_lfanew);   // (not the game: rhi\dlss\test)
+        if (GameKnown() && exe[RVA(0x38c5200)]) PictureDraw(rendererData, mgr);
         if (GameKnown() && !*reinterpret_cast<const int*>(exe + RVA(0x6723268))) { HdrOutLift(fg.layerChain ? fg.layerChain : g_hdrChain, offsets); FgTakeHudless(); }   // the effects wrote the back buffer (target 0); the 3D interface is drawn over it next
         if (!g_hdr.saved) { if (MenuScaleEnd(rendererData, mgr) || PostScaleRestore(mgr)) return 1; MenuScaleOutput(rendererData, mgr); return 0; }   // F4RHI_POSTSCALE (dlss/menu_scale.inl): the effects after DLSS were drawn at ratio 1
         if (g_hdr.open) { DlssHdrClose();   // target 1 as the effects left it, for who reads it later (the pause menu blurs it)

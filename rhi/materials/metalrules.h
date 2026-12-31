@@ -5,7 +5,7 @@
 #include <ctype.h>
 #include <string.h>
 namespace metal {
-enum Class { kNone = 0, kPlain = 1, kTinted = 2, kPolished = 3 };   // kTinted: copper, bronze, brass, gold: orange and yellow are the metal's own colour, not rust or paint. kPolished: chrome: light grey is metal as well
+enum Class { kNone = 0, kPlain = 1, kTinted = 2, kPolished = 3, kWeapon = 4 };   // kWeapon: plain metal of a weapon: how much it reflects is taken from its own maps (metal.hlsli), it may be blued or blacked. kTinted: copper, bronze, brass, gold: orange and yellow are the metal's own colour, not rust or paint. kPolished: chrome: light grey is metal as well
 struct Clues { char root[200], cube[200], colour[200], shine[200]; bool mirrors, blended, hair, decal; float scale, back; };   // paths in lower case with '/'; scale: the material's specular scale; back: its light from behind
 
 static inline bool Has(const char* s, const char* words)   // one of the words, parted by '|', is in s; a word that begins with '^' must not follow a letter, one that ends with '$' none may follow
@@ -46,14 +46,15 @@ static inline Class Judge(const Clues& c)
     else if (Has(c.colour, kMachines)) say = c.mirrors || Has(c.colour, "weapons/") ? 1 : -1;
     if (say <= 0 || alive) return kNone;
     if (Has(cube, "bronze|copper|brass|gold") || (Has(c.colour, "copper|brass|bronze|^gold$") && !Has(c.colour, "painted"))) return kTinted;
-    return Has(c.colour, "chrome|shoppingcart") ? kPolished : kPlain;   // (a chrome reflection image alone is no sign: whole painted cars, sinks and washing machines name one)
+    if (Has(c.colour, "chrome|shoppingcart")) return kPolished;
+    return Has(c.colour, "^weapons/|/weapons/") ? kWeapon : kPlain;   // (a chrome reflection image alone is no sign: whole painted cars, sinks and washing machines name one)
 }
 
 // The mark: a value of the material's light from behind (fBackLightPower), which the prepass writes into the albedo target's alpha. Metal has none of its own
-// (0 in 99 of 100 such files). 224 .. 235 of 255: class and how strongly the material is told to shine, four steps. metal.hlsli reads it.
+// (0 in 99 of 100 such files). 224 .. 239 of 255: class and how strongly the material is told to shine, four steps. metal.hlsli reads it.
 static const int kFirst = 224;
 static inline float Mark(Class k, float scale) { const int step = scale <= 0.35f ? 0 : scale <= 0.65f ? 1 : scale <= 1.05f ? 2 : 3; return (kFirst + (k - 1) * 4 + step) / 255.0f; }
-static inline float Clear(float back) { return back > 223.5f / 255 && back < 236.5f / 255 ? 223.0f / 255 : back; }   // another material's own value that would read as a mark
+static inline float Clear(float back) { return back > 223.5f / 255 && back < 239.5f / 255 ? 223.0f / 255 : back; }   // another material's own value that would read as a mark
 
 // The binary material file as the game's own reader (exe+0x27bf030) goes through it. False: not one, or not a lighting material.
 static inline bool Read(const unsigned char* b, size_t size, Clues& c)

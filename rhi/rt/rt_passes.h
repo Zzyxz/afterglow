@@ -108,6 +108,7 @@ struct Settings {
     bool giTextures = true;             // set false BEFORE Init when Gi() will never be called (another pass has the indirect light: rtp::RestirGi): its four textures are not made (116 MiB at 3840x2160)
     bool giFull = false;                // with denoise off: the indirect light is traced at every pixel (GiResult() is that raw trace; no upsample). For DLSS Ray Reconstruction (docs\port\dlss_rr.md), which wants one independent sample a pixel
     bool giPacked = false;              // the indirect light's shadow rays are gathered into lists without gaps before they are traced (rt_gi.hlsl, tracePacked): the same rays and the same picture, faster on AMD's hardware. One ray a pixel only
+    bool giHalf = false;                // indirect light: a ray at every other half-resolution pixel, the rest of them next frame (rt_gi.hlsl, traceHalf; own denoiser only)
     UINT giHalfSplit = 0;               // with denoise off and giFull off (the half-resolution trace handed over raw): not 0 = a sample brighter than giHalfSplitK times its brightest neighbour on the same surface is cut to that before the upsample, and the cut part goes to the one traced pixel times this gain (4 keeps the mean; 1 gives full-resolution-sized outliers at a quarter of their number, darker). F4RHI_RR_GIHALF=2; rt_gi.hlsl OutlierSplit. The cut part goes once to the traced pixel and gain - 1 times to one other of its 2 x 2 (giHalfSplitWhere 0: the diagonal one, 1: one of the three at random). Measured (rr_test.exe -specks): rank 3 spoils sunlit scenes; k 2, rank 0 leaves them as they were
     float giHalfSplitK = 2.0f; UINT giHalfSplitRank = 0, giHalfSplitWhere = 0;   // the neighbour the cut is measured by, counted from the brightest (0: the brightest; 3 or 4: about the median, which a second bright sample next door does not move)
     UINT shadowHistory = 24, giHistory = 48;      // most frames accumulated
@@ -128,6 +129,7 @@ struct Settings {
     bool lightsHalf = true;             // the built-in denoiser works on the shares at half resolution (a quarter of its cost; the unshadowed light stays at full resolution). Off, or with `denoiser` set: full resolution
     bool lightsSignal = false;          // with `denoiser` set: the trace also writes the signal NVIDIA's SIGMA takes (DenoiseJob::signal) and the hook is offered ONE job, "lights signal", before the two of the shares. The ray then finds the nearest occluder (dearer than the first), and reservoirs are not reused
     bool lightsSpecular = true;         // the specular light's share is denoised by itself; off: it follows the diffuse light's (half the denoising)
+    bool atrousNarrow = true;           // indirect light and lamps: the filter's rounds after the first take 3 x 3 taps, not 5 x 5 (StarMrGamer, Fallout4-RT pull request 30)
     float giSpots = 1.0f;               // indirect light: what a sample has above this many times its neighbours' mean is shared out over them (0: off; steps of a quarter; rt_denoise.hlsl "white spots")
     bool scatter = true;                // grass, twigs, thin things: the filter of the indirect light and of the lamps asks for a like distance only where next to no neighbour faces the same way (rt_denoise.hlsl "Scatter")
     bool lightsCalm = true;             // against bright dots while the picture moves: a pixel without history starts from the rays around it, and so does a thin thing's own estimate in resolve
@@ -240,7 +242,7 @@ public:
 
 private:
     struct Tex { Microsoft::WRL::ComPtr<ID3D12Resource> r; D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON; };
-    enum { kPasses = 48, kSrvs = 10, kUavs = 4, kSlots = kSrvs + kUavs, kPipelines = 17 };
+    enum { kPasses = 48, kSrvs = 10, kUavs = 4, kSlots = kSrvs + kUavs, kPipelines = 18 };
     bool LsNeed(Tex& t, UINT w, UINT h, DXGI_FORMAT f);
     bool MakeTex(Tex& t, UINT w, UINT h, DXGI_FORMAT f);
     bool OwnTextures(UINT scale);       // the own denoiser's history, moments and second filter texture of a signal (1 shadows, 2 indirect light), made the first time it runs
@@ -260,7 +262,7 @@ private:
     Tex regen_[5]; bool regenWhite_ = false;   // GiJob's inputs, made on first use
     bool GiHook(ID3D12GraphicsCommandList4* list);
     Tex lsCen_; Microsoft::WRL::ComPtr<ID3D12Resource> lsCenRead_; UINT lsCenPitch_ = 0; bool lsCenAsked_ = false;
-    bool lsReset_ = true, lsHookRaw_ = false; UINT lsHeldAt_ = ~0u - 1 /* the frame lsShare_ last took the raw estimates (Lights: hold) */, lsLast_ = ~0u, geoCur_ = 0, prepFrame_ = 0, lsW_ = 0, lsH_ = 0; UINT64 lsBytes_ = 0;
+    bool lsReset_ = true, lsHookRaw_ = false; UINT lsHeldAt_ = ~0u - 1 /* the frame lsShare_ last took the raw estimates (Lights: hold) */, lsLast_ = ~0u, lsResAt_ = ~0u - 1, lsAccAt_ = ~0u - 1 /* the frames lsRes_ and lsAcc_ were last written */, geoCur_ = 0, prepFrame_ = 0, lsW_ = 0, lsH_ = 0; UINT64 lsBytes_ = 0;
     ID3D12Resource* lsDiffuse_ = nullptr; ID3D12Resource* lsSpecular_ = nullptr; ID3D12Resource* lsShares_ = nullptr;
     unsigned char* cbAt_ = nullptr;
     UINT w_ = 0, h_ = 0, hw_ = 0, hh_ = 0, rw_ = 0, rh_ = 0, rhw_ = 0, rhh_ = 0, inc_ = 0, maxTex_ = 0, pass_ = 0, cbSlot_ = 0, cur_ = 0;

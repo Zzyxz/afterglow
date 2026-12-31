@@ -85,6 +85,8 @@ inline HRESULT Device::Init(IDXGIAdapter* adapter)
         d.NumParameters = 4; d.pParameters = cp; d.Flags = D3D12_ROOT_SIGNATURE_FLAG_NONE; blob.Reset();
         if (FAILED(hr = D3D12SerializeRootSignature(&d, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &err))) return hr;
         if (FAILED(hr = d12->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&rootCompute)))) return hr;
+        c[2].NumDescriptors = kCsUavSlots; blob.Reset();
+        if (FAILED(D3D12SerializeRootSignature(&d, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &err)) || FAILED(d12->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&rootComputeWide)))) rootComputeWide = rootCompute;
     }
     // what an unbound slot reads: nothing (a null view of the kind the shader declares), zeros for a constant buffer
     for (UINT dim = D3D12_SRV_DIMENSION_BUFFER; dim <= D3D12_SRV_DIMENSION_TEXTURECUBEARRAY; ++dim) {
@@ -494,6 +496,24 @@ inline HRESULT STDMETHODCALLTYPE DeviceCom::CreateShaderResourceView(ID3D11Resou
     }
     if (s.Format == DXGI_FORMAT_UNKNOWN && c->dim != D3D11_RESOURCE_DIMENSION_BUFFER) s.Format = TypedOf(DepthReadFormatOf(c->format));
     if (IsStaging(c) && c->dim != D3D11_RESOURCE_DIMENSION_BUFFER) return E_INVALIDARG;
+    if (c->dim != D3D11_RESOURCE_DIMENSION_BUFFER) {   // Levels the texture does not have: Direct3D 11 refuses the view and the game goes on, Direct3D 12 drops the device. The game's
+        // texture streaming asks for a view of 0 levels now and then. (Found and first mended by warny, Fallout4-RT pull request 22.)
+        UINT first = 0, levels = ~0u;
+        switch (s.ViewDimension) {
+        case D3D11_SRV_DIMENSION_TEXTURE1D: first = s.Texture1D.MostDetailedMip; levels = s.Texture1D.MipLevels; break;
+        case D3D11_SRV_DIMENSION_TEXTURE1DARRAY: first = s.Texture1DArray.MostDetailedMip; levels = s.Texture1DArray.MipLevels; break;
+        case D3D11_SRV_DIMENSION_TEXTURE2D: first = s.Texture2D.MostDetailedMip; levels = s.Texture2D.MipLevels; break;
+        case D3D11_SRV_DIMENSION_TEXTURE2DARRAY: first = s.Texture2DArray.MostDetailedMip; levels = s.Texture2DArray.MipLevels; break;
+        case D3D11_SRV_DIMENSION_TEXTURE3D: first = s.Texture3D.MostDetailedMip; levels = s.Texture3D.MipLevels; break;
+        case D3D11_SRV_DIMENSION_TEXTURECUBE: first = s.TextureCube.MostDetailedMip; levels = s.TextureCube.MipLevels; break;
+        case D3D11_SRV_DIMENSION_TEXTURECUBEARRAY: first = s.TextureCubeArray.MostDetailedMip; levels = s.TextureCubeArray.MipLevels; break;
+        default: break; }
+        if (first >= c->mips || !levels || (levels != ~0u && levels > c->mips - first)) {
+            static std::atomic<int> said{ 0 };
+            if (said++ < 20) Log("native: a view of levels %u + %d was refused, as Direct3D 11 does: the texture (%ux%u, format %d) has %u", first, (int)levels, c->width, c->height, (int)c->format, c->mips);
+            *out = nullptr; return E_INVALIDARG;
+        }
+    }
     D3D12_SHADER_RESOURCE_VIEW_DESC v = {}; v.Format = s.Format; v.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING; v.ViewDimension = (D3D12_SRV_DIMENSION)s.ViewDimension;
     const UINT plane = (s.Format == DXGI_FORMAT_X24_TYPELESS_G8_UINT || s.Format == DXGI_FORMAT_X32_TYPELESS_G8X24_UINT) ? 1u : 0u;
     ShaderResourceView* view = new ShaderResourceView(&core); view->desc = s;

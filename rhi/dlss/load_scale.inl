@@ -36,7 +36,7 @@ static struct LoadScale {
     long frames = 0, loads = 0; UINT64 lastAt = 0; bool worldSaid = false;
 } g_loadScale;
 
-static bool LoadScaleAsked() { if (g_loadScale.asked < 0) g_loadScale.asked = EnvIs("F4RHI_LOADSCALE", "1") ? 1 : 0; return g_loadScale.asked == 1; }
+static bool LoadScaleAsked() { static const bool theirs = EnvIs("F4RHI_DLSS", "0"); if (theirs) return false; /* another mod's scale (menu_scale.inl, OwnScale) */  if (g_loadScale.asked < 0) g_loadScale.asked = EnvIs("F4RHI_LOADSCALE", "1") ? 1 : 0; return g_loadScale.asked == 1; }
 static void LoadScaleAsk(int on) { g_loadScale.asked = on; }   // F4RHI_MENUSHOTS (test)
 // Between stage 1 and stage 2 of a loading-screen frame (F4RHI_DlssGame: nothing of ours runs in that frame's anti-aliasing slot).
 static bool LoadScaleInside() { return g_loadScale.saved; }

@@ -150,7 +150,7 @@ struct PsoPlan {
             kept[i].name[sizeof kept[i].name - 1] = 0; D3D12_INPUT_ELEMENT_DESC& x = elements[i]; x.SemanticName = kept[i].name; x.SemanticIndex = kept[i].semanticIndex; x.Format = (DXGI_FORMAT)kept[i].format;
             x.InputSlot = kept[i].slot; x.AlignedByteOffset = kept[i].offset; x.InputSlotClass = (D3D12_INPUT_CLASSIFICATION)kept[i].slotClass; x.InstanceDataStepRate = kept[i].stepRate;
         }
-        p = {}; p.BlendState = s.blend; p.SampleMask = s.sampleMask; p.RasterizerState = s.raster; p.DepthStencilState = s.depth;
+        p = {}; p.BlendState = s.blend; p.SampleMask = s.sampleMask; p.RasterizerState = s.raster; p.DepthStencilState = s.depth; TieBias(p);
         if (s.elements) { p.InputLayout.pInputElementDescs = elements; p.InputLayout.NumElements = s.elements; }
         p.IBStripCutValue = (D3D12_INDEX_BUFFER_STRIP_CUT_VALUE)s.stripCut; p.PrimitiveTopologyType = (D3D12_PRIMITIVE_TOPOLOGY_TYPE)s.topologyType; p.NumRenderTargets = s.targets > 8 ? 8 : s.targets;
         for (int i = 0; i < 8; ++i) p.RTVFormats[i] = (DXGI_FORMAT)s.rtvFormats[i]; p.DSVFormat = (DXGI_FORMAT)s.dsvFormat; p.SampleDesc.Count = s.sampleCount ? s.sampleCount : 1; p.SampleDesc.Quality = s.sampleQuality;

@@ -143,7 +143,7 @@ void main(uint3 id : SV_DispatchThreadID)
     if (water) { alpha = 0.03; f0 = 0.02; }
 
     // bare metal: as the composite draws it (df_composite.hlsl), little of its own colour and a strong reflection in that colour
-    const MetalPixel metal = MetalOf(float4(albedo, stored.a), strength, g_metal);
+    const MetalPixel metal = MetalOf(float4(albedo, stored.a), gloss, strength, g_metal);
     const float3 mirrored = lerp(f0.xxx, max(metal.f0, f0) * metal.tint, metal.amount);
     u_diffuse[px] = float4(albedo * MetalKept(metal, g_metal), 1);
     u_specular[px] = float4(saturate(EnvBRDFApprox2(mirrored, alpha, nov)), 1);

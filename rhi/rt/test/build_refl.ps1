@@ -35,7 +35,7 @@ foreach ($s in $shaders) {
 }
 # rt_passes.cpp (the blue noise and the light grid come from it) needs the other passes' headers too
 foreach ($s in @(@('rt_prep.hlsl', 'main', 'kRtPrepCs', 'rt_prep_cs.h'), @('rt_shadow.hlsl', 'main', 'kRtShadowCs', 'rt_shadow_cs.h'), @('rt_gi.hlsl', 'trace', 'kRtGiTraceCs', 'rt_gi_trace_cs.h'),
-                     @('rt_gi.hlsl', 'tracePacked', 'kRtGiPackedCs', 'rt_gi_packed_cs.h'), @('rt_regen.hlsl', 'guides', 'kRtRegenCs', 'rt_regen_cs.h'), @('rt_gi.hlsl', 'upsample', 'kRtGiUpsampleCs', 'rt_gi_upsample_cs.h'), @('rt_denoise.hlsl', 'temporal', 'kRtTemporalCs', 'rt_temporal_cs.h'), @('rt_denoise.hlsl', 'atrous', 'kRtAtrousCs', 'rt_atrous_cs.h'),
+                     @('rt_gi.hlsl', 'tracePacked', 'kRtGiPackedCs', 'rt_gi_packed_cs.h'), @('rt_gi.hlsl', 'traceHalf', 'kRtGiHalfCs', 'rt_gi_half_cs.h'), @('rt_regen.hlsl', 'guides', 'kRtRegenCs', 'rt_regen_cs.h'), @('rt_gi.hlsl', 'upsample', 'kRtGiUpsampleCs', 'rt_gi_upsample_cs.h'), @('rt_denoise.hlsl', 'temporal', 'kRtTemporalCs', 'rt_temporal_cs.h'), @('rt_denoise.hlsl', 'atrous', 'kRtAtrousCs', 'rt_atrous_cs.h'),
                      @('rt_gi.hlsl', 'downsample', 'kRtGiDownsampleCs', 'rt_gi_downsample_cs.h'), @('rt_lights.hlsl', 'trace', 'kRtLightsTraceCs', 'rt_lights_trace_cs.h'), @('rt_lights.hlsl', 'accumulate', 'kRtLightsAccumulateCs', 'rt_lights_accumulate_cs.h'),
                      @('rt_lights.hlsl', 'resolve', 'kRtLightsResolveCs', 'rt_lights_resolve_cs.h'), @('rt_lights.hlsl', 'down', 'kRtLightsDownCs', 'rt_lights_down_cs.h'))) {
     if (Test-Path (Join-Path $out $s[3])) { continue }

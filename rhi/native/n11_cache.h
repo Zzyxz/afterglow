@@ -46,6 +46,15 @@ struct KeyHash {
     }
 };
 // What a graphics pipeline is made of, as two independent 64-bit hashes (the second one is checked when a record is found).
+// A see-through layer drawn exactly on a surface that is there already (a tattoo of LooksMenu on the skin: the same mesh once more) passes the depth test by a tie. Two vertex shaders,
+// or one compiled into two pipelines, may put the same point a last digit apart, and then whole triangles and 8 x 8 tiles of the layer are lost, others at every angle. Such a layer is
+// moved towards the eye by a few of the depth buffer's last digits: at 200 units from the eye 0.003 of a unit. F4RHI_TIEBIAS=0: not.
+inline void TieBias(D3D12_GRAPHICS_PIPELINE_STATE_DESC& p)
+{
+    static const bool on = [] { char e[4]; return !(GetEnvironmentVariableA("F4RHI_TIEBIAS", e, sizeof e) && e[0] == '0'); }();
+    if (on && p.BlendState.RenderTarget[0].BlendEnable && p.DepthStencilState.DepthEnable && p.DepthStencilState.DepthFunc == D3D12_COMPARISON_FUNC_LESS_EQUAL && !p.RasterizerState.DepthBias && p.RasterizerState.SlopeScaledDepthBias == 0) {
+        p.RasterizerState.DepthBias = -16; p.RasterizerState.SlopeScaledDepthBias = -0.01f; }
+}
 inline void StableKey(const D3D12_GRAPHICS_PIPELINE_STATE_DESC& p, UINT64 out[2])
 {
     KeyHash h; h.Add(kPipelineCacheVersion); h.AddShader(p.VS); h.AddShader(p.PS); h.AddShader(p.HS); h.AddShader(p.DS); h.AddShader(p.GS);
@@ -374,7 +383,7 @@ inline bool PipelineCache::CreateStored(const Entry& e, ID3D12PipelineState** ou
         x.InputSlot = kept[i].slot; x.AlignedByteOffset = kept[i].offset; x.InputSlotClass = (D3D12_INPUT_CLASSIFICATION)kept[i].slotClass; x.InstanceDataStepRate = kept[i].stepRate;
     }
     D3D12_GRAPHICS_PIPELINE_STATE_DESC p = {}; p.pRootSignature = aheadRoots[0]; p.VS = code[0]; p.PS = code[1]; p.HS = code[2]; p.DS = code[3]; p.GS = code[4];
-    p.BlendState = s.blend; p.SampleMask = s.sampleMask; p.RasterizerState = s.raster; p.DepthStencilState = s.depth;
+    p.BlendState = s.blend; p.SampleMask = s.sampleMask; p.RasterizerState = s.raster; p.DepthStencilState = s.depth; TieBias(p);
     if (s.elements) { p.InputLayout.pInputElementDescs = elements; p.InputLayout.NumElements = s.elements; }
     p.IBStripCutValue = (D3D12_INDEX_BUFFER_STRIP_CUT_VALUE)s.stripCut; p.PrimitiveTopologyType = (D3D12_PRIMITIVE_TOPOLOGY_TYPE)s.topologyType; p.NumRenderTargets = s.targets > 8 ? 8 : s.targets;
     for (int i = 0; i < 8; ++i) p.RTVFormats[i] = (DXGI_FORMAT)s.rtvFormats[i]; p.DSVFormat = (DXGI_FORMAT)s.dsvFormat; p.SampleDesc.Count = s.sampleCount; p.SampleDesc.Quality = s.sampleQuality;
@@ -480,7 +489,7 @@ inline bool PipelineCache::CreateSpec(const std::vector<unsigned char>& desc, ID
         x.InputSlot = kept[i].slot; x.AlignedByteOffset = kept[i].offset; x.InputSlotClass = (D3D12_INPUT_CLASSIFICATION)kept[i].slotClass; x.InstanceDataStepRate = kept[i].stepRate;
     }
     D3D12_GRAPHICS_PIPELINE_STATE_DESC p = {}; p.pRootSignature = aheadRoots[0]; p.VS = code[0]; p.PS = code[1]; p.HS = code[2]; p.DS = code[3]; p.GS = code[4];
-    p.BlendState = s.blend; p.SampleMask = s.sampleMask; p.RasterizerState = s.raster; p.DepthStencilState = s.depth;
+    p.BlendState = s.blend; p.SampleMask = s.sampleMask; p.RasterizerState = s.raster; p.DepthStencilState = s.depth; TieBias(p);
     if (s.elements) { p.InputLayout.pInputElementDescs = elements; p.InputLayout.NumElements = s.elements; }
     p.IBStripCutValue = (D3D12_INDEX_BUFFER_STRIP_CUT_VALUE)s.stripCut; p.PrimitiveTopologyType = (D3D12_PRIMITIVE_TOPOLOGY_TYPE)s.topologyType; p.NumRenderTargets = s.targets > 8 ? 8 : s.targets;
     for (int i = 0; i < 8; ++i) p.RTVFormats[i] = (DXGI_FORMAT)s.rtvFormats[i]; p.DSVFormat = (DXGI_FORMAT)s.dsvFormat; p.SampleDesc.Count = s.sampleCount; p.SampleDesc.Quality = s.sampleQuality;

@@ -23,6 +23,7 @@ inline const Rule kRules[] = {
     { "ScreenSpaceShadows", "F4RHI_CONTACTSHADOWS", "0" },
     { "LightLimitFix", "F4RHI_LIGHTSHADOWS", "0" },
     { "VanillaPBR", "F4RHI_GGX", "0" }, { "VanillaPBR", "F4RHI_METAL", "0" }, { "VanillaPBR", "F4RHI_RTREFLECT", "0" },
+    { "TruePBR", "F4RHI_GGX", "0" }, { "TruePBR", "F4RHI_METAL", "0" }, { "TruePBR", "F4RHI_RTREFLECT", "0" }, { "TruePBR", "F4RHI_SKIN", "0" }, { "TruePBR", "F4RHI_HAIR", "0" },   // (after 0.6.0) its own surface data in the G-buffer and its own light shaders
     { "DynamicCubemaps", "F4RHI_RTREFLECT", "0" },
     { "WaterEffects", "F4RHI_RTREFLECT_WATER", "0" }, { "WaterEffects", "F4RHI_WAVES", "0" }, { "WaterEffects", "F4RHI_FOAM", "0" }, { "WaterEffects", "F4RHI_WATER_COLOUR", "0" },
     { "UnifiedWater", "F4RHI_RTREFLECT_WATER", "0" }, { "UnifiedWater", "F4RHI_WAVES", "0" }, { "UnifiedWater", "F4RHI_FOAM", "0" }, { "UnifiedWater", "F4RHI_WATER_COLOUR", "0" },

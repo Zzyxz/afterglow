@@ -271,7 +271,10 @@ void atrous(uint3 id : SV_DispatchThreadID)
     float3 ray0 = Unproject(NdcOf(0.5), 1) - g_cameraPos, rayX = (Unproject(NdcOf(float2(1.5, 0.5)), 1) - g_cameraPos - ray0) * p_a, rayY = (Unproject(NdcOf(float2(0.5, 1.5)), 1) - g_cameraPos - ray0) * p_a;
     float3 pos = normalize(ray0 + rayX * px.x + rayY * px.y) * geo.w; float lum = Luma(c.rgb);   // (relative to the camera)
     float3 sum = c.rgb * (kTap[0] * kTap[0]); float varSum = c.a * (kTap[0] * kTap[0]) * (kTap[0] * kTap[0]), wSum = kTap[0] * kTap[0];
-    for (int dy = -2; dy <= 2; ++dy) for (int dx = -2; dx <= 2; ++dx) {
+    // p_d bit 1: 3 x 3 taps instead of 5 x 5, for the rounds after the first: each starts from what the round before has averaged. Scatter (grass, twigs) keeps
+    // all of them: few of its neighbours count.
+    const int R = (p_d & 2) && !scatter ? 1 : 2;
+    for (int dy = -R; dy <= R; ++dy) for (int dx = -R; dx <= R; ++dx) {
         if (!dx && !dy) continue;
         int2 q = px + int2(dx, dy) * (int)p_b; if (any(q < 0) || any(q >= size)) continue;
         float4 gq = t_geo.Load(int3(q, 0)); if (gq.w <= 0) continue;

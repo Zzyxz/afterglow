@@ -57,8 +57,11 @@ static struct MenuScale {
 } g_menuScale;
 
 static int g_flareAsked = -1;   // F4RHI_FLARESCALE: -1 not read (or changed through the settings store: read again)
-static int PipboyScaleAsked() { if (g_menuScale.pipAsked < 0) g_menuScale.pipAsked = EnvIs("F4RHI_PIPBOYSCALE", "1") ? 1 : EnvIs("F4RHI_PIPBOYSCALE", "2") ? 2 : 0; return g_menuScale.pipAsked; }
-static bool PostScaleAsked() { if (g_menuScale.postAsked < 0) g_menuScale.postAsked = EnvIs("F4RHI_POSTSCALE", "1") ? 1 : 0; return g_menuScale.postAsked == 1; }
+// With F4RHI_DLSS=0 a render scale is another mod's (an upscaling plugin): its picture is whole by the time these repairs look, and stretching the upper left part of that one more time
+// showed the world enlarged from its corner. They are for the scale Afterglow sets.
+static bool OwnScale() { static const bool own = [] { const bool o = !EnvIs("F4RHI_DLSS", "0"); if (!o) Log("menu scale: Afterglow's upscaling is off: a render scale is another mod's, and so are the menus and effects under it"); return o; }(); return own; }
+static int PipboyScaleAsked() { if (!OwnScale()) return 0; if (g_menuScale.pipAsked < 0) g_menuScale.pipAsked = EnvIs("F4RHI_PIPBOYSCALE", "1") ? 1 : EnvIs("F4RHI_PIPBOYSCALE", "2") ? 2 : 0; return g_menuScale.pipAsked; }
+static bool PostScaleAsked() { if (!OwnScale()) return false; if (g_menuScale.postAsked < 0) g_menuScale.postAsked = EnvIs("F4RHI_POSTSCALE", "1") ? 1 : 0; return g_menuScale.postAsked == 1; }
 
 extern "C" __declspec(dllexport) int __cdecl F4RHI_PipboyScale(int stage, void* renderTargetManager)
 {
@@ -170,7 +173,7 @@ static void PostScaleAfter(const game::RendererData* rd, void* renderTargetManag
 //            back too, because the blur and the copy to target 54 follow; the second DrawGamePause of the same frame
 //            clears it. The blur's own stage 1 / 2 pair in that first pass is left alone.
 // Not with F4RHI_DLSS_HDR=1 on a frame it handles (target 1 already holds an output-size picture).
-static bool MenuScaleAsked() { if (g_menuScale.pauseAsked < 0) g_menuScale.pauseAsked = EnvIs("F4RHI_MENUSCALE", "1") ? 1 : 0; return g_menuScale.pauseAsked == 1; }
+static bool MenuScaleAsked() { if (!OwnScale()) return false; if (g_menuScale.pauseAsked < 0) g_menuScale.pauseAsked = EnvIs("F4RHI_MENUSCALE", "1") ? 1 : 0; return g_menuScale.pauseAsked == 1; }
 
 // 0: not a pause frame; 1: the opening's first pass (the blur follows); 2: a later pass.
 static int MenuScalePausePass()

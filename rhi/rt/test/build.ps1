@@ -25,7 +25,7 @@ $shaders = @(
     @('rt_prep.hlsl', 'main', 'kRtPrepCs', 'rt_prep_cs.h'),
     @('rt_shadow.hlsl', 'main', 'kRtShadowCs', 'rt_shadow_cs.h'),
     @('rt_gi.hlsl', 'trace', 'kRtGiTraceCs', 'rt_gi_trace_cs.h'),
-    @('rt_gi.hlsl', 'tracePacked', 'kRtGiPackedCs', 'rt_gi_packed_cs.h'),
+    @('rt_gi.hlsl', 'tracePacked', 'kRtGiPackedCs', 'rt_gi_packed_cs.h'), @('rt_gi.hlsl', 'traceHalf', 'kRtGiHalfCs', 'rt_gi_half_cs.h'),
     @('rt_regen.hlsl', 'guides', 'kRtRegenCs', 'rt_regen_cs.h'),
     @('rt_gi.hlsl', 'upsample', 'kRtGiUpsampleCs', 'rt_gi_upsample_cs.h'),
     @('rt_gi.hlsl', 'downsample', 'kRtGiDownsampleCs', 'rt_gi_downsample_cs.h'),
