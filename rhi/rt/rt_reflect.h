@@ -52,6 +52,7 @@ struct ReflectSettings {
     float limit = 2.0f;             // with rawOut: a ray is at most this many times as bright as the brightest traced pixel around it (0: no limit)
     UINT  weight = 0;               // 0: Result() rgb is the radiance itself; 1 / 2: it is multiplied by what the surface reflects of it (rt_reflect_weight.hlsli,
                                     // ReflWeight: 1 the game's own lighting, 2 the GGX replacement) and by a: ready to be added to the specular light
+    bool marks = false;             // materials carry F4RHI_METAL's marks (needs ReflectFrame::albedo)
     float envGain = 1.0f;           // with weight: how much the game's own cube-map weight counts (needs ReflectFrame::envmap)
     UINT  history = 24;             // most frames accumulated (smooth surfaces keep half of it)
     UINT  atrous = 3;               // spatial filter iterations (steps 1, 2, 4)
@@ -130,7 +131,7 @@ public:
 
 private:
     struct Tex { Microsoft::WRL::ComPtr<ID3D12Resource> r; D3D12_RESOURCE_STATES state; };
-    enum { kPasses = 16, kSrvs = 16, kUavs = 3, kSlots = kSrvs + kUavs, kFrameSets = 4 };   // (srv 14, 15: the water pass's two textures, t24 and t25)
+    enum { kPasses = 16, kSrvs = 17, kUavs = 3, kSlots = kSrvs + kUavs, kFrameSets = 4 };   // (srv 14, 15: the water pass's two textures, t24 and t25; 16: the game's target 26, t27)
 public:
     enum { kWaterTriangles = 256 };
 private:

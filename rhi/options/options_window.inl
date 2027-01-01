@@ -96,6 +96,7 @@ static const Place kPlaces[] = {
     { "F4RHI_SKIN",               3, "People", "F4RHI_GGX", "Too little to measure." },
     { "F4RHI_HAIR",               3, "People", "F4RHI_GGX", "Too little to measure." },
     { "F4RHI_CHARLIGHT",          3, "People", "", "Free." },
+    { "F4RHI_GGX",                3, "Material", "", "Free." },
     { "F4RHI_METAL",              3, "Material", "F4RHI_GGX", "Free without reflections." },
     { "F4RHI_RTREFLECT",          3, "Rays", "", "Metal: 0.3 to 1.1 ms a frame. Lite: 0.3 to 0.6 ms." },
     { "F4RHI_RTREFLECT_RAYS",     3, "Rays", "F4RHI_RTREFLECT&F4RHI_DLSS_RR", "Every pixel: 0.3 to 1.1 ms a frame, most where there is much metal. 1 in 2: up to 0.7. 1 in 4: up to 0.6." },

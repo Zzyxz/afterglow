@@ -27,6 +27,12 @@ static void FlickStart(int n)
         INPUT i = {}; i.type = INPUT_MOUSE; i.mi.dwFlags = MOUSEEVENTF_MOVE; i.mi.dx = 150 * way; way = -way; const LONGLONG spin = (r >> 8) % 20000; LARGE_INTEGER a, t, f; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&a); do QueryPerformanceCounter(&t); while ((t.QuadPart - a.QuadPart) * 1000000 / f.QuadPart < spin);
         flick.moved = NowMs(); if (SendInput(1, &i, sizeof i)) ++flick.sent; } }).detach();
 }
+// "tap HEX" (a test): a key of the keyboard is pressed and let go, by its virtual key number
+static void Tap(int vk)
+{
+    struct Find { HWND h = nullptr; } w; EnumThreadWindows(GetCurrentThreadId(), [](HWND h, LPARAM p) -> BOOL { if (IsWindowVisible(h)) { ((Find*)p)->h = h; return FALSE; } return TRUE; }, (LPARAM)&w);
+    RAWINPUTDEVICE d = { 1, 6, RIDEV_INPUTSINK, w.h }; RegisterRawInputDevices(&d, 1, sizeof d); std::thread([vk] { INPUT i = {}; i.type = INPUT_KEYBOARD; i.ki.wVk = (WORD)vk; i.ki.wScan = (WORD)MapVirtualKeyA(vk, MAPVK_VK_TO_VSC); SendInput(1, &i, sizeof i); Sleep(80); i.ki.dwFlags = KEYEVENTF_KEYUP; SendInput(1, &i, sizeof i); }).detach();
+}
 static void FlickDrawn() { float p[8] = {}; if (flick.left > 0 && ReadPlayerPlace(p)) { flick.drawn = p[2]; ++flick.draws; } }   // drawing begins: where he looks in this picture
 static void FlickSeen()   // at every Present of the game's thread
 {

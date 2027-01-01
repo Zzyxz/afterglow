@@ -36,7 +36,7 @@ struct ReflCb {                    // rt_reflect.hlsl: ReflCb
 };
 static_assert(sizeof(ReflCb) == 304 && sizeof(ReflCb) <= 768, "ReflCb must match rt_reflect.hlsl");
 enum { P_TRACE, P_TEMPORAL, P_ATROUS, P_RESOLVE, P_WATER, P_COUNT };
-enum : UINT { REFL_REUSE = 1, REFL_SKYCUBE = 2, REFL_ENVONLY = 4, REFL_NOVIRTUAL = 8, REFL_W_VANILLA = 16, REFL_W_GGX = 32, REFL_ENVMAP = 64, REFL_MISSKEEP = 128, REFL_PICK = 256, REFL_W_ENVSCALE = 512, REFL_SOFTGATE = 4096, REFL_STEADY = 8192, REFL_METAL = 16384, REFL_RAWOUT = 32768, REFL_WATER = 1024, REFL_NOGROUND = 2048, REFL_MOTION = 65536, REFL_WET = 131072, REFL_DOME = 262144 };
+enum : UINT { REFL_REUSE = 1, REFL_SKYCUBE = 2, REFL_ENVONLY = 4, REFL_NOVIRTUAL = 8, REFL_W_VANILLA = 16, REFL_W_GGX = 32, REFL_ENVMAP = 64, REFL_MISSKEEP = 128, REFL_PICK = 256, REFL_W_ENVSCALE = 512, REFL_SOFTGATE = 4096, REFL_STEADY = 8192, REFL_METAL = 16384, REFL_RAWOUT = 32768, REFL_WATER = 1024, REFL_NOGROUND = 2048, REFL_MOTION = 65536, REFL_WET = 131072, REFL_DOME = 262144, REFL_MARKED = 524288 };
 enum { kCbSlots = 64, kCbHalf = 768, kCbSize = 2 * kCbHalf };   // a slot: RtCb, then ReflCb (768 as rt_passes.cpp's slot: rtp::Constants is 576 bytes since the merge with w3-rtscale and w3-lights)
 static_assert(sizeof(Constants) <= kCbHalf, "the constants no longer fit their half of a slot");
 const D3D12_RESOURCE_STATES kRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, kWrite = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
@@ -96,16 +96,17 @@ bool Reflections::Init(ID3D12Device5* device, UINT width, UINT height, UINT maxM
     rawMade_ = settings.rawOut;
 
     // the layout rt_common.hlsli declares (as rtp::Passes'), and this pass's own: constants b3, textures t20..t23
-    D3D12_DESCRIPTOR_RANGE pass[3] = {}, mat = {};
+    D3D12_DESCRIPTOR_RANGE pass[4] = {}, mat = {};
     pass[0].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV; pass[0].NumDescriptors = 10; pass[0].BaseShaderRegister = 4; pass[0].OffsetInDescriptorsFromTableStart = 0;
     pass[1].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV; pass[1].NumDescriptors = 6; pass[1].BaseShaderRegister = 20; pass[1].OffsetInDescriptorsFromTableStart = 10;
     pass[2].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV; pass[2].NumDescriptors = kUavs; pass[2].BaseShaderRegister = 0; pass[2].OffsetInDescriptorsFromTableStart = kSrvs;
+    pass[3].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV; pass[3].NumDescriptors = 1; pass[3].BaseShaderRegister = 27; pass[3].OffsetInDescriptorsFromTableStart = 16;
     mat.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV; mat.NumDescriptors = maxTex_; mat.BaseShaderRegister = 0; mat.RegisterSpace = 1;
     D3D12_ROOT_PARAMETER p[11] = {};
     p[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV; p[0].Descriptor.ShaderRegister = 0;
     p[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS; p[1].Constants.ShaderRegister = 1; p[1].Constants.Num32BitValues = 4;
     for (int i = 0; i < 4; ++i) { p[2 + i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV; p[2 + i].Descriptor.ShaderRegister = i; }
-    p[6].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE; p[6].DescriptorTable.NumDescriptorRanges = 3; p[6].DescriptorTable.pDescriptorRanges = pass;
+    p[6].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE; p[6].DescriptorTable.NumDescriptorRanges = 4; p[6].DescriptorTable.pDescriptorRanges = pass;
     p[7].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE; p[7].DescriptorTable.NumDescriptorRanges = 1; p[7].DescriptorTable.pDescriptorRanges = &mat;
     p[8].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV; p[8].Descriptor.ShaderRegister = 14;
     p[9].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV; p[9].Descriptor.ShaderRegister = 3;
@@ -190,7 +191,7 @@ void Reflections::Dispatch(ID3D12GraphicsCommandList4* list, int pipeline, const
 {
     const Frame& f = frame_.scene;
     ID3D12Resource* srv[kSrvs] = { blue_.r.Get(), f.depth, f.normal, f.motion, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, frame_.material, frame_.prevColor, frame_.skyCube, frame_.envmap,
-                                   waterBound_ ? wgeo_.r.Get() : settings.metal || settings.wet || settings.motion ? frame_.albedo : nullptr, waterBound_ ? wraw_.r.Get() : frame_.skyDome };   // (bound for the resolve alone: the water pass writes them)
+                                   waterBound_ ? wgeo_.r.Get() : settings.metal || settings.wet || settings.motion ? frame_.albedo : nullptr, waterBound_ ? wraw_.r.Get() : frame_.skyDome, frame_.albedo };   // (bound for the resolve alone: the water pass writes them)
     ID3D12Resource* out[kUavs] = {};
     for (int i = 0; i < 6; ++i) if (own[i]) { Use(list, *own[i], kRead); srv[4 + i] = own[i]->r.Get(); }
     for (int i = 0; i < kUavs; ++i) if (uav[i]) { Use(list, *uav[i], kWrite); out[i] = uav[i]->r.Get(); }
@@ -265,6 +266,7 @@ void Reflections::Prepare(ID3D12GraphicsCommandList4* list, const ReflectFrame& 
     if (rawMade_) r.flags |= REFL_RAWOUT;
     r.sparse = rawMade_ && ratio == 1 && !s.debug && s.weight && (s.sparse == 2 || s.sparse == 4) ? s.sparse : 1u; sparse_ = r.sparse; r.limit = rawMade_ && s.limit > 0 ? s.limit : 0;
     if (s.metal && frame_.albedo) r.flags |= REFL_METAL;
+    if (s.marks && frame_.albedo) r.flags |= REFL_MARKED;
     r.shadedKeep = (std::min)(1.0f, (std::max)(0.0f, s.shadedKeep));
     // water: this frame's triangles into this frame's stretch of the buffer, and the box around them (a flat sheet has no height: a unit added)
     waterNow_ = waterMade_ && frame.water && !s.metal ? (std::min)(frame.waterTriangles, (UINT)kWaterTriangles) : 0;

@@ -82,6 +82,7 @@ static void ReflectRead()
     rfl.metal = s.metal = !path && EnvIs("F4RHI_RTREFLECT", "metal");
     if (rfl.metal) { s.glossMin = 0.1f; s.glossFade = 0.25f; rfl.ratio = 4; s.rayLength = 4096.0f; s.maxDist = 8192.0f; s.missKeep = true; s.pick = true; s.wideMoments = true; s.shadedKeep = 0.5f; s.history = 64; if (ggx) { s.envGain = 0; s.envScaleWeight = true; }
         if (!EnvIs("F4RHI_METAL", "1")) Log("rt reflections: F4RHI_RTREFLECT=metal without F4RHI_METAL=1: no surface is marked, nothing will be traced"); }
+    s.marks = EnvIs("F4RHI_METAL", "1");
     rfl.rawRatio = rfl.lite ? rfl.ratio : 1;   // (=1 as well since 0.5: its one ray for 2 x 2 pixels, handed over raw, was the "super grainy" of a player's report) under Ray Reconstruction: a ray for every pixel, no filter of our own. (One ray for 4 x 4 pixels, filtered, was handed over before: the model took
                                                 // what was left of the noise, soft spots four pixels wide, for detail of the surface and kept it: dots along every edge and groove, blinking.)
     const float glossDefault = s.glossMin, rayDefault = s.rayLength, gainDefault = s.envGain;
@@ -155,9 +156,9 @@ static bool ReflectInputs11(const game::RendererData* rd, const UINT* rtIds)
     ID3D11Texture2D* mat = m < 101 ? rd->renderTargets[m].texture : nullptr; ID3D11Texture2D* env = e < 101 ? rd->renderTargets[e].texture : nullptr;
     if (!mat || !env) return false;
     const bool forMotion = !rfl.metal && MirrorMotionOn();   // (what a surface shows of itself against what it mirrors)
-    ID3D11Texture2D* alb = (rfl.metal || forMotion) && rtIds[26] < 101 ? rd->renderTargets[rtIds[26]].texture : nullptr;
+    ID3D11Texture2D* alb = (rfl.metal || forMotion || rfl.pass.settings.marks) && rtIds[26] < 101 ? rd->renderTargets[rtIds[26]].texture : nullptr;
     if (rfl.metal && (!alb || !ReflectShared(alb, rfl.alb11, rfl.alb12, "albedo (26)"))) { static int said = 0; if (said++ < 3) Log("rt reflections: no shared copy of the albedo target; not run"); return false; }
-    if (forMotion && alb && !ReflectShared(alb, rfl.alb11, rfl.alb12, "albedo (26)")) alb = nullptr;
+    if (!rfl.metal && alb && !ReflectShared(alb, rfl.alb11, rfl.alb12, "albedo (26)")) alb = nullptr;
     rfl.albNow = alb != nullptr;
     if (!ReflectShared(mat, rfl.mat11, rfl.mat12, "material (30)") || !ReflectShared(env, rfl.env11, rfl.env12, "cube-map (29)")) {
         static int said = 0; if (said++ < 3) Log("rt reflections: no shared copy of the material or cube-map target; not run"); return false; }
@@ -243,6 +244,7 @@ static bool ReflectRun12(const rtp::Frame& frame, bool reset)
       const D3D12_BOX box = { 0, 0, 0, w, h, 1 }; g.list->CopyTextureRegion(&dst, 0, 0, 0, &src, &box); }
     Transition(rfl.out12.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON); Transition(rfl.pass.Result(), D3D12_RESOURCE_STATE_COPY_SOURCE, kRead);
     rfl.ranAt = rfl.outAt = g_presentIndex + 1; if (raw) rfl.hitAt = g_presentIndex + 1; ++rfl.frames; if (color) ++rfl.withColor;
+    { static char ge[32]; static const bool live = GetEnvironmentVariableA("F4RHI_RTREFLECT_ENVGAIN", ge, sizeof ge) > 0; if (live && GetEnvironmentVariableA("F4RHI_RTREFLECT_ENVGAIN", ge, sizeof ge)) { const float v = (float)atof(ge); if (v >= 0 && v <= 100) rfl.pass.settings.envGain = v; } }   // (tests: given at the start, it may be changed in play)
     if (rfl.frames % 600 == 30) { Log("rt reflections: %ld frames (%ld with last frame's picture, %ld composed, %ld without a specular target); traced grid %ux%u",
         rfl.frames, rfl.withColor, rfl.composed, rfl.noSecond, rfl.pass.TracedWidth(), rfl.pass.TracedHeight()); rfl.withColor = 0; rfl.composed = 0; }
     return true;

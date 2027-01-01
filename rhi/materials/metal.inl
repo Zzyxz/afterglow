@@ -24,9 +24,9 @@ static float Knob(const char* name, float usual, float most) { char e[32]; const
 static void Tick()   // once a frame
 {
     if (!on) return; static UINT64 at = 0; if (at && g_presentIndex - at < 15) return; at = g_presentIndex;
-    const float k[4] = { Knob("F4RHI_METAL_AMOUNT", 100, 100) / 100, Knob("F4RHI_METAL_BODY", 35, 100) / 100, Knob("F4RHI_METAL_F0", 60, 100) / 100 + (Knob("F4RHI_METAL_GUNS", 1, 1) > 0 ? 0 : 2), Knob("F4RHI_METAL_GAIN", 5, 64) }; static float view = 0; const float v = Knob("F4RHI_METAL_VIEW", 0, 1);
+    const float k[4] = { Knob("F4RHI_METAL_AMOUNT", 100, 100) / 100, Knob("F4RHI_METAL_BODY", 35, 100) / 100, Knob("F4RHI_METAL_F0", 60, 100) / 100 + (Knob("F4RHI_METAL_GUNS", 1, 2) == 1 ? 0 : Knob("F4RHI_METAL_GUNS", 1, 2) > 1 ? 4 : 2), Knob("F4RHI_METAL_GAIN", 5, 64) }; static float view = 0; const float v = Knob("F4RHI_METAL_VIEW", 0, 1);
     if (memcmp(k, knobs, sizeof k)) { memcpy(knobs, k, sizeof k); for (int i = 0; i < 4; ++i) N11_SetTuning(4 + i, k[i]); Log("metal: %.0f %% of the change; bare metal keeps %.0f %% of its own colour, reflects %.0f %% head-on, reflections up to %.1f times as bright", 100 * k[0], 100 * k[1], 100 * (k[2] < 2 ? k[2] : k[2] - 2), k[3]); }
     if (v != view) { view = v; N11_SetTuning(8, v); Log("metal: the picture shows %s", v > 0 ? "how much metal every pixel is (a test view)" : "the game again"); }
-    static long said = 0; static double when = 0; if (files != said && NowMs() - when > 15000) { when = NowMs(); said = files; Log("metal: %ld material files read: %ld metal, %ld of weapons, %ld tinted, %ld polished, %ld not (%ld could not be read); %ld of the metal ones had a light from behind of their own", files, marked[1], marked[4], marked[2], marked[3], marked[0], refused, own); }
+    static long said = 0; static double when = 0; if (files != said && NowMs() - when > 15000) { when = NowMs(); said = files; Log("metal: %ld material files read: %ld metal, %ld of made things and of mods, %ld tinted, %ld polished, %ld not (%ld could not be read); %ld of the metal ones had a light from behind of their own", files, marked[1], marked[4], marked[2], marked[3], marked[0], refused, own); }
 }
 }   // namespace metal

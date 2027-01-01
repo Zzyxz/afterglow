@@ -4617,6 +4617,8 @@ __declspec(dllexport) void __stdcall F4RHI_Frame(void* rendererData, void* rende
                 if (byobjects::LogStopped() && strncmp(c, "classic cutlog", 14)) { holdUntil = 0; continue; }   // (tests: a walk that has ended early: classic/cutlog.inl)
                 if (!strncmp(c, "wait ", 5)) holdUntil = now + atof(c + 5) * 1000;
                 else if (!strncmp(c, "flick ", 6)) engine::FlickStart(atoi(c + 6));
+                else if (!strncmp(c, "tap ", 4)) engine::Tap((int)strtol(c + 4, nullptr, 16));
+                else if (!strncmp(c, "ggx ", 4)) Ggx_Select(atoi(c + 4));   // comparison mode (F4RHI_GGX=2): 0 the game's own light shaders, 1 ours
                 else if (!strncmp(c, "poke ", 5)) { unsigned at = 0, v = 0; if (sscanf_s(c + 5, "%x %u", &at, &v) == 2) { unsigned* q = (unsigned*)(exe + at); if (!BadRead(q, 4)) { const unsigned was = *q; *q = v; Log("console: poke %x: %u was %u", at, v, was); } } }   // tests: a number of the running game, by its place
                 else if (!strcmp(c, "livequit")) { Log("console: live: quit asked"); state = 3; break; }
                 else if (!strcmp(c, "settle") || !strncmp(c, "settle ", 7)) { const double settleCap = c[6] && atof(c + 7) > 0 ? atof(c + 7) : 30; if (g.mode == 3) { settling = true; winN = good = 0; winSum = winPrev = 0; settleEnd = now + settleCap * 1000;   /* "settle N": gives up after N seconds instead of 30 */ settleFrom = real; awayMs = 0; trailAt = 0; settleMs.clear(); settleTrail[0] = 0; } else holdUntil = now + 5000; }
@@ -4992,6 +4994,7 @@ static void ColourTick()   // once a frame
         const float v = f4opt::Env(i ? "F4RHI_HAIR" : "F4RHI_SKIN", e, sizeof e) && atoi(e) == 1 && f4opt::Env("F4RHI_GGX", e, sizeof e) && e[0] == '1' ? 1.0f : 0.0f; static float was[2] = { -1, -1 };
         if (v != was[i]) { was[i] = v; g_skinHair[i] = v; N11_SetTuning(2 + i, v); Log("%s: %s", i ? "hair (F4RHI_HAIR)" : "skin (F4RHI_SKIN)", v > 0 ? "on" : "the game's own"); }
     }
+    { char e[8]; static float env = -1; const float v = GetEnvironmentVariableA("F4RHI_ENV_MODE", e, sizeof e) ? (float)atof(e) : 0; if (v != env) { env = v; N11_SetTuning(11, v); } }   // (tests) cube maps: 0 as strong as the material says (the game's weight), 1 by GGX alone (0.8.3)
     if (fn != distant) { distant = fn; N11_SetTuning(1, fn); Log("colours (F4RHI_FAR_COLOUR): distant sunlit surfaces at %.2f of the game's saturation", fn); }
 }
 // F4RHI_TEX_RANGE (live, 1 to 40; 1: the game's): how far the game keeps its textures sharp. The game picks a texture's

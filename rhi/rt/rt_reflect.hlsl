@@ -121,7 +121,10 @@ float2 GeoPixel(int2 h, float4 g) { return float2(h * (int)r_ratio) + GeoPick(g)
 // takes the game's cube map away.
 float3 Finite(float3 c) { c = max(c, 0); return all(c < 1e30) ? c : 0; }   // (max(NaN, 0) is 0; an infinity fails the comparison)
 #define t_albedoMark t_waterGeo                       // REFL_METAL: the game's target 26 as it is stored, for its alpha
+#define REFL_MARKED   524288u // materials carry F4RHI_METAL's marks: a marked pixel's reflection is raised to metal's by the composite (MetalGain), so the game's own cube-map weight must not raise it here as well (twice: white guns under path tracing in 0.8.3)
 bool MetalAt(int2 px) { return MetalMark(t_albedoMark.Load(int3(px, 0)).a) >= 0; }
+Texture2D<float4> t_marks : register(t27);           // the game's target 26 in every pass (t24 is the water's while there is water)
+float EnvGain(int2 px) { return (r_flags & REFL_MARKED) && MetalMark(t_marks.Load(int3(px, 0)).a) >= 0 ? 0.0 : r_envGain; }
 // REFL_METAL: gloss and strength of the metal around a pixel, so that the lobe is the surface's and not a chip's
 float2 MetalAround(GbufView v, int2 px, float2 own)
 {
@@ -769,8 +772,8 @@ void resolvePixel(uint2 px)
         const float own = cover, met = wS > 0 ? metS / wS : 0.5;
         if (r_flags & REFL_RAWOUT) u_1[px] = wS > 0 ? (hitS > 0 ? min(wS / hitS, 65504.0) : 65504.0) : 0;
         float3 c = traced ? Limited(px, mine.rgb, last, 2) * r_sparse : 0; const float3 env = (r_flags & REFL_ENVMAP) ? t_envmap.Load(int3(px, 0)).xyz : 0;
-        float w = ReflWeight((r_flags & REFL_W_GGX) ? 1u : 0u, m.x, m.y, dot(n, normalize(g_cameraPos - pos)), ReflGameEnvWeight(m.x, m.y, env), r_envGain);
-        if ((r_flags & REFL_W_ENVSCALE) && env.y > 0.5 / 255) w = max(w * min(50 * env.z * env.z, 1), saturate(ReflGameEnvWeight(m.x, m.y, env) * r_envGain));
+        float w = ReflWeight((r_flags & REFL_W_GGX) ? 1u : 0u, m.x, m.y, dot(n, normalize(g_cameraPos - pos)), ReflGameEnvWeight(m.x, m.y, env), EnvGain(px));
+        if ((r_flags & REFL_W_ENVSCALE) && env.y > 0.5 / 255) w = max(w * min(50 * env.z * env.z, 1), saturate(ReflGameEnvWeight(m.x, m.y, env) * EnvGain(px)));
         u_0[px] = float4(c * w * own, own * saturate(met)); return;
     }
     int2 size = TracedSize(v), base = int2(px / r_ratio), best = base; float2 f = r_ratio > 1 ? frac(float2(px) / r_ratio) : 0;
@@ -808,8 +811,8 @@ void resolvePixel(uint2 px)
     }
     if (r_flags & (REFL_W_VANILLA | REFL_W_GGX)) {
         float3 env = (r_flags & REFL_ENVMAP) ? t_envmap.Load(int3(px, 0)).xyz : 0;
-        float w = ReflWeight((r_flags & REFL_W_GGX) ? 1u : 0u, m.x, m.y, dot(n, normalize(g_cameraPos - pos)), ReflGameEnvWeight(m.x, m.y, env), r_envGain);
-        if ((r_flags & REFL_W_ENVSCALE) && env.y > 0.5 / 255) w = max(w * min(50 * env.z * env.z, 1), saturate(ReflGameEnvWeight(m.x, m.y, env) * r_envGain));
+        float w = ReflWeight((r_flags & REFL_W_GGX) ? 1u : 0u, m.x, m.y, dot(n, normalize(g_cameraPos - pos)), ReflGameEnvWeight(m.x, m.y, env), EnvGain(px));
+        if ((r_flags & REFL_W_ENVSCALE) && env.y > 0.5 / 255) w = max(w * min(50 * env.z * env.z, 1), saturate(ReflGameEnvWeight(m.x, m.y, env) * EnvGain(px)));
         // the colour: of what was traced, the share this surface shows. With REFL_MISSKEEP it is already scaled by the
         // share of rays that met something, so only the surface's own coverage goes in (not cover, which now has that share too)
         float own = (r_flags & REFL_MISSKEEP) ? Cover(mg, dist) * ground : cover;
@@ -817,7 +820,7 @@ void resolvePixel(uint2 px)
     }
     if ((r_flags & REFL_MOTION) && alpha < 0.12 && cover > 0.5) {
         const float3 env = (r_flags & REFL_ENVMAP) ? t_envmap.Load(int3(px, 0)).xyz : 0;
-        const float w = ReflWeight((r_flags & REFL_W_GGX) ? 1u : 0u, m.x, m.y, dot(n, normalize(g_cameraPos - pos)), ReflGameEnvWeight(m.x, m.y, env), r_envGain), tr = t_b.Load(int3(best, 0)).a;
+        const float w = ReflWeight((r_flags & REFL_W_GGX) ? 1u : 0u, m.x, m.y, dot(n, normalize(g_cameraPos - pos)), ReflGameEnvWeight(m.x, m.y, env), EnvGain(px)), tr = t_b.Load(int3(best, 0)).a;
         // ... and more of the picture than the surface itself: under the same light a painted floor shows its own colour, and its pattern, as strongly as its
         // albedo is bright. With the mirror's motion that pattern slid over the floor while the player moved. (Marked metal has no colour of its own to show.)
         float own = 0; if (!(r_flags & REFL_WATER) && !((r_flags & REFL_METAL) && MetalAt(px))) { const float3 stored = t_albedoMark.Load(int3(px, 0)).rgb; own = Luma(stored * stored); }

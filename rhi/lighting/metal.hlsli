@@ -5,16 +5,16 @@
 #define METAL_HLSLI
 // knobs (pixel shader b11 row 1, N11_SetTuning 4 .. 7; the guides get the same four): x how much of the change is made (0: none, 1: all), y share of its own colour
 // that bare metal keeps under diffuse light (what it would mirror of its surroundings and nothing here traces), z reflectance of bare metal head-on, w ceiling of the gain
-struct MetalPixel { float amount; float f0; float3 tint; };   // amount 0..1; tint: the colour of what it reflects
+struct MetalPixel { float amount; float f0; float3 tint; float share; bool byMaps; };   // amount 0..1; tint: the colour of what it reflects; share: how much of its own colour gives way (1: as bare metal); byMaps: its author said how much it reflects
 
 float MetalMark(float alpha) { float k = floor(alpha * 255.0 + 0.5) - 224.0; return k >= 0.0 && k < 16.0 ? k : -1.0; }
 
 MetalPixel MetalOf(float4 albedo, float gloss, float strength, float4 knobs)   // albedo as its sRGB view gives it (linear)
 {
-    MetalPixel p; p.amount = 0.0; p.f0 = 0.0; p.tint = 1.0;
+    MetalPixel p; p.amount = 0.0; p.f0 = 0.0; p.tint = 1.0; p.share = 1.0; p.byMaps = false;
     float mark = MetalMark(albedo.w);
     if (mark < 0.0 || knobs.x <= 0.0) return p;
-    float kind = floor(mark * 0.25), step4 = mark - kind * 4.0;                       // kind 0 plain, 1 tinted (copper, bronze, brass, gold), 2 polished, 3 a weapon
+    float kind = floor(mark * 0.25), step4 = mark - kind * 4.0;                       // kind 0 plain, 1 tinted (copper, bronze, brass, gold), 2 polished, 3 made by hand: weapons, armor, robots, and whatever a mod adds
     float told = step4 < 0.5 ? 0.25 : step4 < 1.5 ? 0.5 : step4 < 2.5 ? 1.0 : 1.5;    // how strongly the material is told to shine; the target holds that times the texture
     float3 c = pow(saturate(albedo.xyz), 1.0 / 2.2);
     float hi = max(c.x, max(c.y, c.z)), lo = min(c.x, min(c.y, c.z));
@@ -25,13 +25,15 @@ MetalPixel MetalOf(float4 albedo, float gloss, float strength, float4 knobs)   /
     float from = lerp(lerp(0.35, 0.25, orange), 0.12, cool), coloured = smoothstep(from, from + lerp(0.25, 0.13, cool), (hi - lo) / (hi + 0.04));
     float pale = smoothstep(0.50, 0.68, hi) * (kind == 1.0 ? 1.0 - coloured : 1.0);      // (light copper is copper)
     p.amount = saturate(knobs.x) * shine * (kind == 1.0 ? 1.0 : 1.0 - coloured) * (kind == 2.0 ? 1.0 : 1.0 - pale);
-    p.f0 = saturate((knobs.z < 2.0 ? knobs.z : knobs.z - 2.0) * (kind == 2.0 ? 1.25 : 1.0));
-    // Weapons are blued or blacked steel as often as bare steel, and their maps say so. At one reflectance for all metal a black pistol came out like aluminium. So a weapon mirrors
+    const float rule = floor(knobs.z * 0.5);      // 0: made things by their maps, 1: no such rule, 2: everything by its maps (1, 2: tests)
+    p.f0 = saturate((knobs.z - rule * 2.0) * (kind == 2.0 ? 1.25 : 1.0));
+    // What people wear and carry, and what mods add, comes with maps made for that one thing. Weapons are blued or blacked steel as often as bare steel, and their maps say so. At one reflectance for all metal a black pistol came out like aluminium. So such a thing mirrors
     // as much as the original game lets it: its lobe (0.2 x strength) and its cube map (3 x strength x sqrt(gloss - 0.3) x 0.3), at most what bare metal does (Fallout4-RT 1.4.4).
-    // 2 and more in knobs.z: weapons as other metal (tests).
-    if (kind == 3.0 && knobs.z < 2.0) p.f0 = min(p.f0, strength * (0.2 + 0.9 * sqrt(saturate(gloss - 0.3))));
+    // Its own colour gives way by the same share: patinated armor stays as brown as it was drawn.
+    p.byMaps = rule == 2.0 || (rule == 0.0 && kind == 3.0);
+    if (p.byMaps) { const float full = max(p.f0, 1e-3); p.f0 = min(p.f0, strength * (0.2 + 0.45 * sqrt(saturate(gloss - 0.3)))); p.share = p.f0 / full; }
     p.tint = lerp(1.0, c / max(hi, 1e-3), kind == 1.0 ? 1.0 : 0.5);
     return p;
 }
-float MetalKept(MetalPixel p, float4 knobs) { return 1.0 - p.amount * (1.0 - saturate(knobs.y)); }   // of its diffuse colour
+float MetalKept(MetalPixel p, float4 knobs) { return 1.0 - p.amount * p.share * (1.0 - saturate(knobs.y)); }   // of its diffuse colour
 #endif

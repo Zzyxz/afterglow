@@ -162,6 +162,7 @@ float EnvWeight(float4 material, float scale, float NV)
     if (IsMaterial(material.w, 1.0)) return game;      // hair: RT 30 holds a direction there; the game's weight stays
     GgxMaterial m = GgxMaterialFromGame(GameSpecularExponent(material.x), material.y);
     float e = GgxAlbedo(m, saturate(NV));
+    if (tuning[2].w <= 0.0) return game / (GGX_ENV_UNCOUPLE ? max(1.0 - e, 0.25) : 1.0);      // as its author set it: many mods make their metal with strong cube maps (GGX_ENV_MODEL 1 capped them); 1: that model again (tests)
 #if GGX_ENV_MODEL == 2
     float w = game * e / max(GgxAlbedoAverage(m), 1e-3);
 #else
@@ -361,7 +362,7 @@ float4 main(float4 svPosition : SV_Position
 #endif
     float3 envWeight = EnvWeight(material, scale, NV);
 #if DF_MODEL != 0 && defined(DC_ALBEDO)
-    if (metal.amount > 0.0) envWeight = MetalEnvWeight(metal, material, scale, NV);
+    if (metal.amount > 0.0) { const float3 as = envWeight * lerp(1.0, metal.tint, metal.amount); envWeight = MetalEnvWeight(metal, material, scale, NV); if (metal.byMaps) envWeight = max(envWeight, as); }      // (never duller than its author made it)
 #endif
     float3 reflection = env * envWeight * diffuse;
 #endif

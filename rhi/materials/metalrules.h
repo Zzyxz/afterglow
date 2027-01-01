@@ -5,7 +5,7 @@
 #include <ctype.h>
 #include <string.h>
 namespace metal {
-enum Class { kNone = 0, kPlain = 1, kTinted = 2, kPolished = 3, kWeapon = 4 };   // kWeapon: plain metal of a weapon: how much it reflects is taken from its own maps (metal.hlsli), it may be blued or blacked. kTinted: copper, bronze, brass, gold: orange and yellow are the metal's own colour, not rust or paint. kPolished: chrome: light grey is metal as well
+enum Class { kNone = 0, kPlain = 1, kTinted = 2, kPolished = 3, kAuthored = 4 };   // kAuthored: metal of something made by hand, a weapon, armor, a robot, or anything a mod adds: how much it reflects is taken from its own maps (metal.hlsli), it may be blued or blacked. kTinted: copper, bronze, brass, gold: orange and yellow are the metal's own colour, not rust or paint. kPolished: chrome: light grey is metal as well
 struct Clues { char root[200], cube[200], colour[200], shine[200]; bool mirrors, blended, hair, decal; float scale, back; };   // paths in lower case with '/'; scale: the material's specular scale; back: its light from behind
 
 static inline bool Has(const char* s, const char* words)   // one of the words, parted by '|', is in s; a word that begins with '^' must not follow a letter, one that ends with '$' none may follow
@@ -28,6 +28,14 @@ static const char* const kMetalWords = "metal|steel|^iron$|chrome|copper|brass|b
 static const char* const kOtherWords = "wood|plank|concrete|brick|cloth|fabric|leather|skin|plaster|paper|rock|dirt|grass|tree|leaf|leaves|plastic|rubber|glass|ceramic|carpet|ground|^mud|hair|flesh|bone|stone|marble|food|meat|^eye|poster|book|blood|bark|vine|flower";
 static const char* const kMachines = "powerarmor|createabot|robot|assaultron|protectron|sentrybot|mrhandy|handy|turret|vertibird|libertyprime|/synth|eyebot|roboticarm|/vehicles/|^vehicles/|prydwen|interiors/vault|setdressing/vault|^weapons/|/weapons/|airport|^armor/metal|submarine|^ship";
 
+// Is this a part of the world as the game came with it (walls, furniture, cars, clutter), by the folder of its textures? Weapons, armor and robots are not, nor is a folder the game does not have: a mod's.
+static inline bool World(const char* p)
+{
+    static const char* const own[] = { "setdressing", "interiors", "architecture", "props", "landscape", "terrain", "lod", "effects", "decals", "decal", "vehicles", "shared", "traps", "furniture", "gamejam", "gore", "animobjects", "critters", "water", "buzzblade" };
+    if (!strncmp(p, "textures/", 9)) p += 9; if (!strncmp(p, "dlc", 3) && strchr(p, '/')) p = strchr(p, '/') + 1;
+    for (const char* f : own) { const size_t n = strlen(f); if (!strncmp(p, f, n) && p[n] == '/') return true; }
+    return false;
+}
 static inline Class Judge(const Clues& c)
 {
     if (c.blended || c.hair || c.decal) return kNone;
@@ -45,9 +53,10 @@ static inline Class Judge(const Clues& c)
     else if (Has(c.colour, kMetalWords)) say = 1;
     else if (Has(c.colour, kMachines)) say = c.mirrors || Has(c.colour, "weapons/") ? 1 : -1;
     if (say <= 0 || alive) return kNone;
+    if (!World(c.colour)) return kAuthored;
     if (Has(cube, "bronze|copper|brass|gold") || (Has(c.colour, "copper|brass|bronze|^gold$") && !Has(c.colour, "painted"))) return kTinted;
     if (Has(c.colour, "chrome|shoppingcart")) return kPolished;
-    return Has(c.colour, "^weapons/|/weapons/") ? kWeapon : kPlain;   // (a chrome reflection image alone is no sign: whole painted cars, sinks and washing machines name one)
+    return kPlain;   // (a chrome reflection image alone is no sign: whole painted cars, sinks and washing machines name one)
 }
 
 // The mark: a value of the material's light from behind (fBackLightPower), which the prepass writes into the albedo target's alpha. Metal has none of its own
