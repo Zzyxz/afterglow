@@ -44,7 +44,7 @@ static void KeepTaa()
     if (G<bool>(AT(0x145aa467c)) || (state == 1 && !(fxaa && fxaa[8])) || !F4RHI_TaaWanted(state, fxaa ? fxaa[8] : 0)) return;
     state = 1; if (fxaa) fxaa[8] = 0;
 }
-WRAP(DrawWorldAndUi, void, (void* self, bool background)) { s_background = background; KeepTaa(); o_DrawWorldAndUi(self, background); }
+WRAP(DrawWorldAndUi, void, (void* self, bool background)) { s_background = background; if (!background) F4RHI_ReflexMark(3); KeepTaa(); o_DrawWorldAndUi(self, background); }
 CALL(DrawUi, void*, (void* a, void* b, void* c, void* d)) { F4RHI_FgHudless(s_background ? 1 : 0); return o_DrawUi(a, b, c, d); }
 
 // Menus at full size over a world at the render scale
@@ -434,6 +434,7 @@ MID(NoneLeftToAsk) { if (!G<void*>(AT(0x1458d3300))) c.Goto(AT(0x1403b51c0)); }
 
 // The game's own machinery (rhi/hitch/engine.inl)
 WRAP(CellStep, void, (void* grid, bool all)) { F4RHI_CellStep(grid, all, o_CellStep); }
+CALL(JobsWait, void, (void* a, void* b)) { F4RHI_JobsWait(); o_JobsWait(a, b); }
 WRAP(PollDevices, void, (void* manager, float seconds)) { F4RHI_InputPolled(); o_PollDevices(manager, seconds); }
 WRAP(SavePack, unsigned, (const void* in, unsigned n, void* out, unsigned room)) { return F4RHI_SavePack(in, n, out, room, o_SavePack); }
 WRAP(SaveWrite, unsigned long long, (void* file, const void* p, unsigned long long n)) { return F4RHI_SaveWrite(file, p, n, o_SaveWrite); }

@@ -158,3 +158,4 @@ wrap  SaveTasks           0x140cf14c0 save
 call  DoorMenu            0x140e9b623 doors
 wrap  HideLoadingMenu     0x1400fb360 doors
 wrap  ShowFader           0x1412b9410 doors
+call  JobsWait            0x140d3955b inputage

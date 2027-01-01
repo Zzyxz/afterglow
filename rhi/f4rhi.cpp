@@ -4616,6 +4616,8 @@ __declspec(dllexport) void __stdcall F4RHI_Frame(void* rendererData, void* rende
                 char* bar = strchr(next, '|'); if (bar) *bar = 0; char* c = next; next = bar ? bar + 1 : nullptr;
                 if (byobjects::LogStopped() && strncmp(c, "classic cutlog", 14)) { holdUntil = 0; continue; }   // (tests: a walk that has ended early: classic/cutlog.inl)
                 if (!strncmp(c, "wait ", 5)) holdUntil = now + atof(c + 5) * 1000;
+                else if (!strncmp(c, "flick ", 6)) engine::FlickStart(atoi(c + 6));
+                else if (!strncmp(c, "poke ", 5)) { unsigned at = 0, v = 0; if (sscanf_s(c + 5, "%x %u", &at, &v) == 2) { unsigned* q = (unsigned*)(exe + at); if (!BadRead(q, 4)) { const unsigned was = *q; *q = v; Log("console: poke %x: %u was %u", at, v, was); } } }   // tests: a number of the running game, by its place
                 else if (!strcmp(c, "livequit")) { Log("console: live: quit asked"); state = 3; break; }
                 else if (!strcmp(c, "settle") || !strncmp(c, "settle ", 7)) { const double settleCap = c[6] && atof(c + 7) > 0 ? atof(c + 7) : 30; if (g.mode == 3) { settling = true; winN = good = 0; winSum = winPrev = 0; settleEnd = now + settleCap * 1000;   /* "settle N": gives up after N seconds instead of 30 */ settleFrom = real; awayMs = 0; trailAt = 0; settleMs.clear(); settleTrail[0] = 0; } else holdUntil = now + 5000; }
                 else if (!strncmp(c, "walk ", 5)) { if (!campath::WalkTo(c + 5)) Log("console: walk %s: no recorded walk is played (F4RHI_PATH=play)", c + 5); }   // camera/path.inl: the played walk stands still at that second ("walk go": on)
@@ -8054,8 +8056,12 @@ static bool ReflexPresentBegin()
 static void ReflexPresentEnd(bool marked)
 {
     if (marked) LatencyMark(f4reflex::PresentEnd);
+    if (OnMainThread()) engine::FlickSeen();
     if ((!rx.on && !fg.most && !lowLat.Paced() && !lowLat.Early()) || !OnMainThread()) return;
-    const unsigned long long calls = rx.gameCalls.load(); const bool untold = calls == rx.callsAtPresent; if (!untold) { ownstart::Presented(fg.startedAt); engine::InputShown(); } rx.callsAtPresent = calls;   // no F4RHI_ReflexMark(0) since the last Present: this game does not call in
+    const unsigned long long calls = rx.gameCalls.load(); const bool untold = calls == rx.callsAtPresent; if (!untold) {
+        static bool early = false; ownstart::Presented(fg.startedAt); engine::InputShown(early);
+        early = engine::g_late.load(std::memory_order_relaxed) == 2 && g_presentIndex - g_worldLitAt.load() <= 2; if (early) engine::GateShut(); early = engine::gate.shut.load();
+    } rx.callsAtPresent = calls;   // no F4RHI_ReflexMark(0) since the last Present: this game does not call in
     if (rx.on && !g_cutTimed && ++rx.presents % 600 == 100) {   // (a `measure&` has these figures for itself)
         f4reflex::Poll(); f4reflex::Latency l; f4reflex::Status st; const bool have = f4reflex::GetLatency(&l, true); f4reflex::GetStatus(&st); const double slept = f4reflex::SleepMs(true);
         if (have) Log("reflex: latency over %u frames, ms: PC %.1f (largest %.1f; from the input sample %.1f) = game %.1f + render %.1f; simulation %.1f, drawing %.1f, present call %.1f, driver %.1f, system queue %.1f, card %.1f (active %.1f), frame %.2f; sleep point %.2f a frame",
@@ -8109,15 +8115,23 @@ static bool LowLatencySwitch(const char* value)
 // What the two rows are called on this card.
 static const char* LatencyRowName() { static const char* const n[] = { "Low latency", "Low latency", "Low latency (AMD Anti-Lag 2)", "Low latency (NVIDIA Reflex)", "Low latency (Intel XeLL)" }; return n[lowLat.kind]; }
 static const char* FgRowName() { return !fg.most ? "Frame generation" : fg.xe ? "Frame generation (Intel XeSS)" : f4fg::ByFsr() ? "Frame generation (AMD FSR)" : "Frame generation (NVIDIA DLSS)"; }
+static void FrameBegin() { engine::InputBefore(); ReflexFrameStart(); engine::InputAfter(); if (rx.on || f4xell::On()) LatencyMark(f4reflex::InputSample); }
+// The end of Main::OnIdle: the picture is presented, and the game's thread is about to wait for the frame's last jobs (0x140cbcfa0). One of them reads the devices.
+extern "C" __declspec(dllexport) void __cdecl F4RHI_JobsWait(void)
+{
+    if (engine::gate.reached < 1000) ++engine::gate.reached; if (!engine::gate.shut.load()) return;
+    FrameBegin(); engine::gate.begun = true; engine::GateOpen();
+}
 // Called by the game's main loop (Main::OnIdle, 0x140d38e60): 0 at the very start of a frame, 1 where input is about to
 // be read, 2 where the simulation is done and drawing begins. Nothing unless F4RHI_REFLEX or F4RHI_FG is on.
 extern "C" __declspec(dllexport) void __cdecl F4RHI_ReflexMark(int point)
 {
     if (point == 0 && StatOn() && g.mode != 3) g_stat.start = NowMs();
+    if (point == 3) { engine::FlickDrawn(); if (rx.drawingMarked || (!rx.on && !f4xell::On())) return; point = 2; }   // DrawWorld_And_UI begins: where 2 was not told before
     if (point == 0) optwin::FrameStart();   // our options window: whether time runs this frame
     if (point == 2 && !GameNew()) floattext::Sample();   // the classic mode: where the speakers' heads are, simulation done and drawing not begun
     if (!rx.on && !fg.most && !lowLat.Paced() && !lowLat.Early()) return;
-    if (point == 0) { rx.gameCalls.fetch_add(1, std::memory_order_relaxed); engine::InputBefore(); ReflexFrameStart(); engine::InputAfter(); if (rx.on || f4xell::On()) LatencyMark(f4reflex::InputSample); }
+    if (point == 0) { rx.gameCalls.fetch_add(1, std::memory_order_relaxed); engine::InputTop(); engine::GateOpen(); if (engine::gate.begun) engine::gate.begun = false; else FrameBegin(); }
     else if (!rx.on && !f4xell::On()) return;
     else if (point == 2) { LatencyMark(f4reflex::SimulationEnd); LatencyMark(f4reflex::RenderSubmitStart); rx.drawingMarked = true; }
 }
