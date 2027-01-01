@@ -27,6 +27,12 @@ reflects strongly, in its own colour.
 - It keeps 35 % of its body colour under diffuse light. (Not 0: what it would mirror of its surroundings is not always traced.)
 - It reflects 60 % head-on (polished 75 %), in its own colour, for the lamps' and the sun's highlights and for the cube map alike.
   The gain over what the lights had computed is limited to 5.
+- **Things made by hand and things from mods (0.9.0)**: everything outside the folders of the game's own world textures (weapons, armor, clothes, robots, creations, and any folder the
+  game does not have). Their maps were made for that one thing, so they decide: it reflects `strength x (0.2 + 0.45 x sqrt(gloss - 0.3))` head-on, never more than bare
+  metal and never less than its cube map asks for, and its own colour gives way by the same share. Before, patinated armor came out nearly white.
+- Without a mark (and with `F4RHI_METAL=0`) a cube map is as strong as the material says, as in the original game. 0.8.3 capped it, and the metal of many mods looked dull.
+- Traced reflections: a marked pixel is raised to metal by the composite alone. Under path tracing it was raised twice (`REFL_MARKED`).
+- `F4RHI_GGX=0` (F10: Highlights) leaves all of this to the game.
 - Ray Reconstruction's guides (`rr_guides.hlsl`) get the same split, or the model would clean metal as if it were paint.
 
 Needs `F4RHI_GGX`. An executable other than the expected one: the log says "NOT available" and nothing changes.
