@@ -553,7 +553,7 @@ static const char* Trouble(const char* name)
 {
     if (!strcmp(name, "F4RHI_PATHTRACE") && pathTune.failed) return "The path tracer could not start; Afterglow.log says why.";
     if (strcmp(name, "F4RHI_MOCHI")) return nullptr;
-    const bool nvidia = g_upscaler == 1; if (const char* const t = (nvidia ? f4nr::told : agmochi::told).load()) return t;
+    const bool nvidia = g_upscaler == 1 || f4nr::Testing(); if (const char* const t = (nvidia ? f4nr::told : agmochi::told).load()) return t;
     return (nvidia ? f4nr::askedAt : agmochi::askedAt).load() + 600 < g_presentIndex ? nvidia ? "Waiting: it runs in the game world, with DLSS on." : "Waiting: it runs in the game world, with FSR (AMD cards) or DLSS (NVIDIA cards)." : nullptr;
 }
 }   // namespace optwin

@@ -10,6 +10,7 @@ namespace f4nr {
 static std::atomic<const char*> told{ nullptr };   // why it does nothing, for the options window
 static std::atomic<UINT64> askedAt{ 0 };           // the frame Record last ran in
 #ifdef F4DLSS_OFF
+static bool Testing() { return false; }
 static void Record(const f4dlss::Inputs&, D3D12_RESOURCE_STATES, UINT64) { told = "This build of Afterglow was made without NVIDIA's part."; }
 #else
 enum { kFeature = 18 };   // NVSDK_NGX_Feature_Reserved18
@@ -36,6 +37,7 @@ static const Api kNgx = { May, [](NVSDK_NGX_Parameter** p) { return NVSDK_NGX_D3
     [](NVSDK_NGX_Handle* h) { NVSDK_NGX_D3D12_ReleaseFeature(h); } };
 #include "test/nr_standin.inl"
 static int StandIn() { static int v = -1; if (v < 0) { char e[8] = {}; GetEnvironmentVariableA("F4RHI_NR_STANDIN", e, sizeof e); v = atoi(e); } return v; }
+static bool Testing() { return StandIn() != 0; }
 
 static const char* const kNoFile = "Put NVIDIA's nvngx_dlssnr.dll into Data\\F4SE\\Plugins\\Afterglow and start the game again.";
 static const char* const kCard = "NVIDIA's software does not run this network on your graphics card.";
