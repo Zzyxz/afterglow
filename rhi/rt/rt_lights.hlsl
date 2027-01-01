@@ -517,21 +517,29 @@ void resolve(uint3 id : SV_DispatchThreadID)
         // A pixel none of the four lies on the surface of (a thin thing: a table's leg far away, a wire) would take the
         // share of what is behind it. It takes its own one-ray estimate instead, for the part the four cannot vouch for:
         // noisy, but of the right surface.
-        if (g.w > 0 && wSum < 0.25) {
+        // So does one that gets far more light than most of what is around it (an edge turned to a lamp, the glint on it): the shares were smoothed over a surface which that lamp hardly reaches, where
+        // "nothing in the way" costs nothing, and say nothing of the lamp itself. Edges that mirrored a lamp behind the wall stood there as white lines. Diffuse light and glints each for themselves.
+        float2 alone = 0; const float2 mine = float2(Luma(t_c.Load(int3(px, 0)).rgb), Luma(t_d.Load(int3(px, 0)).rgb));
+        if (g.w > 0 && (p_a & 4096) && mine.x + mine.y > 1e-4) {
+            static const int2 kRound[8] = { int2(-2, 0), int2(2, 0), int2(0, -2), int2(0, 2), int2(-2, -2), int2(2, 2), int2(3, -3), int2(-3, 3) }; float2 dim = 0;
+            for (int j = 0; j < 8; ++j) { const int2 q = clamp(int2(px) + kRound[j], 0, int2(g_size) - 1); dim += float2(float2(Luma(t_c.Load(int3(q, 0)).rgb), Luma(t_d.Load(int3(q, 0)).rgb)) * 3 < mine); }
+            alone = smoothstep(0.3, 0.6, dim / 8);
+        }
+        if (g.w > 0 && (wSum < 0.25 || any(alone > 0))) {
             float4 own = saturate(t_own.Load(int3(px, 0)));
             if (p_a & 4096) {
                 // One ray says "all of the lamp" or "none of it": on grass tips that was a bright dot that came and went.
                 // So the rays of the pixels around that are as far away speak with it, each by the light it is the share of.
-                float4 o4 = 0; float ow = 0;
+                float4 o4 = 0; float2 ow = 0;
                 for (int y = -2; y <= 2; ++y) for (int x = -2; x <= 2; ++x) {
                     int2 q = int2(px) + int2(x, y); if (any(q < 0) || any(q >= int2(g_size))) continue;
                     float dq = t_geo.Load(int3(q, 0)).w; if (dq <= 0 || abs(dq - g.w) > 0.03 * g.w + 2) continue;
-                    float k = (Luma(t_c.Load(int3(q, 0)).rgb + t_d.Load(int3(q, 0)).rgb) + 1e-5) / (4 + x * x + y * y);
-                    o4 += saturate(t_own.Load(int3(q, 0))) * k; ow += k;
+                    const float2 k = (float2(Luma(t_c.Load(int3(q, 0)).rgb), Luma(t_d.Load(int3(q, 0)).rgb)) + 1e-5) / (4 + x * x + y * y);
+                    o4 += saturate(t_own.Load(int3(q, 0))) * k.xxxy; ow += k;
                 }
-                own = o4 / max(ow, 1e-9);
+                own = o4 / max(ow.xxxy, 1e-9);
             }
-            share = lerp(own, share, saturate(wSum * 4));
+            share = lerp(own, share, saturate(wSum * 4) * (1 - alone.xxxy));
         }
         if (!((px.x | px.y) & 1)) u_2[px >> 1] = ShareAt(px >> 1);
     } else { share = ShareAt(px); u_2[px] = share; }

@@ -46,6 +46,9 @@ static struct LampAirDue { bool due = false; RayViewArgs ray; float c[32]; UINT6
 // glow; one without a glowing shape has no bright middle. The player's own light: only its beam in first person, or it is a fog around the player.
 enum : UINT { LAMPAIR_PLAIN = 1u << 30 };   // air.hlsl: no bright middle
 static long g_airMoved = 0, g_airLeft = 0;
+// A lamp that stands in for the sun (Enhanced Lights and FX puts one far above a roof: radius 6119, 6.6 times as bright as white) would fill the room with white fog: the air takes as much
+// of it as of the strongest street lamp.
+static float LampAirShare(const rtp::Light& l) { const float much = l.radius * (0.3f * l.color[0] + 0.55f * l.color[1] + 0.15f * l.color[2]); return much > 6000 ? 6000 / much : 1.0f; }
 static float LampAirPlace(rtp::Light& l, const float* posAdjust, UINT64 frame)
 {
     float w[3]; for (int i = 0; i < 3; ++i) w[i] = l.pos[i] + posAdjust[i];
@@ -56,9 +59,9 @@ static float LampAirPlace(rtp::Light& l, const float* posAdjust, UINT64 frame)
     Bulb& b = bulbs[key]; const bool fresh = !b.seen || (!b.found && (frame & 15) == (key & 15)); b.seen = frame;
     if (fresh) { float best = rtp::LightEmissiveReach(l.radius, lcls.rules); if (l.flags & LAMPAIR_OWN) best = (std::max)(best, (std::min)(0.6f * l.radius, 320.0f));   // (a lamp's own bulb: up to 270 units off in the workshop's street lamps)
         for (const EmissiveShape& s : lcls.glow) { if (!(s.radius < 96)) continue; const float o[3] = { s.pos[0] - w[0], s.pos[1] - w[1], s.pos[2] - w[2] }, d = sqrtf(o[0] * o[0] + o[1] * o[1] + o[2] * o[2]); if (d < best) { best = d; memcpy(b.off, o, 12); b.radius = s.radius; b.found = true; } } }
-    if (!b.found) { l.flags |= LAMPAIR_PLAIN; return cls == rtp::LC_UNKNOWN ? 0.5f : 1.0f; }
+    if (!b.found) { l.flags |= LAMPAIR_PLAIN; return (cls == rtp::LC_UNKNOWN ? 0.5f : 1.0f) * LampAirShare(l); }
     for (int i = 0; i < 3; ++i) l.pos[i] += b.off[i]; ++g_airMoved;
-    const UINT stop = (UINT)(std::min)(63.0f, ceilf((b.radius + 8) / 4)); l.flags = (l.flags & ~(63u << rtp::LIGHT_SKIP_SHIFT)) | (stop << rtp::LIGHT_SKIP_SHIFT); return 1;   // its shadow rays end outside the bulb
+    const UINT stop = (UINT)(std::min)(63.0f, ceilf((b.radius + 8) / 4)); l.flags = (l.flags & ~(63u << rtp::LIGHT_SKIP_SHIFT)) | (stop << rtp::LIGHT_SKIP_SHIFT); return LampAirShare(l);   // its shadow rays end outside the bulb
 }
 static void LampAirPrepare(void* a, void* b, float ground, const float* drift, float base, float height)   // ground: how much the ground fog adds to the dust (0: none)
 {

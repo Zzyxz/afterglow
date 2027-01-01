@@ -5791,6 +5791,15 @@ static unsigned char LightClassOf(const void* bl, bool shadow, LightRaw* rawOut 
     if (rawOut) *rawOut = raw; if (ruleOut) *ruleOut = rule; if (glowOut) *glowOut = f.emissiveDistance;
     return cls;
 }
+// Did a mod put this lamp there? By its reference's number: the game's own files come first in the load order (the DLCs that are installed right after Fallout4.esm), 0xff is
+// made in play. Mods that light rooms anew (Enhanced Lights and FX) build the whole mood of a room of helper lights, without shadows: dimmed and shadowed, their rooms went black.
+static bool LightModMade(const void* bl)
+{
+    static const UINT own = [] { char path[MAX_PATH + 48]; DWORD n = GetModuleFileNameA(nullptr, path, MAX_PATH); if (n >= MAX_PATH) n = 0; while (n && path[n - 1] != '\\') --n; UINT c = 1;
+        for (const char* f : { "DLCRobot.esm", "DLCworkshop01.esm", "DLCCoast.esm", "DLCworkshop02.esm", "DLCworkshop03.esm", "DLCNukaWorld.esm" }) { sprintf_s(path + n, sizeof path - n, "Data\\%s", f); if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) ++c; } return c; }();
+    std::lock_guard<std::mutex> hold(lcls.lock); auto it = lcls.cache.find(bl); if (it == lcls.cache.end() || !it->second.refId) return false; const UINT file = it->second.refId >> 24; return file != 0xff && file >= own;
+}
+static float LightModFill() { return (std::min)(1.0f, 2 * lcls.fillScale); }   // "Fill-light level" at its usual half: as the mod made them
 // What is known of a lamp without looking at it, for one that may be gone by now (rt/rt_player.inl).
 static unsigned char LightClassKnown(const void* bl, unsigned char* skip, float* radius)
 {
@@ -6006,7 +6015,7 @@ static int ReadLights(rtp::Light* out, const float* posAdjust, int mode, long* b
                 }
                 if (LightClassWanted()) {   // the fills (rt_lightclass.h): out of the hits' lights too, or dimmed there, unless F4RHI_LIGHTFILL_GI=0
                     int rule = 0; const unsigned char cls = LightClassOf(bl, list == 1, nullptr, &rule); l.flags |= (UINT)cls << rtp::LIGHT_CLASS_SHIFT; if (rule == rtp::LR_FOREIGN_OWNER || rule == rtp::LR_OWN_EMISSIVE || rule == rtp::LR_MODEL) l.flags |= LAMPAIR_OWN;
-                    if (cls == rtp::LC_FILL && lcls.fillGi) { if (lcls.fill == 3) continue; if (lcls.fill == 2 || lcls.fill == 4) for (int k = 0; k < 3; ++k) l.color[k] *= lcls.fillScale; }
+                    if (cls == rtp::LC_FILL && lcls.fillGi) { if (lcls.fill == 3) continue; if (lcls.fill == 2 || lcls.fill == 4) { const bool mod = LightModMade(bl); if (mod) l.flags |= rtp::LIGHT_NOSHADOW; for (int k = 0; k < 3; ++k) l.color[k] *= mod ? LightModFill() : lcls.fillScale; } }
                 }
                 out[n++] = l;
             }
@@ -6855,6 +6864,7 @@ __declspec(dllexport) int __cdecl F4RHI_LightShadows(int stage, void* light, uns
         if ((int)i == pip.rec) PipboyApply(lights[n], rn.kept.c, rn.eyeNow, rn.posAdjustNow);   // F4RHI_PIPBOYSHADOW: its place in first person, the flashlight's cone
         keys.push_back(r.light); cls[n] = r.cls; tech[n] = r.technique; ++n; }
     if (EmissiveLightsOn()) EmissiveNote(em.gameLamp, lights, cls, n, rn.posAdjustNow);   // (before a fill mode acts: the lights as the game has them)
+    if (lcls.fill == 2 || lcls.fill == 4) for (UINT i = 0; i < n; ++i) if (cls[i] == rtp::LC_FILL && LightModMade(keys[i])) { cls[i] = rtp::LC_UNKNOWN; lights[i].flags |= rtp::LIGHT_NOSHADOW; for (int k = 0; k < 3; ++k) lights[i].color[k] *= LightModFill(); }   // lit as the mod made them
     // A class is known some frames after its lamp is first drawn: what it does to the light comes in over half a second instead of
     // in one frame. A lamp away for a second starts at its place. F4RHI_LAMPLOG=1 tells what changed between two frames.
     if (n && LightClassWanted() && (lcls.fill == 2 || lcls.fill == 4)) {
