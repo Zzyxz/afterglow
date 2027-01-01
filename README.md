@@ -11,7 +11,7 @@ with DLSS, FSR or XeSS upscaling, frame generation and fixes for high frame rate
 </p>
 
 <p align="center">
-<a href="https://github.com/local-ai-demon/afterglow/releases/latest"><img alt="version: 0.8.3" src="https://img.shields.io/badge/version-0.8.3-E8A33D?style=flat-square"></a>
+<a href="https://github.com/local-ai-demon/afterglow/releases/latest"><img alt="version: 0.9.0" src="https://img.shields.io/badge/version-0.9.0-E8A33D?style=flat-square"></a>
 <a href="#requirements"><img alt="game: Fallout 4 1.10.163 and 1.11.240" src="https://img.shields.io/badge/game-Fallout%204%201.10.163%20%7C%201.11.240-3B6EA5?style=flat-square"></a>
 <a href="#how-it-works"><img alt="renderer: Direct3D 12 + DXR 1.1" src="https://img.shields.io/badge/renderer-Direct3D%2012%20+%20DXR%201.1-3B6EA5?style=flat-square"></a>
 <a href="#licence"><img alt="licence: MIT and CC0" src="https://img.shields.io/badge/licence-MIT%20and%20CC0-4C9A5B?style=flat-square"></a>
@@ -21,18 +21,18 @@ with DLSS, FSR or XeSS upscaling, frame generation and fixes for high frame rate
 <a href="https://www.nexusmods.com/fallout4/mods/113483"><img alt="Download on Nexus Mods" height="48" src="https://img.shields.io/badge/Download%20on-Nexus%20Mods-E6832B?style=for-the-badge&labelColor=1D1D21"></a>
 </p>
 
-<p align="center"><b>Afterglow 0.8.3</b> &nbsp;·&nbsp; Choose the file that matches your game version</p>
+<p align="center"><b>Afterglow 0.9.0</b> &nbsp;·&nbsp; Choose the file that matches your game version</p>
 
 <div align="center">
 
 | Fallout 4 | F4SE | Download |
 |---|---|---|
-| **1.10.163** | 0.6.23 | [Afterglow v0.8.3 - 1.10.163.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.8.3/Afterglow.v0.8.3.-.1.10.163.zip) |
-| **1.11.240** | 0.7.9 | [Afterglow v0.8.3 - 1.11.240.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.8.3/Afterglow.v0.8.3.-.1.11.240.zip) |
+| **1.10.163** | 0.6.23 | [Afterglow v0.9.0 - 1.10.163.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.9.0/Afterglow.v0.9.0.-.1.10.163.zip) |
+| **1.11.240** | 0.7.9 | [Afterglow v0.9.0 - 1.11.240.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.9.0/Afterglow.v0.9.0.-.1.11.240.zip) |
 
 </div>
 
-<p align="center"><a href="https://github.com/local-ai-demon/afterglow/releases/tag/v0.8.3">Release notes</a> &nbsp;·&nbsp; <a href="https://www.nexusmods.com/fallout4/mods/113483?tab=description">Nexus Mods</a></p>
+<p align="center"><a href="https://github.com/local-ai-demon/afterglow/releases/tag/v0.9.0">Release notes</a> &nbsp;·&nbsp; <a href="https://www.nexusmods.com/fallout4/mods/113483?tab=description">Nexus Mods</a></p>
 
 <p align="center">
 <a href="#side-by-side"><b>Screenshots</b></a> &nbsp;·&nbsp;
@@ -54,7 +54,7 @@ Ray tracing needs a **DXR 1.1** graphics card (GeForce RTX, Radeon RX 6000 or ne
 The [plugin](plugin/README.md) leaves `Fallout4.exe` untouched. To uninstall, remove Afterglow in your mod manager.
 
 > [!IMPORTANT]
-> Testing for 0.8.3 so far covers one PC with an AMD card running Linux and Proton.
+> 0.9.0 was tested on one PC with an AMD card under Linux and Proton, and a test version of it on a laptop with an NVIDIA RTX 3070 Ti under Windows 11.
 > See [compatibility and testing](#compatibility-and-testing) for Windows, other graphics cards and other mods.
 
 > [!NOTE]
@@ -136,6 +136,9 @@ come from these 4K runs.</sub>
 
 ## Features
 
+**Version 0.9.0** about halves the mouse delay and the time at doors, brings DLSS 5 neural rendering to the NVIDIA cards that may run it, and cures crawling light and flickering hands with
+DLSS Ray Reconstruction. Metal from mods looks right again, rooms of lighting mods too, and large texture mods no longer upset shadows. Tried with two big mod collections. [Everything in it](docs/release/RELEASE_NOTES_0.9.0.md).
+
 **Version 0.8.3** brings Afterglow's own lighting, skin, hair and metal to game version 1.11.240, where nearly all of it was missing, adds RT Light Level (off at first) and fixes
 the crash while the game closes, the haze over the sea, missing puddles and more. Most of it is by Zzyxz. [Everything in it](docs/release/RELEASE_NOTES_0.8.3.md).
 
@@ -163,7 +166,7 @@ Both fixes still need confirmation from affected players. If either problem pers
 | **Clouds** | Clouds with volume in three layers that follow the weather, and their shadows on the land. [How it works](docs/port/clouds.md). |
 | **Fog, light and rainbows** | Ground fog by weather, shafts from sun and moon, light in the air around lamps, a rainbow when the sun meets the rain. |
 | **Path tracing (experimental)** | Off by default; may be slow, noisy or show faults. Light is followed over up to eight bounces instead of one, in rooms, streets and reflections. F10 > Path Tracing has 31 settings. About 2 to 4 ms a frame at 2560 x 1440 on an RX 7900 XTX. [How it works](docs/port/rt_path.md) |
-| **Neural rendering (experimental)** | Off by default; may be slow or show faults. DLSS 5 neural rendering on AMD cards, through [Mochi](https://gitlab.com/mochizuki0323/DLSSNR-AMD), which is in the download. You add one file from NVIDIA yourself. **[Where to put the file](docs/neural_rendering.md)**. Linux: RX 7000 and RX 9000; Windows: RX 9000. Tested on an RX 7900 XTX on Linux only so far. |
+| **Neural rendering (experimental)** | Off by default; may be slow or show faults. DLSS 5 neural rendering. On AMD cards through [Mochi](https://gitlab.com/mochizuki0323/DLSSNR-AMD), which is in the download (Linux: RX 7000 and RX 9000; Windows: RX 9000); on NVIDIA cards by NVIDIA's own software, on the cards it allows (announced: RTX 50). You add one file from NVIDIA yourself. **[Where to put the file](docs/neural_rendering.md)**. Inside Afterglow it has run on an RX 7900 XTX on Linux only so far. |
 | **Metal** | Bare metal can reflect like metal, told apart from paint, rust and wood by the game's own material files. Off at first. From Fallout4-RT 1.3. [How it works](docs/port/materials.md) |
 | **Upscaling** | NVIDIA DLSS with Ray Reconstruction on RTX cards, Intel XeSS on Intel Arc, AMD FSR on every other card. FSR and XeSS can be picked on any card (F10). The files of all three are in the download. |
 | **Frame generation** | NVIDIA DLSS on RTX 40 and newer, Intel XeSS on Intel Arc, AMD FSR on every other card; FSR and XeSS can be picked on any card (F10). [How XeSS works here](docs/port/xess_fg.md). Output is held just under the display's refresh rate. On 90 to 130 Hz displays pictures are made whenever the game alone reaches less than about 85 % of the refresh rate; on 60 and 75 Hz only when it is slower than half of it. |
@@ -208,16 +211,17 @@ Both fixes still need confirmation from affected players. If either problem pers
 - [x] Wet streets and puddles that mirror, rainbows
 - [x] HDR10 and NVIDIA Reflex
 - [x] Path tracing (experimental)
-- [x] DLSS 5 neural rendering on AMD cards (experimental)
+- [x] DLSS 5 neural rendering on AMD cards, and on the NVIDIA cards that may run it (experimental)
 - [ ] Fewer loading screens
 - [x] Skin and hair
 - [ ] 4K textures
 
 ### Compatibility and testing
 
-- **Afterglow 0.8.3** was tested on both supported game versions with a Radeon RX 7900 XTX under Linux with Proton.
-  Testing on Windows and on NVIDIA and Intel cards is still pending, including Reflex, XeSS and XeLL on Intel cards, HDR on Windows, and neural rendering on RX 9000 cards and on Windows.
-  DLSS and Ray Reconstruction worked in **0.4.0** on a GeForce RTX 3070 Ti Laptop running Windows 11.
+- **Afterglow 0.9.0** was tested on both supported game versions with a Radeon RX 7900 XTX under Linux with Proton.
+  A test version of it ran on a GeForce RTX 3070 Ti Laptop under Windows 11 with game version 1.10.163: DLSS, Ray Reconstruction and path tracing.
+  Still untested: Intel cards, frame generation and Reflex on NVIDIA cards, and neural rendering on RTX 50 cards, on RX 9000 cards and on Windows.
+- **Big mod lists:** two Nexus collections were installed and played through a tour of the city, its rooms, saves and menus: *A StoryWealth* (965 files) and *Vault Boy 101 Total Overhaul* (517 of its 521 mods).
 - **[Fallout 4 Community Shaders 0.6.0](plugin/README.md#fallout-4-community-shaders)** takes priority for effects both mods provide.
   **High FPS Physics Fix** handles game timing when installed. **[Addictol](plugin/README.md#with-other-mods)** also works alongside Afterglow.
 - **ENB and ReShade** are unlikely to work. Apart from Community Shaders, avoid combining Afterglow with another renderer, upscaler or frame generation mod.
@@ -383,7 +387,7 @@ AMD's FSR SDK, NVIDIA's DLSS SDK if you want DLSS, Intel's XeSS SDK if you want 
 | `Afterglow.dll` | `Data\F4SE\Plugins\` |
 | `amd_fidelityfx_*.dll` or the other files of your card's maker | `Data\F4SE\Plugins\Afterglow\` |
 
-Or install the archive for your game version from the [0.8.3 release](https://github.com/local-ai-demon/afterglow/releases/tag/v0.8.3) with your mod manager; `plugin/package.sh` makes the same archives from your own build. To go back, remove the mod: nothing else was changed. Coming from an
+Or install the archive for your game version from the [0.9.0 release](https://github.com/local-ai-demon/afterglow/releases/tag/v0.9.0) with your mod manager; `plugin/package.sh` makes the same archives from your own build. To go back, remove the mod: nothing else was changed. Coming from an
 earlier Afterglow: put your original `Fallout4.exe` back and delete `f4rhi.dll`.
 
 <details>

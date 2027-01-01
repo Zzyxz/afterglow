@@ -9,7 +9,7 @@ That file is NVIDIA's property and is not in the download. You add your own copy
 |---|---|
 | AMD card | **Linux (Proton):** Radeon RX 7000 or RX 9000. **Windows:** Radeon RX 9000. Runs through Mochi. |
 | NVIDIA card (new in 0.9.0) | NVIDIA's own software runs it, on the cards NVIDIA allows. NVIDIA announced it for the RTX 50 series. A current driver is needed. |
-| Tested so far | RX 7900 XTX on Linux. **RX 9000, NVIDIA and Windows are built but not tested yet.** |
+| Tested so far | RX 7900 XTX on Linux. **RX 9000, RTX 50 and Windows are built but not tested yet.** An RTX 3070 Ti was refused by NVIDIA's software, as expected. |
 | Not supported | Intel cards, and RX 7000 on Windows |
 | Upscaling | On, any quality level: FSR on AMD cards, DLSS on NVIDIA cards (each uses it by itself) |
 | Picture | SDR. It does nothing while HDR output is active. |

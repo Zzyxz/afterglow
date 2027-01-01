@@ -1,6 +1,11 @@
 # Afterglow 0.9.0
 
-(draft: not released)
+**Choose the download for your game version**
+
+| Fallout 4 | F4SE | Download |
+|---|---|---|
+| **1.10.163** | 0.6.23 | [Afterglow v0.9.0 - 1.10.163.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.9.0/Afterglow.v0.9.0.-.1.10.163.zip) |
+| **1.11.240** | 0.7.9 | [Afterglow v0.9.0 - 1.11.240.zip](https://github.com/local-ai-demon/afterglow/releases/download/v0.9.0/Afterglow.v0.9.0.-.1.11.240.zip) |
 
 ### New
 
@@ -14,10 +19,10 @@
 ### Tested with
 
 - **An NVIDIA RTX 3070 Ti laptop** (8 GB, Windows 11, driver 616.92, 1.10.163, 2560 x 1440, DLSS Quality, HDR) with a test version: DLSS, Ray Reconstruction and path tracing, no crawling light and no flickering hand, where 0.7.0 showed both in the same spot. NVIDIA's neural rendering asks for a newer card and was refused there.
-- The collection **Vault Boy 101 Total Overhaul** (517 of its 521 mods; four files were refused by Nexus Mods) on 1.10.163: all 131 hooks in place, no crash with the finished build; streets, rooms, saving and loading, the Pip-Boy and F10 tried. 56 to 220 pictures a second at 2560 x 1440, Quality, on an RX 7900 XTX.
-- **A StoryWealth** (Nexus collection, 965 files, 735 plugins, 77 other script extender plugins, game 1.10.163): plays at its 60 FPS, doors, saves, Pip-Boy, a tour through the city and its rooms.
+- The collection **Vault Boy 101 Total Overhaul** (517 of its 521 mods; four files were refused by Nexus Mods) on 1.10.163: all 131 hooks in place, no crash with the finished build; streets, rooms, saving and loading, the Pip-Boy and F10 tried.
+- **A StoryWealth** (Nexus collection, 965 files, 735 plugins, 77 other script extender plugins, game 1.10.163): doors, saves, Pip-Boy, a tour through the city and its rooms.
 - Addictol, High FPS Physics Fix, Buffout 4, X-Cell, Draw Calls Reducer, Community Shaders with Vanilla PBR.
-- Everything on one PC with an AMD card under Linux. Collections under Linux need Microsoft's Visual C++ runtime in the game's Proton folder, or some of their mods end the game.
+- Apart from the laptop, everything on one PC with an AMD card under Linux. Collections under Linux need Microsoft's Visual C++ runtime in the game's Proton folder, or some of their mods end the game.
 
 ### Fixed
 
