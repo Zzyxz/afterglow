@@ -24,9 +24,11 @@ for pair in 1.10.163/0.6.23 1.11.240/0.7.9; do game=${pair%/*} f4se=${pair#*/}
     cp "$5"/bin/libxe{ss,ss_fg,ll}.dll $P/Afterglow/ && cp "$5/LICENSE.txt" $P/Afterglow/LICENSE-Intel-XeSS.txt && cp "$5/third-party-programs.txt" $P/Afterglow/LICENSE-Intel-XeSS-third-party.txt || { echo "not Intel's XeSS SDK: $5"; exit 1; }; fi
   if [ -n "$4" ]; then mkdir -p $P/Afterglow/Mochi
     for d in proton-rdna3 proton-rdna4 windows; do [ -f "$4/$d/AfterglowMochi.dll" ] || { echo "no Mochi companion: $4/$d"; exit 1; }
-      mkdir -p $P/Afterglow/Mochi/$d/dlssnr-amd; cp "$4/$d/AfterglowMochi.dll" "$4/$d/Mochi-THIRD_PARTY.md" $P/Afterglow/Mochi/$d/; cp -r "$4/$d/dlssnr-amd/shaders" $P/Afterglow/Mochi/$d/dlssnr-amd/; done
+      mkdir -p $P/Afterglow/Mochi/$d/dlssnr-amd; cp "$4/$d/AfterglowMochi.dll" "$4/$d/Mochi-THIRD_PARTY.md" $P/Afterglow/Mochi/$d/; cp -r "$4/$d/dlssnr-amd/shaders" $P/Afterglow/Mochi/$d/dlssnr-amd/
+      diff -rq "$4/$d/dlssnr-amd/shaders" $P/Afterglow/Mochi/$d/dlssnr-amd/shaders || { echo "not all of Mochi's files were copied: $d"; exit 1; }; done   # (0.8.3: a file went missing on the way once)
     cp "$4/LICENSES.txt" $P/Afterglow/Mochi/ || exit 1; sed 's/$/\r/' docs/neural_rendering.md > "$P/Afterglow/NEURAL RENDERING - SETUP.txt"; fi
   # Nothing of NVIDIA's network, and nothing Nexus Mods would not take: these kinds of file only
   bad=$(find $O -type f \( -iname '*dlssnr*.bin' -o -iname '*dlssnr*.dll' -o -iname '*.cache' -o -size +100M -o ! \( -name '*.dll' -o -name '*.spv' -o -name '*.txt' -o -name '*.md' -o -name '*.jpg' -o -name shader-list.bin \) \)); [ -z "$bad" ] || { echo "must not be in the archive:"; echo "$bad"; exit 1; }
-  python3 -I -c 'import shutil,sys; shutil.make_archive(sys.argv[1][:-4], "zip", "rhi/out/pack")' "$zip" && rm -rf $O && python3 -I -m zipfile -t "$zip" && ls -l "$zip"
+  python3 -I -c 'import shutil,sys; shutil.make_archive(sys.argv[1][:-4], "zip", "rhi/out/pack")' "$zip" && python3 -I -m zipfile -t "$zip" && ls -l "$zip"
+  files=$(find $O -type f | wc -l); [ "$files" = "${before:-$files}" ] && [ "$files" = "$(python3 -I -c 'import zipfile,sys; print(sum(not i.is_dir() for i in zipfile.ZipFile(sys.argv[1]).infolist()))' "$zip")" ] || { echo "the archives do not hold the same files: $files, ${before:-}"; exit 1; }; before=$files; rm -rf $O
 done
