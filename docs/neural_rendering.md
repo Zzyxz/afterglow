@@ -7,10 +7,11 @@ That file is NVIDIA's property and is not in the download. You add your own copy
 
 | | |
 |---|---|
-| Graphics card | **Linux (Proton):** Radeon RX 7000 or RX 9000. **Windows:** Radeon RX 9000. |
-| Tested so far | RX 7900 XTX on Linux. **RX 9000 and Windows are built but not tested yet.** |
-| Not supported | NVIDIA and Intel cards, and RX 7000 on Windows |
-| Upscaling | On, any quality level (FSR, which AMD cards use by themselves) |
+| AMD card | **Linux (Proton):** Radeon RX 7000 or RX 9000. **Windows:** Radeon RX 9000. Runs through Mochi. |
+| NVIDIA card (new in 0.9.0) | NVIDIA's own software runs it, on the cards NVIDIA allows. NVIDIA announced it for the RTX 50 series. A current driver is needed. |
+| Tested so far | RX 7900 XTX on Linux. **RX 9000, NVIDIA and Windows are built but not tested yet.** |
+| Not supported | Intel cards, and RX 7000 on Windows |
+| Upscaling | On, any quality level: FSR on AMD cards, DLSS on NVIDIA cards (each uses it by itself) |
 | Picture | SDR. It does nothing while HDR output is active. |
 | File | `nvngx_dlssnr.dll`, version **310.9.16** |
 | Free disk space | about 530 MB (the file, and the two networks made from it) |
@@ -54,7 +55,7 @@ Fallout 4
 
 1. Start it with `f4se_loader.exe` as always. Afterglow finds the file and prepares the network once. That takes a few seconds, plus up to a
    minute for your graphics card's driver the first time. On Windows this happens when you switch it on, not at the start.
-2. In the game press **F10 > Neural Rendering** and switch **Neural rendering (Mochi)** on.
+2. In the game press **F10 > Neural Rendering** and switch **Neural rendering** on.
 3. The picture changes once it is ready. Until then it looks as before.
 
 **Good first settings:** Network resolution 60 %, Passes 2, Fast passes Stretched. For bright, less blue overcast days set Neutral colours to 100.
@@ -64,7 +65,7 @@ You can leave the file where it is. After an update of Afterglow the network is 
 
 ## If it does not work
 
-Choose the *Neural rendering (Mochi)* row in F10 and switch it on: the reason stands in the box below. `Afterglow.log` has the details in the lines with `Mochi:`.
+Choose the *Neural rendering* row in F10 and switch it on: the reason stands in the box below. `Afterglow.log` has the details in the lines with `Mochi:` (AMD) or `neural rendering:` (NVIDIA).
 
 | F10 says | What to do |
 |---|---|
@@ -75,6 +76,10 @@ Choose the *Neural rendering (Mochi)* row in F10 and switch it on: the reason st
 | It works on a normal (SDR) picture only | Switch HDR output off (F10 > Picture) and restart. |
 | This graphics card is not one Mochi supports | See *What you need*. |
 | On Windows this needs an RX 9000 card so far | RX 7000 works on Linux only for now. |
+| NVIDIA's software does not run this network on your graphics card | NVIDIA decides which cards may run it. Afterglow does not work around that. |
+| NVIDIA's software asks for a newer graphics driver | Update the NVIDIA driver. |
+| NVIDIA's software could not start the network | See `Afterglow.log`; please send it to us. |
+| Put NVIDIA's nvngx_dlssnr.dll into ... and start the game again | NVIDIA cards: the file must be there when the game starts. |
 | The game ended while this was starting last time | Afterglow left it off to be safe. Switch it off and on to try again. |
 | Too heavy for this card | Choose a lower Network resolution or fewer Passes. |
 
