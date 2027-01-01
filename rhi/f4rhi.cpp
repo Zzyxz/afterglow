@@ -7291,6 +7291,8 @@ static void RrCollect(const game::RendererData* rd, const UINT* rtIds)
 static bool FsrCamera(f4fsr::Camera* o);   // beside FgReadCamera
 extern "C++" {
 #include "mochi/mochi.inl"
+#include "dlss/f4nr.inl"   // the same on NVIDIA cards, by NVIDIA's own software
+static bool g_nrWorld = false;   // the upscaler's call now running is the world's finished picture: the network may follow it
 }
 static int FsrNative(const F4RHI_DlssArgs* a, bool world = false)
 {
@@ -7334,6 +7336,9 @@ static int FsrNative(const F4RHI_DlssArgs* a, bool world = false)
     const D3D12_RESOURCE_STATES read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, common = D3D12_RESOURCE_STATE_COMMON, write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
     Transition(in.color, common, read); Transition(in.depth, common, read); Transition(in.motion, common, read); Transition(in.output, common, write);
     const char* const label = xe ? "xess" : "fsr"; g_gpuTime.Begin(g.list.Get(), label); const bool ok = xe ? g_xess.Record(g.list.Get(), in) : g_fsr.Record(g.list.Get(), in, camera); g_gpuTime.End(g.list.Get(), label);
+#ifndef F4DLSS_OFF
+    if (ok && world && f4nr::StandIn()) f4nr::Record(in, read, s.last12); else   // (a test)
+#endif
     if (ok && world && !xe) agmochi::Record(in, read, s.last12);
     Transition(in.color, read, common); Transition(in.depth, read, common); Transition(in.motion, read, common); Transition(in.output, write, common);
     g_gpuTime.Resolve(g.list.Get());
@@ -7427,7 +7432,7 @@ static int RrNative(const F4RHI_DlssArgs* a, const D3D11_TEXTURE2D_DESC& out, UI
     const D3D12_RESOURCE_STATES read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
     Transition(color, D3D12_RESOURCE_STATE_COMMON, read); Transition(depth, D3D12_RESOURCE_STATE_COMMON, read); Transition(motion, D3D12_RESOURCE_STATE_COMMON, read);
     Transition(target, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    const NVSDK_NGX_Result r = g_rr.Evaluate(g.list.Get(), in);
+    const NVSDK_NGX_Result r = g_rr.Evaluate(g.list.Get(), in); if (NVSDK_NGX_SUCCEED(r) && g_nrWorld) f4nr::Record(in, read, *last12);   // neural rendering
     Transition(color, read, D3D12_RESOURCE_STATE_COMMON); Transition(depth, read, D3D12_RESOURCE_STATE_COMMON); Transition(motion, read, D3D12_RESOURCE_STATE_COMMON);
     Transition(target, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
     const bool ran = run();
@@ -7518,6 +7523,8 @@ static int DlssNative(const F4RHI_DlssArgs* a, const D3D11_TEXTURE2D_DESC& in, c
     e.InJitterOffsetX = a->jitterX; e.InJitterOffsetY = a->jitterY; e.InRenderSubrectDimensions.Width = inW; e.InRenderSubrectDimensions.Height = inH;
     e.InReset = a->reset; e.InMVScaleX = a->mvScaleX; e.InMVScaleY = a->mvScaleY;
     g_gpuTime.Begin(g.list.Get(), "dlss"); r = NGX_D3D12_EVALUATE_DLSS_EXT(g.list.Get(), g_dlssRun.handle, g_ngx, &e); g_gpuTime.End(g.list.Get(), "dlss");
+    if (NVSDK_NGX_SUCCEED(r) && g_nrWorld) { f4dlss::Inputs n; n.depth = depth; n.motion = motion; n.output = target; n.renderW = inW; n.renderH = inH; n.outW = out.Width; n.outH = out.Height; n.mvScaleX = a->mvScaleX; n.mvScaleY = a->mvScaleY;
+        n.reset = a->reset != 0; n.hdr = (a->flags & 1) != 0; n.depthInverted = (a->flags & 4) != 0; f4nr::Record(n, read, g_dlssRun.last12); }   // neural rendering
     Transition(color, read, D3D12_RESOURCE_STATE_COMMON); Transition(depth, read, D3D12_RESOURCE_STATE_COMMON); Transition(motion, read, D3D12_RESOURCE_STATE_COMMON);
     Transition(target, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
     g_gpuTime.Resolve(g.list.Get());
@@ -8342,7 +8349,7 @@ __declspec(dllexport) int __cdecl F4RHI_DlssGame(void* rendererData, void* rende
     if (a.color) { D3D11_TEXTURE2D_DESC bo; a.output->GetDesc(&bo); BurstSources(a.color, a.renderWidth ? a.renderWidth : in.Width, a.renderHeight ? a.renderHeight : in.Height, bo.Width, bo.Height); }   // F4RHI_BURST_SRC (a diagnostic, off)
     // Only the in-world pass can opt in. Leave diagnostic, menu and pre-effects calls alone.
     const bool worldFsr = g_upscaler >= 2 && sourceId == 2;
-    int ok = worldFsr ? FsrNative(&a, !g_menuScale.pipSaved) : F4RHI_Dlss(&a);
+    g_nrWorld = sourceId == 2 && !g_menuScale.pipSaved; int ok = worldFsr ? FsrNative(&a, !g_menuScale.pipSaved) : F4RHI_Dlss(&a); g_nrWorld = false;
     if (wantMv) MvAfter(mvf);   // [mv hook 4 of 4] the view is drawn over the output
     if (ok) MenuScaleDlssWrote();   // F4RHI_MENUSCALE part D2: this frame's picture was upscaled
     if (ok) PostScaleAfter(rd, renderTargetManager, destId, ds, a.renderWidth, a.renderHeight);   // F4RHI_POSTSCALE: an effect after this slot (bokeh: VATS, aiming, dialogue) reads an output-size picture

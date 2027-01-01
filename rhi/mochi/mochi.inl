@@ -42,7 +42,7 @@ static bool There(const wchar_t* path) { WIN32_FILE_ATTRIBUTE_DATA i = {}; retur
 // ended in between, most likely with a crash: then the network rests until the player asks again.
 struct Guard {
     wchar_t file[MAX_PATH] = {}; bool set = false, old = false; int good = 0;
-    void Find(const wchar_t* own) { if (file[0]) return; if (_snwprintf_s(file, MAX_PATH, _TRUNCATE, L"%lsMochi\\starting.txt", own) < 0) { file[0] = 0; return; } old = GetFileAttributesW(file) != INVALID_FILE_ATTRIBUTES; if (old) Log("Mochi: the game ended while the network was starting (%ls); it stays off until it is switched off and on", file); }
+    void Find(const wchar_t* own, const wchar_t* name = L"Mochi\\starting.txt") { if (file[0]) return; if (_snwprintf_s(file, MAX_PATH, _TRUNCATE, L"%ls%ls", own, name) < 0) { file[0] = 0; return; } old = GetFileAttributesW(file) != INVALID_FILE_ATTRIBUTES; if (old) Log("Mochi: the game ended while the network was starting (%ls); it stays off until it is switched off and on", file); }
     void Set() { if (set || !file[0]) return; set = true; good = 0; const HANDLE h = CreateFileW(file, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_FLAG_WRITE_THROUGH, nullptr); if (h == INVALID_HANDLE_VALUE) return; static const char text[] = "Afterglow: neural rendering is starting. This file goes away by itself."; DWORD n = 0; WriteFile(h, text, sizeof text - 1, &n, nullptr); CloseHandle(h); }
     void Clear() { if (set || old) DeleteFileW(file); set = old = false; }
 };

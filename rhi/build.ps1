@@ -93,6 +93,10 @@ if ($LASTEXITCODE) { throw "dxc failed on dlss\fg_hud.hlsl ($LASTEXITCODE)" }
 if ($LASTEXITCODE) { throw "dxc failed on mochi\neutral.hlsl ($LASTEXITCODE)" }
 & $dxc.FullName -nologo -T cs_6_0 -E main -O3 -Vn kNeutralCs -Fh (Join-Path $dlssOut 'neutral_cs.h') (Join-Path $here 'mochi\neutral.hlsl') | Out-Null
 if ($LASTEXITCODE) { throw "dxc failed on mochi\neutral.hlsl ($LASTEXITCODE)" }
+& $dxc.FullName -nologo -T cs_6_0 -E main -O3 -DFIT -Vn kNrFitCs -Fh (Join-Path $dlssOut 'nr_fit_cs.h') (Join-Path $here 'dlss\nr_blend.hlsl') | Out-Null
+if ($LASTEXITCODE) { throw "dxc failed on dlss\nr_blend.hlsl ($LASTEXITCODE)" }
+& $dxc.FullName -nologo -T cs_6_0 -E main -O3 -Vn kNrBlendCs -Fh (Join-Path $dlssOut 'nr_blend_cs.h') (Join-Path $here 'dlss\nr_blend.hlsl') | Out-Null
+if ($LASTEXITCODE) { throw "dxc failed on dlss\nr_blend.hlsl ($LASTEXITCODE)" }
 $rr = $ngx -and (-not $NoRr) -and (Test-Path (Join-Path $Dlss 'include\nvsdk_ngx_helpers_dlssd.h'))
 $rrDef = if ($rr) { '' } else { Write-Host 'DLSS Ray Reconstruction left out of this build (F4RR_OFF)'; ' /DF4RR_OFF' }
 
