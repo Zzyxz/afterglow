@@ -19,6 +19,8 @@
 
 ### Fixed
 
+- **DLSS Ray Reconstruction with ReSTIR: no more crawling grain on walls.** ReSTIR keeps good rays over several frames and shares them between neighbours, which our own denoiser is made for; NVIDIA's model took the repeated rays for detail. With Ray Reconstruction on, plain rays, one for every pixel, now take ReSTIR's place. Path tracing with Ray Reconstruction drops its ray reuse for the same reason. ReSTIR stays as it is with every other upscaler and denoiser.
+- **DLSS Ray Reconstruction: the flickering dots on your hands and weapon in dark rooms are gone**, with ray-traced bounced light and with path tracing. The brightness is unchanged.
 - **Metal from mods looked wrong**, above all on 1.11.240 since 0.8.3, such as dpillari's power armors and weapons and PrincessAries' Mechanist armor.
   - Reflections had lost the strength their authors gave them and looked dull, even with *Metal surfaces* off. They are back.
   - With *Metal surfaces* on, patinated armor turned nearly white. Armor, weapons, robots and everything from mods now shine as much as their own textures say, and keep their colour.

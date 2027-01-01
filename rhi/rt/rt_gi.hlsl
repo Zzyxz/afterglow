@@ -277,9 +277,31 @@ void OutlierSplit(uint2 hp)
     if (n >= 3 && l > lim) { e = min(l / lim - 1, 60000.0); c.rgb *= lim / l; }   // (fewer than three neighbours on the surface: nothing to judge it by)
     u_0[hp] = float4(c.rgb, e);
 }
+// The hands and the weapon in first person (Passes::GiFirstPerson; dispatch over the FULL resolution with p_b = 0x2000 | step).
+// Only with the raw trace for Ray Reconstruction: in a dark room with holes in its roof a few rays carry all the light, and
+// the model, whose memory of a swaying hand is short, left them standing as dots that flicker (a player's film, 2027-01-01).
+// Every point of the hands is within a few units of the camera, so what arrives depends on the way the surface faces and on
+// next to nothing else: the mean over pixels that face the same way is the light itself, not a blur of it. Nothing is cut
+// off, the brightness stays. Four passes, 1, 3, 9 and 27 pixels wide at 1440 lines. Other pixels are neither read nor written.
+void FirstPersonMean(uint2 px)
+{
+    if (px.x >= (uint)g_size.x || px.y >= (uint)g_size.y) return;
+    float raw = t_depth.Load(int3(px, 0)); if (raw > g_depthMin) return;
+    float4 g = t_geo.Load(int3(px, 0)); float4 c = t_a.Load(int3(px, 0)); if (g.w <= 0) { u_0[px] = c; return; }
+    static const float K[3] = { 6, 4, 1 }; const int step = int(p_b & 0xff); float3 sum = 0; float wSum = 0;
+    for (int y = -2; y <= 2; ++y) for (int x = -2; x <= 2; ++x) {
+        int2 q = int2(px) + int2(x, y) * step; if (any(q < 0) || any(q >= int2(g_size))) continue;
+        if (t_depth.Load(int3(q, 0)) > g_depthMin) continue;
+        float4 gq = t_geo.Load(int3(q, 0)); if (gq.w <= 0) continue;
+        float w = K[abs(x)] * K[abs(y)] * pow(saturate(dot(g.xyz, gq.xyz)), 16);
+        sum += t_a.Load(int3(q, 0)).rgb * w; wSum += w;
+    }
+    u_0[px] = float4(wSum > 0 ? sum / wSum : c.rgb, c.a);
+}
 [numthreads(8, 8, 1)]
 void upsample(uint3 id : SV_DispatchThreadID)
 {
+    if (p_b & 0x2000) { FirstPersonMean(id.xy); return; }
     if (p_b & 0x100) { OutlierSplit(id.xy); return; }
     uint2 px = id.xy; if (px.x >= (uint)g_size.x || px.y >= (uint)g_size.y) return;
     float4 g = t_geo.Load(int3(px, 0));

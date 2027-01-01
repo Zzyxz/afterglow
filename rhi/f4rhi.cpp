@@ -608,6 +608,10 @@ extern "C" void N11_SetMipBias(float bias);
 static f4rr::Rr g_rr;
 static bool RrAsked() { static int v = -1; if (v < 0) v = EnvIs("F4RHI_DLSS_RR", "1") ? 1 : 0; return v != 0; }   // (with another maker's upscaler the rays keep our own denoiser)
 extern "C" { static bool RrActive(); }   // Ray Reconstruction is what the upscaler's slot runs this frame (defined beside g_dlssOn, inside the exports' extern "C" block)
+// The passes hand over what they traced, uncleaned: for Ray Reconstruction, or for a look at what it is handed (F4RHI_RTDENOISE=raw, a test for cards that do not have it).
+static bool RawLight() { static const bool test = EnvIs("F4RHI_RTDENOISE", "raw"); return test || RrActive(); }
+// Rays kept over frames and shared between neighbours (ReSTIR, and the path tracer's reuse) are left out then: see RtNextRun. F4RHI_RR_RESTIR=1 keeps them (tests).
+static bool RawReuse() { static const bool keep = EnvIs("F4RHI_RR_RESTIR", "1"); return keep; }
 // <<< F4RHI_DLSS_RR
 
 #ifdef F4DLSS_OFF
@@ -5630,7 +5634,7 @@ struct RtNext {
     rtnrd::Denoiser nrd; bool nrdLost = false; UINT nrdW = 0, nrdH = 0;   // F4RHI_RTDENOISE=nrd; nrdW, nrdH: the rendered rectangle NRD's textures were made for (0: NRD is not running)
     rtp::RadianceCache cache; bool useCache = false, cacheSaid = false, indoorCache = false; float cacheAmb = 1, cacheLook = 1; UINT64 cacheSpace = 0;   // F4RHI_GI_BOUNCES / F4RHI_GI_CACHE: the further bounces from a world-space cache, for both indirect passes
     rtp::RestirGi path;   // F4RHI_PATHTRACE: the indirect light from whole light paths (rt/rt_path_game.inl)
-    rtp::RestirGi restir; bool useRestir = false;   // F4RHI_GI=restir: the indirect light comes from restir.Render instead of passes.Gi
+    rtp::RestirGi restir; bool useRestir = false, plainForRr = false;   // plainForRr: ReSTIR was asked for, but Ray Reconstruction runs. F4RHI_GI=restir: the indirect light comes from restir.Render instead of passes.Gi
     ComPtr<ID3D11Texture2D> mask11, gi11; ComPtr<ID3D12Resource> mask12, gi12; ComPtr<ID3D11ShaderResourceView> maskSrv, giSrv;
     ComPtr<ID3D11PixelShader> psMask, psAddGi;
     UINT64 ranAt = 0, okAt = 0; int result = 0; UINT frame = 0;
@@ -6087,8 +6091,8 @@ static bool PathRender(const rtp::Frame& f, rtp::Frame& used, const double* clip
     for (int i = 0; i < 3; ++i) c.sunColor[i] *= p.sun; c.ambT[3] *= p.sky; c.giClamp = p.firefly; c.pad2 = 1 - p.colour; if (c.offscreenBounce > 0) c.offscreenBounce = p.room;
     c.flags &= ~(rtp::FLAG_LIT | rtp::FLAG_ALL_LIGHTS); if (!p.tail) c.flags &= ~(rtp::FLAG_FEEDBACK | rtp::FLAG_CACHE);
     rtp::RestirSettings& s = rn.path.settings; const bool refine = p.still && p.stillFrames > 12;
-    s.temporal = p.reuse >= 1; s.spatial = p.reuse >= 2; s.maxHistory = p.history; s.spatialCount = p.neighbours; s.debug = p.view > 1 ? p.view - 1 : 0;
-    s.denoise = p.denoise && !RrActive(); s.atrous = refine && p.stillFrames > 90 ? (std::max)(3u, p.filter) - 2 : p.filter; s.history = refine ? (std::max)(p.smooth, (std::min)(p.stillFrames, 250u)) : p.smooth;
+    const bool rawNow = RawLight(), reuse = !rawNow || RawReuse(); s.temporal = reuse && p.reuse >= 1; s.spatial = reuse && p.reuse >= 2; s.maxHistory = p.history; s.spatialCount = p.neighbours; s.debug = p.view > 1 ? p.view - 1 : 0;
+    s.denoise = p.denoise && !rawNow; s.atrous = refine && p.stillFrames > 90 ? (std::max)(3u, p.filter) - 2 : p.filter; s.history = refine ? (std::max)(p.smooth, (std::min)(p.stillFrames, 250u)) : p.smooth;
     rtp::RestirView v; v.jitter[0] = c.jitter[0]; v.jitter[1] = c.jitter[1]; v.clipHasJitter = true;
     rn.path.Render(rt.list.Get(), used, v); c.ptBounces = p.reflBounces;
     return true;
@@ -6164,11 +6168,18 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
             if (++bad == 5) Log("rt passes: FSR Ray Regeneration failed 5 times; the passes' own denoiser from here on"); return false; };
         Log("rt passes: FSR Ray Regeneration %s denoises the indirect light at %ux%u", regen.Version(), w, h);
     };
+    if (RtNextRestir() && !RawReuse()) {   // (Ray Reconstruction is ready some frames after the passes are first made, and stays the picture's cleaner through frames that leave the upscaler out: the passes are made again when it comes, and when it is gone for good)
+        const bool plain = (g_rtTune & 262144) || RawLight() || (rn.plainForRr && RrAsked() && g_upscaler == 1 && g_rr.Available() && !g_rr.Failed());
+        if (plain != rn.plainForRr) { rn.plainForRr = plain; if (rn.width) rn.width = ~0u; } }
     if (rn.width != dv.width || rn.height != dv.height) {
         WaitForD3D12(dv.lastSubmitted);
         rn.width = rn.height = 0; g_lodAlpha.bind = true; rn.mask11.Reset(); rn.mask12.Reset(); rn.gi11.Reset(); rn.gi12.Reset(); rn.maskSrv.Reset(); rn.giSrv.Reset();
         rn.useRestir = false;
-        if (RtNextRestir()) {   // (a failure leaves the indirect light to rn.passes)
+        // Under DLSS Ray Reconstruction NVIDIA's model does the cleaning, and it wants rays that know nothing of each other. ReSTIR's light is the opposite: each pixel keeps its best ray for frames and shares it
+        // with its neighbours, at half resolution, which our own denoiser is made for. Handed over raw it stood on every wall as crawling grain (a player's film, 2027-01-01). The plain rays, one for every pixel, take
+        // its place then; F4RHI_RR_RESTIR=1 keeps ReSTIR (tests).
+        if (rn.plainForRr) Log("rt passes: ReSTIR is left out: Ray Reconstruction cleans the picture, and gets plain rays for every pixel");
+        if (RtNextRestir() && !rn.plainForRr) {   // (a failure leaves the indirect light to rn.passes)
             char full[8] = {}; const UINT ratio = GetEnvironmentVariableA("F4RHI_GI_RESTIR_RATIO", full, sizeof full) && full[0] == '1' ? 1u : 2u;   // 1: a ray for every rendered pixel
             if (!rn.restir.Init(rt.device.Get(), dv.width, dv.height, 16, ratio)) Log("rt passes: ReSTIR GI: Init failed (%s); the plain indirect pass is used", rn.restir.Error());
             else {
@@ -6443,9 +6454,10 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
         g_gpuTime.Mark(g.list.Get(), "rt inputs");
         // >>> F4RHI_DLSS_RR hunk 4 of 8: Ray Reconstruction denoises, so the passes hand over what they traced: no temporal
         // or spatial filter of their own, independent random numbers a pixel, the indirect light at every pixel
-        { static const bool denoiseAsked = !EnvIs("F4RHI_RTDENOISE", "0"), giSplit = EnvIs("F4RHI_RR_GIHALF", "2"), giHalf = EnvIs("F4RHI_RR_GIHALF", "1") || giSplit; static bool was = false; const bool rr = RrActive();
+        { static const bool denoiseAsked = !EnvIs("F4RHI_RTDENOISE", "0"), giSplit = EnvIs("F4RHI_RR_GIHALF", "2"), giHalf = EnvIs("F4RHI_RR_GIHALF", "1") || giSplit; static bool was = false; const bool rr = RawLight();
           if (rr != was) { was = rr; rn.passes.ResetHistory(); rn.restir.ResetHistory(); rn.path.ResetHistory(); Log("rt passes: %s", rr ? "raw traces for DLSS Ray Reconstruction (own denoiser off)" : "own denoiser"); }
-          rn.passes.settings.denoise = denoiseAsked && !rr; rn.restir.settings.denoise = denoiseAsked && !rr; rn.passes.settings.giFull = rr && !giHalf; rn.passes.settings.giHalfSplit = rr && giSplit ? 4u : 0u; if (rr) f.c.flags |= rtp::FLAG_WHITE_NOISE; }
+          rn.passes.settings.denoise = denoiseAsked && !rr; rn.restir.settings.denoise = denoiseAsked && !rr; rn.passes.settings.giFull = rr && !giHalf; { static const bool hands = !EnvIs("F4RHI_RR_HANDS", "0"); rn.passes.settings.giFirstPerson = hands != ((g_rtTune & 131072) != 0); }   // ("rttune 131072": the other way round)
+          rn.passes.settings.giHalfSplit = rr && giSplit ? 4u : 0u; if (rr) f.c.flags |= rtp::FLAG_WHITE_NOISE; }
         // <<< F4RHI_DLSS_RR
         const bool own = (RtNextFlags() & (3 | 8)) != 0;   // rn.passes exists (with reflections alone it was never made)
         const int indoorsAsked = rn.indoorCache ? GiIndoors() : 0, openAsked = rn.indoorCache && !lr.interior ? ClassicBounces() : 0; const bool cacheNow = rn.useCache && g_cacheNow && (want & 2) && (!rn.indoorCache || (lr.interior ? indoorsAsked != 0 : openAsked != 0)), outdoors = cacheNow && rn.indoorCache && !lr.interior;
@@ -6461,6 +6473,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
         if (own) playerlight::Run(rt.list.Get(), rn.passes, cam.posAdjust, (want & 2) != 0);
         if (want & 1) rn.passes.Shadow(rt.list.Get());
         rtp::Frame pathFrame; const bool path = (want & 2) && PathOn() && PathRender(f, pathFrame, nowClip, eye, continued && !jumped);
+        ID3D12Resource* const pathLight = !path ? nullptr : RawLight() && own ? rn.passes.FirstPersonLight(rt.list.Get(), rn.path.Result()) : rn.path.Result();   // (the hands' dots, as in Passes::Gi)
         if ((want & 2) && !path && !rn.useRestir) rn.passes.Gi(rt.list.Get());
         if ((want & 2) && !path && rn.useRestir) {   // ReSTIR GI in place of Gi(), before End: with NRD on, its denoiser hook hands the reservoirs' light to rn.passes.NrdRadiance
             rtp::RestirView v; v.jitter[0] = f.c.jitter[0]; v.jitter[1] = f.c.jitter[1]; v.clipHasJitter = true;   // rtp::Constants' jitter as it is (integration_w3.md section 3)
@@ -6482,7 +6495,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
             Transition(to, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON); Transition(from, D3D12_RESOURCE_STATE_COPY_SOURCE, kRead);
         };
         if (want & 1) out(rn.passes.ShadowResult(), rn.mask12.Get());
-        if (want & 2) out(path ? rn.path.Result() : rn.useRestir ? rn.restir.Result() : rn.passes.GiResult(), rn.gi12.Get());
+        if (want & 2) out(path ? pathLight : rn.useRestir ? rn.restir.Result() : rn.passes.GiResult(), rn.gi12.Get());
         if (matIn) for (auto& r : g_mat.t12) Transition(r.Get(), kRead, D3D12_RESOURCE_STATE_COMMON);
         for (ID3D12Resource* r : in) if (r) Transition(r, kRead, D3D12_RESOURCE_STATE_COMMON);
         g_gpuTime.Mark(g.list.Get(), "rt results copied");
@@ -6943,7 +6956,7 @@ __declspec(dllexport) int __cdecl F4RHI_LightShadows(int stage, void* light, uns
     ID3D12Resource* in[7] = { dv.depth12.Get(), dv.extra12[0].Get(), dv.extra12[1].Get(), scene.atlas12.Get(), ls.in12[0].Get(), ls.in12[1].Get(), g_lodAlpha.t12.Get() };
     for (ID3D12Resource* r : in) if (r) Transition(r, D3D12_RESOURCE_STATE_COMMON, kRead);
     g_gpuTime.Mark(g.list.Get(), "lights inputs");
-    { const bool rr = RrActive(); rn.passes.settings.lightsRaw = rr; if (rr) f.c.flags |= rtp::FLAG_WHITE_NOISE; }   // Ray Reconstruction denoises the composed frame: the lamps hand over one-ray estimates, nothing carried between frames (as a hook answering DENOISE_RAW, from the first frame)
+    { const bool rr = RawLight(); rn.passes.settings.lightsRaw = rr; if (rr) f.c.flags |= rtp::FLAG_WHITE_NOISE; }   // Ray Reconstruction denoises the composed frame: the lamps hand over one-ray estimates, nothing carried between frames (as a hook answering DENOISE_RAW, from the first frame)
     rtp::LightsIn li; li.albedo = ls.in12[0].Get(); li.material = ls.in12[1].Get(); li.albedoFormat = ls.albedoView; li.estimate = most > ls.candidates; li.view = ls.view;
     const bool ran = rn.passes.Lights(rt.list.Get(), f, li);
     if (!ls.censusRows.empty() && !ls.censusSent) {   // the census: its own list of lights (the fills a mode removed are in it), after the pass
@@ -7143,7 +7156,7 @@ __declspec(dllexport) int __cdecl F4RHI_Ambient(int stage, void* rendererData, v
             ID3D11DeviceContext* c = dv.deferred.Get(); D3D11_VIEWPORT v = { 0, 0, (float)ll.width, (float)ll.height, 0, 1 };
             ID3D11ShaderResourceView* sr[5] = { ll.scratchSrv[0].Get(), targets == 2 ? ll.scratchSrv[1].Get() : nullptr, ao.aoSrv.Get(), ao.depthSrv.Get(), nullptr }; const float factor[4] = { 1, 1, 1, 1 };
             static const UINT debugView = EnvIs("F4RHI_AODEBUG", "1") ? 1u : 0u; UINT bits[4] = { 0, debugView, 0, 0 }; ID3D11Buffer* cb = ll.cb.Get();
-            if (ao.gi) { sr[2] = rn.giSrv.Get(); sr[3] = nullptr; bits[1] = rn.debugGi || (PathOn() && pathTune.view > 1) ? 1u : 0u; memcpy(&bits[2], &rn.blend, 4); const float fill = GiShadeFill(); memcpy(&bits[0], &fill, 4); bits[3] = RrActive() ? 1u : 0u /* F4RHI_DLSS_RR hunk 5: `raw` */;
+            if (ao.gi) { sr[2] = rn.giSrv.Get(); sr[3] = nullptr; bits[1] = rn.debugGi || (PathOn() && pathTune.view > 1) ? 1u : 0u; memcpy(&bits[2], &rn.blend, 4); const float fill = GiShadeFill(); memcpy(&bits[0], &fill, 4); bits[3] = RawLight() ? 1u : 0u /* F4RHI_DLSS_RR hunk 5: `raw` */;
                 static const bool truePbr = community::On("TruePBR"); const UINT mat = rtIds[30], alb = rtIds[26];
                 if (truePbr && mat < 101 && alb < 101 && rd->renderTargets[mat].srView && rd->renderTargets[alb].srView) { sr[3] = rd->renderTargets[mat].srView; sr[4] = rd->renderTargets[alb].srView; bits[3] |= 2; } }   // the traced indirect light in the ambient's place
             c->UpdateSubresource(cb, 0, nullptr, bits, 0, 0);

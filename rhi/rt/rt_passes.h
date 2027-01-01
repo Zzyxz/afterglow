@@ -109,6 +109,7 @@ struct Settings {
     bool giFull = false;                // with denoise off: the indirect light is traced at every pixel (GiResult() is that raw trace; no upsample). For DLSS Ray Reconstruction (docs\port\dlss_rr.md), which wants one independent sample a pixel
     bool giPacked = false;              // the indirect light's shadow rays are gathered into lists without gaps before they are traced (rt_gi.hlsl, tracePacked): the same rays and the same picture, faster on AMD's hardware. One ray a pixel only
     bool giHalf = false;                // indirect light: a ray at every other half-resolution pixel, the rest of them next frame (rt_gi.hlsl, traceHalf; own denoiser only)
+    bool giFirstPerson = true;          // with giFull: the light on the hands and the weapon is averaged over the pixels that face the same way (rt_gi.hlsl, FirstPersonMean)
     UINT giHalfSplit = 0;               // with denoise off and giFull off (the half-resolution trace handed over raw): not 0 = a sample brighter than giHalfSplitK times its brightest neighbour on the same surface is cut to that before the upsample, and the cut part goes to the one traced pixel times this gain (4 keeps the mean; 1 gives full-resolution-sized outliers at a quarter of their number, darker). F4RHI_RR_GIHALF=2; rt_gi.hlsl OutlierSplit. The cut part goes once to the traced pixel and gain - 1 times to one other of its 2 x 2 (giHalfSplitWhere 0: the diagonal one, 1: one of the three at random). Measured (rr_test.exe -specks): rank 3 spoils sunlit scenes; k 2, rank 0 leaves them as they were
     float giHalfSplitK = 2.0f; UINT giHalfSplitRank = 0, giHalfSplitWhere = 0;   // the neighbour the cut is measured by, counted from the brightest (0: the brightest; 3 or 4: about the median, which a second bright sample next door does not move)
     UINT shadowHistory = 24, giHistory = 48;      // most frames accumulated
@@ -196,6 +197,7 @@ public:
     void Restore(ID3D12GraphicsCommandList4* list);   // the heap, root signature and scene bindings of Bind again, after somebody else's were set (nothing else changes)
     ID3D12Resource* Geo() const { return geo_[cur_ & 1].r.Get(); }   // this frame's full-resolution geometry (rt_prep's output; NON_PIXEL_SHADER_RESOURCE after Begin)
     void Shadow(ID3D12GraphicsCommandList4* list);
+    void FirstPersonMean(ID3D12GraphicsCommandList4* list); ID3D12Resource* FirstPersonLight(ID3D12GraphicsCommandList4* list, ID3D12Resource* light);   // the raw light on the hands and the weapon, averaged over what faces the same way
     void Gi(ID3D12GraphicsCommandList4* list);
     // NRD's ReLAX (signal nrdGiSignal, half resolution) on an indirect-light signal another pass traced on the same
     // grid (half pixel q = the game's pixel 2 q): rtp::RestirGi::denoiser calls this. Between Begin and End, in place

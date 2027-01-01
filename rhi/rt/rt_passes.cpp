@@ -397,6 +397,29 @@ bool Passes::GiHook(ID3D12GraphicsCommandList4* list)
     const bool ok = giDenoiser(list, job); Restore(list); if (ok && mark) mark(list, "gi denoise (fsr)");
     return ok;
 }
+// The light on the hands and the weapon (rt_gi.hlsl, FirstPersonMean), in giRawFull_; giFull_ is free on the raw path, and the fourth pass ends where the first began.
+void Passes::FirstPersonMean(ID3D12GraphicsCommandList4* list)
+{
+    static const UINT wide[4] = { 27, 9, 3, 1 };
+    for (int i = 0; i < 4; ++i) {
+        const UINT step = (std::min)(255u, (std::max)(1u, (wide[i] * rh_ + 720) / 1440));
+        Tex* srv[kSrvs - 4] = { &geo_[cur_ & 1], nullptr, i & 1 ? &giFull_ : &giRawFull_ }; Tex* uav[kUavs] = { i & 1 ? &giRawFull_ : &giFull_, nullptr, nullptr };
+        Dispatch(list, P_GI_UPSAMPLE, "gi first person", rw_, rh_, srv, uav, 1, 0x2000u | step, 0);
+    }
+}
+// The same for light another pass traced (the path tracer's), given and returned in the read state. Anything in the way: what was given comes back.
+ID3D12Resource* Passes::FirstPersonLight(ID3D12GraphicsCommandList4* list, ID3D12Resource* light)
+{
+    if (!light || !settings.giFirstPerson || !giFull_.r || light->GetDesc().Format != DXGI_FORMAT_R16G16B16A16_FLOAT || light->GetDesc().Width < rw_ || light->GetDesc().Height < rh_) return light;
+    if (!giRawFull_.r && !MakeTex(giRawFull_, w_, h_, DXGI_FORMAT_R16G16B16A16_FLOAT)) return light;
+    D3D12_RESOURCE_BARRIER b = {}; b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION; b.Transition.pResource = light; b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    b.Transition.StateBefore = kRead; b.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE; list->ResourceBarrier(1, &b); Use(list, giRawFull_, D3D12_RESOURCE_STATE_COPY_DEST);
+    D3D12_TEXTURE_COPY_LOCATION dst = {}, src = {}; dst.pResource = giRawFull_.r.Get(); src.pResource = light; const D3D12_BOX box = { 0, 0, 0, rw_, rh_, 1 }; list->CopyTextureRegion(&dst, 0, 0, 0, &src, &box);
+    std::swap(b.Transition.StateBefore, b.Transition.StateAfter); list->ResourceBarrier(1, &b);
+    Restore(list);   // (the other pass left its own tables and root signature on the list)
+    FirstPersonMean(list); Use(list, giRawFull_, kRead);
+    return giRawFull_.r.Get();
+}
 void Passes::Gi(ID3D12GraphicsCommandList4* list)
 {
     UINT c = cur_ & 1, p = c ^ 1;
@@ -410,6 +433,7 @@ void Passes::Gi(ID3D12GraphicsCommandList4* list)
           Dispatch(list, trace, "gi trace", rw_, rh_, srv, uav, 1, 0, 0, (frame_.c.flags & FLAG_LIT) ? frame_.lit : nullptr); }
         { Tex* srv[kSrvs - 4] = { &geo_[c], nullptr, &giRawFull_ }; Tex* uav[kUavs] = { &giPrev_, nullptr, nullptr };
           Dispatch(list, P_GI_DOWNSAMPLE, "gi feedback", rhw_, rhh_, srv, uav, 2, 0, 0); }
+        if (settings.giFirstPerson) FirstPersonMean(list);
         Use(list, giRawFull_, kRead); Use(list, giPrev_, kRead);
         giResult_ = giRawFull_.r.Get(); giHalfResult_ = giPrev_.r.Get(); giHistory_ = giPrev_.r.Get();
         return;

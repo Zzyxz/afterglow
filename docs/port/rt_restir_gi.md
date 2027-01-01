@@ -231,3 +231,11 @@ and root signature again after the hook returns).
 `rtp::Constants::jitter`, with `clipHasJitter` because the constants' `clipToWorld` has the jitter in), so the
 "jitter left at zero" notes above no longer describe f4rhi; NRD denoises the reservoirs' light when
 `F4RHI_RTDENOISE=nrd` is running; only the selected indirect pass's textures are made; the constant slot is 768 bytes.
+
+## With DLSS Ray Reconstruction (0.9.0)
+
+ReSTIR is not used while Ray Reconstruction runs (`rn.plainForRr`, RtNextRun in rhi/f4rhi.cpp). The model wants samples that are independent from pixel to pixel and from frame to frame; ReSTIR's are kept for up to eight frames and shared by neighbours, at half resolution. Raw, they stood on every wall as grain that crawls (a player's film, 2027-01-01, NVIDIA card: gone with ReSTIR off). The plain pass with one ray a pixel takes its place. The passes are made again when Ray Reconstruction comes up (some frames after the first) and when it is gone for good. The path tracer's own reuse (the same class) is switched off in the same case.
+
+The hands and the weapon keep few frames in the model's memory because they sway, and in a dark room with holes in its roof a few rays carry all the light: dots that flicker, also without ReSTIR. `FirstPersonMean` (rt_gi.hlsl) averages the raw light over first-person pixels that face the same way, four passes of 5 x 5 with steps 27, 9, 3 and 1 at 1440 lines. Every point of the hands is within a few units of the camera, so the light depends on the direction alone and the mean is the light itself. Measured in a ruin of Sanctuary (toolchain/handspecks.py, dots that live one frame): path tracing 40 to 0 a frame, bounced light 1.7 to 0 (53 with the raw half-resolution trace); brightness of the hand 37 against 36 with our own denoiser; about 0.2 ms on an RX 7900 XTX at 1440p Quality.
+
+Tests without an NVIDIA card: `F4RHI_RTDENOISE=raw` shows what the model is handed. `F4RHI_RR_RESTIR=1` keeps ReSTIR and the reuse, `F4RHI_RR_HANDS=0` leaves the hands out; console `rttune 131072` (hands the other way round), `rttune 262144` (ReSTIR left out as under Ray Reconstruction). Not yet confirmed with the model itself on an NVIDIA card.
