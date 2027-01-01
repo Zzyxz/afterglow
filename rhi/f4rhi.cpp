@@ -6189,6 +6189,7 @@ static bool PathRender(const rtp::Frame& f, rtp::Frame& used, const double* clip
     rn.path.Render(rt.list.Get(), used, v); c.ptBounces = p.reflBounces;
     return true;
 }
+static int LightShadowsFrameData(rtp::Constants* c);
 static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT* dsIds)
 {
     PathRead(g_presentIndex);
@@ -6439,7 +6440,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
         // view space of the normal target -> scene space: the transpose of the rotation in the game's view matrix, read the
         // way its view-projection matrix was (reading 1: as stored, for column vectors; 2: transposed)
         for (int r = 0; r < 3; ++r) for (int k = 0; k < 3; ++k) c.viewToWorld[r * 4 + k] = reading == 1 ? more.viewMat[k * 4 + r] : more.viewMat[r * 4 + k];
-        c.viewToWorld[15] = 1;
+        c.viewToWorld[15] = 1; if (RawLight() && LightShadowsFrameData(&c)) c.lsFlags |= rtp::LS_FP_MATRIX;   // (the creases of the hands: rt_gi.hlsl, FirstPersonCrease)
         const float* m = ray.clipToWorld; const float w = fabsf(m[14]) > 1e-20f ? m[14] : 1.0f; const float eye[3] = { m[2] / w, m[6] / w, m[10] / w };   // the centre of projection (rt_next.md section 7; checked in rt_test)
         memcpy(c.cameraPos, eye, sizeof eye);
         double nowClip[16]; for (int r = 0; r < 4; ++r) for (int k = 0; k < 4; ++k) nowClip[r * 4 + k] = reading == 1 ? more.unjittered[r * 4 + k] : more.unjittered[k * 4 + r];
@@ -6548,7 +6549,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
         // or spatial filter of their own, independent random numbers a pixel, the indirect light at every pixel
         { static const bool denoiseAsked = !EnvIs("F4RHI_RTDENOISE", "0"), giSplit = EnvIs("F4RHI_RR_GIHALF", "2"), giHalf = EnvIs("F4RHI_RR_GIHALF", "1") || giSplit; static bool was = false; const bool rr = RawLight();
           if (rr != was) { was = rr; rn.passes.ResetHistory(); rn.restir.ResetHistory(); rn.path.ResetHistory(); Log("rt passes: %s", rr ? "raw traces for DLSS Ray Reconstruction (own denoiser off)" : "own denoiser"); }
-          rn.passes.settings.denoise = denoiseAsked && !rr; rn.restir.settings.denoise = denoiseAsked && !rr; rn.passes.settings.giFull = rr && !giHalf; { static const bool hands = !EnvIs("F4RHI_RR_HANDS", "0"); rn.passes.settings.giFirstPerson = hands != ((g_rtTune & 131072) != 0); }   // ("rttune 131072": the other way round)
+          rn.passes.settings.denoise = denoiseAsked && !rr; rn.restir.settings.denoise = denoiseAsked && !rr; rn.passes.settings.giFull = rr && !giHalf; { static const bool hands = !EnvIs("F4RHI_RR_HANDS", "0"); rn.passes.settings.giFirstPerson = hands != ((g_rtTune & 131072) != 0); char e[16]; if (scene.frame % 32 == 0) { const double v = GetEnvironmentVariableA("F4RHI_RR_HANDS_SHARP", e, sizeof e) ? atof(e) : 64; rn.passes.settings.giFirstPersonCrease = GetEnvironmentVariableA("F4RHI_RR_HANDS_CREASE", e, sizeof e) ? (float)atof(e) : 1.5f; rn.passes.settings.giFirstPersonSharp = v >= 1 && v <= 1000 ? (float)v : 64.0f; } }   // ("rttune 131072": the other way round)
           rn.passes.settings.giHalfSplit = rr && giSplit ? 4u : 0u; if (rr) f.c.flags |= rtp::FLAG_WHITE_NOISE; }
         // <<< F4RHI_DLSS_RR
         const bool own = (RtNextFlags() & (3 | 8)) != 0;   // rn.passes exists (with reflections alone it was never made)

@@ -118,6 +118,7 @@ struct PipelineCache {
     struct Ahead { ComPtr<ID3D12PipelineState> pso; int state = 0; };
     std::mutex aheadLock; std::unordered_map<UINT64, Ahead> ahead; std::vector<UINT64> aheadOrder; std::atomic<size_t> aheadNext{ 0 }; std::atomic<bool> aheadStop{ false };
     std::vector<HANDLE> aheadThreads; std::atomic<long> aheadRunning{ 0 }; ID3D12Device* aheadDevice = nullptr; ID3D12RootSignature* aheadRoots[2] = {};
+    mutable std::atomic<long> aheadOld{ 0 };   // described by another version of this DLL: nobody asks for them
     long aheadMade = 0, aheadFailed = 0, aheadUsed = 0; LARGE_INTEGER aheadStart = {};   // (aheadLock)
     // ---- hitch: pipelines created on speculation (F4RHI_PSOSPEC=N, docs/port/hitches.md) ----
     // After the file's own pipelines the same threads create up to N that no run has asked for: a set of shaders and
@@ -389,7 +390,7 @@ inline bool PipelineCache::CreateStored(const Entry& e, ID3D12PipelineState** ou
     for (int i = 0; i < 8; ++i) p.RTVFormats[i] = (DXGI_FORMAT)s.rtvFormats[i]; p.DSVFormat = (DXGI_FORMAT)s.dsvFormat; p.SampleDesc.Count = s.sampleCount; p.SampleDesc.Quality = s.sampleQuality;
     if (e.size) { p.CachedPSO.pCachedBlob = e.bytes; p.CachedPSO.CachedBlobSizeInBytes = e.size; }
     UINT64 key[2]; StableKey(p, key);   // the record must be the one this description hashes to (a damaged or foreign description is not used)
-    auto self = index.find(key[0]); if (self == index.end() || self->second.bytes != e.bytes || self->second.check != key[1]) return false;
+    auto self = index.find(key[0]); if (self == index.end() || self->second.bytes != e.bytes || self->second.check != key[1]) { ++aheadOld; return false; }
     return SUCCEEDED(aheadDevice->CreateGraphicsPipelineState(&p, IID_PPV_ARGS(out)));
 }
 // Starts the threads that create every pipeline of the file (those with a description). Called with the device's
@@ -403,7 +404,7 @@ inline void PipelineCache::Prebuild(ID3D12Device* device, ID3D12RootSignature* g
     aheadLeft = (long)aheadOrder.size();
     { char e[16]; const int most = GetEnvironmentVariableA("F4RHI_PSOSPEC", e, sizeof e) ? atoi(e) : 0; aheadDevice = device; aheadRoots[0] = graphics; aheadRoots[1] = compute; if (most > 0) Speculate((size_t)(most > 20000 ? 20000 : most));   // hitch
       specCapMs = GetEnvironmentVariableA("F4RHI_PSOSPEC_MS", e, sizeof e) ? atof(e) : 60000; }
-    aheadDevice = device; aheadRoots[0] = graphics; aheadRoots[1] = compute; aheadNext = 0; aheadStop = false; aheadMade = aheadFailed = aheadUsed = 0; QueryPerformanceCounter(&aheadStart);
+    aheadDevice = device; aheadRoots[0] = graphics; aheadRoots[1] = compute; aheadNext = 0; aheadStop = false; aheadMade = aheadFailed = aheadUsed = 0; aheadOld = 0; QueryPerformanceCounter(&aheadStart);
     SYSTEM_INFO si; GetSystemInfo(&si); UINT threads = si.dwNumberOfProcessors / 2; if (threads > 8) threads = 8; if (threads < 1 || aheadOrder.size() < 32) threads = 1;
     aheadRunning = (long)threads; aheadPhase = (long)threads;
     for (UINT i = 0; i < threads; ++i) { HANDLE h = CreateThread(nullptr, 0, AheadWorker, this, 0, nullptr); if (h) { SetThreadPriority(h, THREAD_PRIORITY_BELOW_NORMAL); aheadThreads.push_back(h); } else --aheadRunning; }
@@ -439,7 +440,7 @@ inline DWORD WINAPI PipelineCache::AheadWorker(void* p)
     }
     if (--c.aheadPhase == 0 && !c.aheadStop) {   // hitch: was aheadRunning (the threads go on to the speculative ones)
         LARGE_INTEGER t1, f; QueryPerformanceCounter(&t1); QueryPerformanceFrequency(&f); std::lock_guard<std::mutex> hold(c.aheadLock);
-        Log("native: pipeline cache: %ld pipelines created ahead in %.0f ms (%ld could not be; %zu in the file with a description)", c.aheadMade, (t1.QuadPart - c.aheadStart.QuadPart) * 1000.0 / f.QuadPart, c.aheadFailed, c.aheadOrder.size());
+        Log("native: pipeline cache: %ld pipelines created ahead in %.0f ms (%ld could not be, %ld of them written by another version and not needed; %zu in the file with a description)", c.aheadMade, (t1.QuadPart - c.aheadStart.QuadPart) * 1000.0 / f.QuadPart, c.aheadFailed, c.aheadOld.load(), c.aheadOrder.size());
     }
     // hitch: F4RHI_PSOSPEC, the speculative ones, in the order of their weight, until the time cap
     LARGE_INTEGER f; QueryPerformanceFrequency(&f);

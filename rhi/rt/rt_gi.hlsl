@@ -283,6 +283,22 @@ void OutlierSplit(uint2 hp)
 // Every point of the hands is within a few units of the camera, so what arrives depends on the way the surface faces and on
 // next to nothing else: the mean over pixels that face the same way is the light itself, not a blur of it. Nothing is cut
 // off, the brightness stays. Four passes, 1, 3, 9 and 27 pixels wide at 1440 lines. Other pixels are neither read nor written.
+float3 FirstPersonAt(float2 px, float raw) { float4 v = mul(g_fpInvProj, float4(NdcOf(px), raw / g_depthMin, 1)); return mul((float3x3)g_viewToWorld, v.xyz / v.w); }
+// The share of the light around that reaches a point of the hands past the hands and the weapon themselves, which the ray scene does not hold: 12 points of their own depth within 3 units (4 cm).
+// Without it thumb and fist ran into each other once the light on them was clean (laptop test, 2026-12-31).
+float FirstPersonCrease(uint2 px, float raw, float3 n)
+{
+    if (!(g_lsFlags & RT_LS_FP_MATRIX)) return 1;
+    const float reach = 3; float3 p = FirstPersonAt(px + 0.5, raw); float unit = length(FirstPersonAt(px + float2(1.5, 0.5), raw) - p); if (!(unit > 1e-5)) return 1;
+    float size = clamp(reach / unit, 4, 0.12 * g_size.y), turn = Rand(px, g_frame, 3) * 6.2831853, dark = 0;
+    for (uint i = 0; i < 12; ++i) {
+        float a = turn + i * 2.3999632; int2 q = int2(px + 0.5 + float2(cos(a), sin(a)) * size * sqrt((i + 0.5) / 12)); if (any(q < 0) || any(q >= int2(g_size))) continue;
+        float rq = t_depth.Load(int3(q, 0)); if (rq > g_depthMin) continue;
+        float3 to = FirstPersonAt(q + 0.5, rq) - p; float d = length(to); if (d < 1e-4) continue;
+        dark += saturate(dot(to / d, n) * 1.15 - 0.15) * saturate(1.5 - d / reach);
+    }
+    return saturate(1 - dark / 12 * 2.0);
+}
 void FirstPersonMean(uint2 px)
 {
     if (px.x >= (uint)g_size.x || px.y >= (uint)g_size.y) return;
@@ -293,10 +309,11 @@ void FirstPersonMean(uint2 px)
         int2 q = int2(px) + int2(x, y) * step; if (any(q < 0) || any(q >= int2(g_size))) continue;
         if (t_depth.Load(int3(q, 0)) > g_depthMin) continue;
         float4 gq = t_geo.Load(int3(q, 0)); if (gq.w <= 0) continue;
-        float w = K[abs(x)] * K[abs(y)] * pow(saturate(dot(g.xyz, gq.xyz)), 16);
+        float w = K[abs(x)] * K[abs(y)] * pow(saturate(dot(g.xyz, gq.xyz)), asfloat(p_c));
         sum += t_a.Load(int3(q, 0)).rgb * w; wSum += w;
     }
-    u_0[px] = float4(wSum > 0 ? sum / wSum : c.rgb, c.a);
+    float3 mean = wSum > 0 ? sum / wSum : c.rgb; if (p_a) mean *= lerp(1, FirstPersonCrease(px, raw, g.xyz), p_a * 0.01);
+    u_0[px] = float4(mean, c.a);
 }
 [numthreads(8, 8, 1)]
 void upsample(uint3 id : SV_DispatchThreadID)

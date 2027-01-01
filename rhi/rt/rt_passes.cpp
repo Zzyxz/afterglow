@@ -404,7 +404,7 @@ void Passes::FirstPersonMean(ID3D12GraphicsCommandList4* list)
     for (int i = 0; i < 4; ++i) {
         const UINT step = (std::min)(255u, (std::max)(1u, (wide[i] * rh_ + 720) / 1440));
         Tex* srv[kSrvs - 4] = { &geo_[cur_ & 1], nullptr, i & 1 ? &giFull_ : &giRawFull_ }; Tex* uav[kUavs] = { i & 1 ? &giRawFull_ : &giFull_, nullptr, nullptr };
-        Dispatch(list, P_GI_UPSAMPLE, "gi first person", rw_, rh_, srv, uav, 1, 0x2000u | step, 0);
+        Dispatch(list, P_GI_UPSAMPLE, "gi first person", rw_, rh_, srv, uav, i == 3 ? (UINT)(std::min)(255.0f, (std::max)(0.0f, settings.giFirstPersonCrease * 100)) : 0u, 0x2000u | step, settings.giFirstPersonSharp);
     }
 }
 // The same for light another pass traced (the path tracer's), given and returned in the read state. Anything in the way: what was given comes back.
