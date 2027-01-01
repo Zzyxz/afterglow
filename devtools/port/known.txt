@@ -82,3 +82,11 @@
 146722d80 143e5f260
 # written out in the source
 1436d8b50 142edd180
+143719258 142f0bec8
+145aa467c 1432dd63c
+# 0.8.2: iPresentInterval:Display by its name; the camera's question on a door sill and what it calls, by the disassembly of both
+14384fcb0 142f4d6e0
+14124347b 1410208b7
+140d72ae0 140c5bf70
+143719710 142f0c2e8 iLightLevelInteriorMod (pull request 12)
+143719728 142f0c300 iLightLevelExteriorMod

@@ -119,3 +119,5 @@ WRAPSITE(DetachCombinedArt, "extcache", 0x3b42e0, 8, 0xf5e31068, 3, 0, 1, 0, 4, 
 WRAPSITE(UnloadCell, "extcache", 0x113b30, 9, 0x69af0b8b, 3, 0, 6, 2)
 WRAPSITE(PurgeBufferedCells, "extcache", 0xf70a0, 6, 0x4aa0a808, 2, 0, 4, 0)
 WRAPSITE(SetWorldSpace, "extcache", 0xf7a90, 9, 0x9fa8ae6c, 4, 0, 5, 0)
+WRAPSITE(KillSubtitles, "quit", 0x12b3220, 5, 0x462d4cff, 5, 0)
+MIDSITE(NoneLeftToAsk, "quit", 0x3b519c, 7, 0xeb6d8586, 7, 3)

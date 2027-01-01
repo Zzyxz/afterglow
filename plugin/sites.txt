@@ -144,3 +144,7 @@ wrap  DetachCombinedArt   0x1403b42e0 extcache
 wrap  UnloadCell          0x140113b30 extcache
 wrap  PurgeBufferedCells  0x1400f70a0 extcache
 wrap  SetWorldSpace       0x1400f7a90 extcache
+
+# closing the game
+wrap  KillSubtitles       0x1412b3220 quit
+mid   NoneLeftToAsk       0x1403b519c quit

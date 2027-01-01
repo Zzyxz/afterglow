@@ -427,6 +427,11 @@ WRAP(UnloadCell, void, (void* dh, void* cell)) { F4RHI_ExtCacheOnUnloadCell(cell
 WRAP(PurgeBufferedCells, void, (void* tes)) { F4RHI_ExtCacheOnPurge(tes); o_PurgeBufferedCells(tes); }
 WRAP(SetWorldSpace, void, (void* tes, void* world, uint8_t initPos)) { F4RHI_ExtCacheOnSetWorldSpace(tes, world); o_SetWorldSpace(tes, world, initPos); }
 
+// While the game closes, its list of subtitles goes before the people do; taking a speaker's line off it then read through a null pointer (a crash after quitting beside somebody who had just spoken).
+WRAP(KillSubtitles, void, (void* subtitles, void* speaker)) { if (subtitles) o_KillSubtitles(subtitles, speaker); }
+// The same moment: what a place has none of its own of is asked of an object that is gone already. As if that had none either.
+MID(NoneLeftToAsk) { if (!G<void*>(AT(0x1458d3300))) c.Goto(AT(0x1403b51c0)); }
+
 // The two lists of places: that of the version that runs is used
 #define CALLSITE(n, g, rva)
 #define IMM(n, g, rva, size, from, to)
