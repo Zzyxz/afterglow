@@ -424,7 +424,7 @@ static void FillChunk(int c, void* p)
             else if (d.Flags & D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE) {
                 if (it->second.attrBase != ~0u && it->second.attrUv) {
                     const float across = (float)(kAtlasSize / kTileSize), tx = (float)((tile - 1) % (kAtlasSize / kTileSize)), ty = (float)((tile - 1) / (kAtlasSize / kTileSize));
-                    rec.flags = rtp::INST_CUTOUT | rtp::INST_UV | (it->second.attrPre ? rtp::INST_VALPHA : 0); rec.tex = 0; rec.alphaRef = i.alphaRef; rec.albedo[0] = rec.albedo[1] = rec.albedo[2] = 1;
+                    rec.flags = rtp::INST_CUTOUT | rtp::INST_UV | (it->second.attrPre ? rtp::INST_VALPHA : 0) | (scene.mask12 && !(g_rtTune & 524288) ? rtp::INST_MASK : 0) /* as RayViewBuild */; rec.tex = 0; rec.alphaRef = i.alphaRef; rec.albedo[0] = rec.albedo[1] = rec.albedo[2] = 1;
                     rec.uvRect[0] = tx / across; rec.uvRect[1] = ty / across; rec.uvRect[2] = rec.uvRect[3] = 1 / across;
                 }
             } else if (it->second.attrUv) rec.flags = rtp::INST_UV;

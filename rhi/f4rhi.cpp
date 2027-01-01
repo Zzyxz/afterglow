@@ -2888,7 +2888,7 @@ static bool RayViewReady()
         step = 11; if (FAILED(hr = g.device11->CreateRenderTargetView(scene.atlas11.Get(), nullptr, &scene.atlasRtv))) break;
         // A tile is 128 x 128 whatever the texture's size. Twigs a few texels wide in a 4096 texture are thinner than a tile's texel: averaged, they fall under the test's threshold, and a tree of a
         // texture mod let all of the sun through (Vault Boy 101, Pine Forest Redone). The vertex shader measures what share of the texture itself passes the test (4096 points of its first mip) and
-        // finds the factor that lets the same share of the tile pass; leaves that are wide enough keep factor 1. F4RHI_CUTCOVER=0: as it was.
+        // finds the factor that lets the same share of the tile pass; leaves that are wide enough keep factor 1. (The rays' alpha tests read the fine mask below; the tiles are left to the sun's shafts and the like.) F4RHI_CUTCOVER=0: as it was.
         static const char kTile[] = "Texture2D<float4> t : register(t0); SamplerState s : register(s0); cbuffer C : register(b0) { float ref, cut; float2 pad; };\n"
             "struct V { float4 pos : SV_Position; nointerpolation float gain : GAIN; };\n"
             "float2 Point(uint k) { return frac(0.5 + k * float2(0.7548776662, 0.5698402910)); }\n"
@@ -2897,8 +2897,8 @@ static bool RayViewReady()
             "    V o; float2 p = float2((id << 1) & 2, id & 2); o.pos = float4(p * float2(2, -2) + float2(-1, 1), 0, 1); o.gain = 1; if (id != 0 || ref <= 0) return o;\n"
             "    uint w, h, m; t.GetDimensions(0, w, h, m); float lod = log2(max(w, h) / 128.0); if (lod <= 0) return o;\n"
             "    float want = 0; [loop] for (uint k = 0; k < 4096; ++k) want += t.Load(int3(Point(k) * float2(w, h), 0)).a >= ref; want /= 4096;\n"
-            "    if (want <= 0 || Share(1, lod) >= want * 0.95) return o;\n"
-            "    float lo = 1, hi = 8; [loop] for (uint i = 0; i < 7; ++i) { float mid = sqrt(lo * hi); if (Share(mid, lod) < want) lo = mid; else hi = mid; } o.gain = hi; return o; }\n"
+            "    float have = Share(1, lod); if (want <= 0 || (have >= want * 0.95 && have <= want * 1.1)) return o;\n"   // (smaller mips of some texture mods are all but solid: then the factor is under 1)
+            "    float lo = have < want ? 1 : 0.125, hi = have < want ? 8 : 1; [loop] for (uint i = 0; i < 7; ++i) { float mid = sqrt(lo * hi); if (Share(mid, lod) < want) lo = mid; else hi = mid; } o.gain = hi; return o; }\n"
             "float4 ps(V v) : SV_Target { float4 c = t.Sample(s, frac(v.pos.xy / 128.0)); c.a = saturate(c.a * v.gain); return c; }\n"
             // the fine mask (rt_common.hlsli, CutBit): 64 x 128 texels a tile, each 8 x 4 yes or no
             "float4 mask(V v) : SV_Target {\n"
@@ -3360,7 +3360,8 @@ static void Pick(const RayViewArgs& a)
         if (s == list && !strncmp(g_shotName, "picksun", 7)) { if (scene.atlas11) SaveShot(0, scene.frame, scene.atlas11.Get(), "pickatlas"); if (scene.mask11) SaveShot(0, scene.frame, scene.mask11.Get(), "pickmask"); }
         Log("pick %s at %.3f,%.3f: from %.1f %.1f %.1f along %.3f %.3f %.3f: %zu hits", g_shotName, x, y, e[0][0], e[0][1], e[0][2], d[0], d[1], d[2], hits.size());
         for (size_t i = 0; i < hits.size() && i < 24; ++i) { const PickHit& h = hits[i]; GeomRead r = {}; ReadGeometry((const char*)h.geometry, &r); char name[96] = "?"; ReadName((const char*)h.geometry, name, sizeof name); CutRead cr = {}; const bool rc = ReadCutout((const char*)h.geometry, &cr); const SceneInstance& si = scene.instances[h.geometry];
-            auto bl = scene.blas.find(si.key); const float w0 = 1 - h.u - h.v; auto uvAt = [&](int c) { float s_ = 0; const float w[3] = { w0, h.u, h.v }; for (int k = 0; k < 3; ++k) s_ += w[k] * HalfToFloat((unsigned short)(h.uv[k] >> (16 * c))); return s_; };
+            auto bl = scene.blas.find(si.key); const float w0 = 1 - h.u - h.v;
+            if (bl != scene.blas.end()) Log("pick     in the structure: tested at %.3f, coordinates %d at %u (uv %d), material %d, last seen %llu frames ago, hints %08x, back light %.2f, mesh bound %.0f, glass %d", si.alphaRef, (int)(bl->second.attrBase != ~0u), bl->second.attrBase, (int)bl->second.attrUv, (int)bl->second.mat, (unsigned long long)(scene.frame - si.lastSeen), si.hints, si.backLight, bl->second.bound[3], (int)si.glass); auto uvAt = [&](int c) { float s_ = 0; const float w[3] = { w0, h.u, h.v }; for (int k = 0; k < 3; ++k) s_ += w[k] * HalfToFloat((unsigned short)(h.uv[k] >> (16 * c))); return s_; };
             Log("pick   %.1f units: '%s' %p%s type %d, alpha %d flags 0x%x threshold %u (texture read %d), shader flags %016llx, desc %016llx, tile %u ready %d, coordinates %d, corner alpha words %u, uv %.3f %.3f, corner alphas %u %u %u -> %.0f, triangle %u of %u, caster %d", h.t, name, h.geometry, h.merged ? " (flattened)" : "", (int)r.type, (int)r.alpha, r.alphaFlags, cr.ref, (int)rc, r.flags, r.desc, si.tile, si.tile ? (int)scene.tileReady[si.tile - 1] : -1, bl == scene.blas.end() ? -1 : (int)(bl->second.uvBase != ~0u), bl == scene.blas.end() ? 0 : bl->second.attrPre, uvAt(0), uvAt(1), h.col[0] >> 24, h.col[1] >> 24, h.col[2] >> 24, w0 * (h.col[0] >> 24) + h.u * (h.col[1] >> 24) + h.v * (h.col[2] >> 24), h.tri, si.key.indices / 3, (int)si.caster); }
     }
 }
