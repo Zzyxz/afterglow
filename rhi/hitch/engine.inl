@@ -2,9 +2,11 @@
 // hitch/game_load.inl). Follows the findings of the user's paper "engine performance opportunities" (docs/port/engine_findings.md).
 //   F4RHI_INPUT_LATE=1    mouse and keyboard are looked at once more after the low latency wait: the game takes them in before it (F4RHI_ReflexMark)
 //   F4RHI_SAO=auto        the game's own ambient occlusion rests while traced indirect light is on; 0: always; 1: the game's setting
-//   F4RHI_CELLMS=1        a cell that comes into range is attached in the game's three steps until so many ms of the frame are used; 0: whole, as the game does
+//   F4RHI_CELLMS=0        1: a cell that comes into range is attached in the game's three steps until so many ms of the frame are used. Off: one step has nearly all the work, the longest stayed at 4 to 6 ms downtown
 //   F4RHI_SAVEPACK=1      short records of a saved game are packed by save_pack.h (the same format)
 //   F4RHI_AUDIOSLEEP=8    the sound thread looks for new sounds every so many ms in play; the game's own figure is 33; 0: that
+//   F4RHI_DOORS=1         after a load the game holds the screen black for 1.5 s and fades in for 1 s, to hide what is still appearing; loadhold.inl has waited for
+//                         that already: 0.3 and 0.5 s (the eye gets used to a room in about 0.6). 2: besides, no loading picture where the other side is in memory (as the game's own lifts do); 0: as the game
 #include "save_pack.h"
 namespace engine {
 static float Value(const char* key, float fallback, float lo, float hi) { char e[f4opt::VALUE]; const DWORD n = f4opt::Env(key, e, sizeof e); if (!n || n >= sizeof e) return fallback; const float v = (float)atof(e); return v >= lo && v <= hi ? v : fallback; }
@@ -24,8 +26,8 @@ static void InputShown()
 {
     if (!age.cutWas) return; const double now = NowMs(); age.sumLoop += now - age.loopWas; age.sumCut += now - age.cutWas;
     if (!g_worldInViewMs || ++age.n % 600) return;
-    Log("input: a mouse movement is at least %.2f ms old when its picture goes to the card (%.2f without the second look); %.2f ms waited at the start of a frame, %.2f messages taken after it; the game reads its devices %.2f ms after the second look",
-        age.sumCut / 600, age.sumLoop / 600, age.sumWait / 600, age.taken / 600.0, age.polls ? age.sumPoll / age.polls : 0.0);
+    Log("input: a mouse movement is at least %.2f ms old when its picture goes to the card (%.2f without the second look), which has drawn it %.2f ms later; %.2f ms waited at the start of a frame, %.2f messages taken after it; the game reads its devices %.2f ms after the second look",
+        age.sumCut / 600, age.sumLoop / 600, ownstart::Drawn(), age.sumWait / 600, age.taken / 600.0, age.polls ? age.sumPoll / age.polls : 0.0);
     age.sumCut = age.sumLoop = age.sumWait = age.sumPoll = 0; age.taken = 0; age.polls = 0;
 }
 
@@ -42,12 +44,14 @@ static void Audio()
     if (!looked) { looked = true; unsigned* const v = (unsigned*)(exe + RVA(0x3787e48)); if (Named(exe, RVA(0x3787e48), "uAudioThreadSleepTimeGameMode:Audio")) { at = v; own = *v; } }
     if (!at) return; const unsigned want = (unsigned)Value("F4RHI_AUDIOSLEEP", 0, 0, 50), to = want && want < own ? want : own; if (*at != to) { Log("sound: new sounds are looked for every %u ms (the game: %u)", to, own); *at = to; }
 }
+// --- doors
+static std::atomic<int> g_doors{ 0 }; static struct { double asked = 0, hidden = 0; bool near_ = false, skipped = false; } trip;   // the move is a job of its own: one thread at a time
 static void SaveSaid();
 static void Frame()
 {
     static UINT64 at = 0; if (at && g_presentIndex - at < 30) return; at = g_presentIndex + 1;
     char e[f4opt::VALUE] = {}; const DWORD n = f4opt::Env("F4RHI_SAO", e, sizeof e); g_sao = !n ? 1 : e[0] == '0' ? 0 : e[0] == 'a' ? 2 : 1;
-    g_late = Value("F4RHI_INPUT_LATE", 0, 0, 1) > 0; g_pack = Value("F4RHI_SAVEPACK", 0, 0, 1) > 0; g_cellMs = Value("F4RHI_CELLMS", 0, 0, 20); Sao(); Audio(); SaveSaid();
+    g_late = Value("F4RHI_INPUT_LATE", 0, 0, 1) > 0; g_pack = Value("F4RHI_SAVEPACK", 0, 0, 1) > 0; g_cellMs = Value("F4RHI_CELLMS", 0, 0, 20); g_doors = (int)Value("F4RHI_DOORS", 0, 0, 2); Sao(); Audio(); SaveSaid();
 }
 
 // --- saving: how long, and of what
@@ -73,6 +77,19 @@ static void CellStep(void* grid, bool all, void (*own)(void*, bool))
     if (!q[0].size && !q[1].size) { if (cells.longest > 2 || SceneReports()) Log("cells: %llu attached in %llu frames (%llu steps), %.1f ms in all, the longest %.2f ms", cells.cells, cells.frames, cells.steps, cells.sum, cells.longest); cells = {}; }
 }
 }   // namespace engine
+// The player's move to another place (PlayerCharacter::HandlePositionPlayerRequest 0x140e9ac60) is about to open the loading menu. there: the cells he comes to are in memory. 1: without it
+extern "C" int __cdecl F4RHI_DoorMenu(int there)
+{
+    auto& t = engine::trip; t = {}; t.asked = NowMs(); t.near_ = there != 0; t.skipped = there && engine::g_doors.load(std::memory_order_relaxed) == 2; return t.skipped;
+}
+// TES::HideLoadingMenu 0x1400fb360 fades the picture in: how long it stays black first, and the fade. Never longer than asked for
+extern "C" void __cdecl F4RHI_DoorFade(float* black, float* fade)
+{
+    auto& t = engine::trip; const int mode = engine::g_doors.load(std::memory_order_relaxed); const float was = *black, wasFade = *fade;
+    if (mode) { const float b = t.skipped ? 0.1f : 0.3f, f = t.skipped ? 0.35f : 0.5f; if (*black > b) *black = b; if (*fade > f) *fade = f; }
+    if (t.asked) Log("door: the move took %.2f s (%s%s); black for %.2f s and a fade of %.2f s after it (the game: %.2f and %.2f)", (NowMs() - t.asked) / 1000, t.near_ ? "the other side was in memory" : "the other side was loaded", t.skipped ? ", no loading picture" : "", *black, *fade, was, wasFade);
+    t.asked = 0;
+}
 extern "C" void __cdecl F4RHI_CellStep(void* grid, int all, void (*own)(void*, bool)) { engine::CellStep(grid, all != 0, own); }
 extern "C" void __cdecl F4RHI_InputPolled(void) { if (engine::age.cut) { engine::age.sumPoll += NowMs() - engine::age.cut; ++engine::age.polls; } }
 // BGSSaveLoadUtilities::CompressBuffer 0x140cff640. 1: done here, *size bytes (0: the game saves the record as it is).

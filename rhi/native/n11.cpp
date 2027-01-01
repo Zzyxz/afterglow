@@ -83,6 +83,7 @@ extern "C" HRESULT N11_SwapChainOn(IDXGISwapChain* layer, ID3D12CommandQueue* qu
         if (SUCCEEDED(hr)) hr = s1->QueryInterface(IID_PPV_ARGS(out)); return SUCCEEDED(hr) ? a.s->OnQueue(a.q) : hr; }, &with);
 }
 extern "C" double N11_CardMs(IDXGISwapChain* layer) { return layer ? static_cast<n11::SwapChain*>(layer)->cardFrame.latest : 0; }   // the card's time for a frame, from its first to its last work, smoothed
+extern "C" unsigned long long N11_FrameFence(ID3D12Fence** fence) { n11::Device* d = n11::g_device ? &n11::g_device->core : nullptr; if (fence) *fence = d ? d->fence.Get() : nullptr; return d ? (unsigned long long)d->fenceValue : 0; }   // what was signalled last (fg/own_start.inl)
 extern "C" void N11_SetMipBias(float bias) { n11::MipBias() = bias; }
 // Other views in the place of these, wherever they are bound or cleared from now on and where they are bound already (n11_context.h, SetStandIns). n 0: none any more.
 extern "C" void N11_StandIns(ID3D11DeviceContext* context, unsigned n, IUnknown* const* was, IUnknown* const* now) { if (context) static_cast<n11::Context*>(context)->SetStandIns(n, was, now); }

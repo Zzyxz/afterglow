@@ -135,3 +135,6 @@ wrap  PollDevices         0x141672540 inputage
 wrap  SavePack            0x140c0b120 save
 wrap  SaveWrite           0x140be9df0 save
 wrap  SaveTasks           0x140bfed40 save
+call  DoorMenu            0x140d56c22 doors
+wrap  HideLoadingMenu     0x1402d43b0 doors
+wrap  ShowFader           0x141082eb0 doors

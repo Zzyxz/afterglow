@@ -141,6 +141,7 @@ static const Place kPlaces[] = {
     { "F4RHI_REFLEX",             6, "Frame rate", "", "Free. The mouse feels more direct." },
     { "F4RHI_COUNTER",            6, "Frame rate", "", "Too little to measure." },
     { "F4RHI_EXTCACHE",           6, "Loading", "", "Leaving Faneuil Hall: 0.7 s of loading screen, not 3.3. Free in play." },
+    { "F4RHI_DOORS",              6, "Loading", "", "Free. The Museum of Freedom's door: 1.5 s in all, not 3.3." },
     { "F4RHI_OPTIONS_KEY",           6, "Frame rate", "", "Free." },
     { "F4RHI_FOV_FIRST",          7, "Field of view", "", "Not measured." },
     { "F4RHI_FOV_THIRD",          7, "Field of view", "", "Not measured." },

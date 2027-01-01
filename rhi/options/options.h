@@ -80,7 +80,7 @@ inline const PlayValue* PlayOptions(int* count)
         { "F4RHI_RTREFLECT_WATER", "1" },   // water mirrors the shore, the far land and the sky; nothing where no water is in view
         { "F4RHI_PIPBOYLIGHT_MODE", "1" },   // the player's own light casts shadows; the Display row offers Game's own / Shadows / Flashlight
         { "F4RHI_AIR", "1" }, { "F4RHI_LAMPAIR", "1" }, { "F4RHI_WETGROUND", "1" }, { "F4RHI_RAINBOW", "1" }, { "F4RHI_CLOUDS", "1" }, { "F4RHI_CLOUDSHADOWS", "0.6" }, { "F4RHI_SMOKE", "1" }, { "F4RHI_SKIN", "1" }, { "F4RHI_HAIR", "1" }, { "F4RHI_FIRE", "1" }, { "F4RHI_FIRE_LIGHT", "1" }, { "F4RHI_FG", "2" }, { "F4RHI_LOWLATENCY", "auto" }, { "F4RHI_WAVES", "1" }, { "F4RHI_FOAM", "1" }, { "F4RHI_WATER_COLOUR", "1" }, { "F4RHI_MIRROR_MOTION", "1" }, { "F4RHI_FOG_BRIGHT", "0.6" }, { "F4RHI_FOG_FAR", "0.12" },
-        { "F4RHI_SMOOTH", "1" }, { "F4RHI_RELEASEMS", "1" }, { "F4RHI_PLACED", "2" }, { "F4RHI_LOADHOLD", "5" }, { "F4RHI_EXTCACHE", "1" },
+        { "F4RHI_SMOOTH", "1" }, { "F4RHI_RELEASEMS", "1" }, { "F4RHI_PLACED", "2" }, { "F4RHI_LOADHOLD", "5" }, { "F4RHI_EXTCACHE", "1" }, { "F4RHI_DOORS", "1" },
         { "F4RHI_LOADSCALE", "1" }, { "F4RHI_PIPBOYSCALE", "1" }, { "F4RHI_POSTSCALE", "1" }, { "F4RHI_FLARESCALE", "1" },
     };
     *count = (int)(sizeof k / sizeof k[0]); return k;
@@ -91,7 +91,7 @@ inline const PlayValue* PlayOptions(int* count)
 inline const PlayValue* PlaySwitches(int* count)
 {
     static const PlayValue k[] = {
-        { "F4RHI_INPUT_LATE", "1" }, { "F4RHI_SAO", "auto" }, { "F4RHI_CELLMS", "1" }, { "F4RHI_SAVEPACK", "1" }, { "F4RHI_AUDIOSLEEP", "8" }, { "F4RHI_GAME_LOADPOLL", "5" },   // the game's own machinery (hitch/engine.inl, hitch/game_load.inl)
+        { "F4RHI_INPUT_LATE", "1" }, { "F4RHI_SAO", "auto" }, { "F4RHI_SAVEPACK", "1" }, { "F4RHI_AUDIOSLEEP", "8" }, { "F4RHI_GAME_LOADPOLL", "5" },   // the game's own machinery (hitch/engine.inl, hitch/game_load.inl)
         { "F4RHI_MODE", "native" },            // the game's Direct3D 11 calls carried out in Direct3D 12 (rhi\native); everything else needs it
         { "F4RHI_DXIL", "1" },                 // the dxc-built shader package f4rhi_shaders.bin beside the executable, where it exists
         { "F4RHI_GODRAYS_PACK", "1" }, { "F4RHI_GODRAYS_WARM", "1" }, { "F4RHI_GODRAYS_DARK", "1" }, { "F4RHI_GODRAYS_STRIDE", "4" },   // sun shafts: packed trace, warm pipeline, no pass without light, one pixel in 16
@@ -122,7 +122,7 @@ inline const MenuPlace* MenuOrder(int* count)
 {
     static const MenuPlace k[] = {
         { "F4RHI_DLSS", "" }, { "F4RHI_UPSCALER", "F4RHI_DLSS" }, { "F4RHI_FSR_VERSION", "F4RHI_DLSS" }, { "F4RHI_DLSS_RR", "F4RHI_DLSS" }, { "F4RHI_DLSS_RR_HUE", "F4RHI_DLSS_RR" }, { "F4RHI_DLSS_HDR", "F4RHI_DLSS" },
-        { "F4RHI_FG", "" }, { "F4RHI_FGMAKER", "F4RHI_FG" }, { "F4RHI_LOWLATENCY", "" }, { "F4RHI_FPSCAP", "" }, { "F4RHI_SPEEDFIX", "" }, { "F4RHI_COUNTER", "" }, { "F4RHI_EXTCACHE", "" }, { "F4RHI_OPTIONS_KEY", "" },
+        { "F4RHI_FG", "" }, { "F4RHI_FGMAKER", "F4RHI_FG" }, { "F4RHI_LOWLATENCY", "" }, { "F4RHI_FPSCAP", "" }, { "F4RHI_SPEEDFIX", "" }, { "F4RHI_COUNTER", "" }, { "F4RHI_EXTCACHE", "" }, { "F4RHI_DOORS", "" }, { "F4RHI_OPTIONS_KEY", "" },
         { "F4RHI_SHADOWS", "" }, { "F4RHI_SOFTSHADOWS", "F4RHI_SHADOWS" }, { "F4RHI_CASTER_RANGE", "F4RHI_SHADOWS" }, { "F4RHI_PLAYERSHADOW", "F4RHI_SHADOWS" }, { "F4RHI_LOWSUN", "F4RHI_SHADOWS" },
         { "F4RHI_GI", "" }, { "F4RHI_GI_SUNSCALE", "F4RHI_GI" }, { "F4RHI_GI_SHADE", "F4RHI_GI" }, { "F4RHI_GI_SKY", "F4RHI_GI" }, { "F4RHI_GLASS_LIGHT", "F4RHI_GI" }, { "F4RHI_GI_INDOORS", "F4RHI_GI" }, { "F4RHI_GI_COLOUR", "F4RHI_GI" }, { "F4RHI_GI_HALF", "F4RHI_GI" },
         { "F4RHI_LIGHTSHADOWS", "" }, { "F4RHI_LIGHTFILL_SCALE", "F4RHI_LIGHTSHADOWS" }, { "F4RHI_PLAYER_LIGHT", "F4RHI_LIGHTSHADOWS" }, { "F4RHI_PIPBOYLIGHT_MODE", "F4RHI_LIGHTSHADOWS" }, { "F4RHI_LIGHTSHADOWS_SHADE", "F4RHI_LIGHTSHADOWS" },
@@ -203,6 +203,7 @@ struct Table
         F4OPT("F4RHI_PLACED", "Pooled video memory", "Smoothness", CHOICE, RESTART, 0, 0, 0, "0|1|2", "Off|First form|Pool", "0", "Textures and buffers placed in shared heaps."),
         F4OPT("F4RHI_LOADHOLD", "Hold after loading (seconds)", "Smoothness", SLIDER, RESTART, 0, 30, 1, "", "", "0", "The loading screen stays until the scene's work has caught up, at most this long."),
         F4OPT("F4RHI_EXTCACHE", "Keep the outdoors in memory", "Smoothness", TOGGLE, RESTART, 0, 1, 1, "", "", "0", "While you are in a building the world outside stays in memory, so leaving takes a fraction of the loading time. Left out by itself when memory is short."),
+        F4OPT("F4RHI_DOORS", "Time at doors", "Smoothness", CHOICE, LIVE, 0, 0, 0, "0|1|2", "As the game|Short|No loading picture", "0", "After a door the game stays black for 1.5 seconds and fades in for another. Short: 0.3 and 0.5, as Afterglow has already waited until the place is complete. No loading picture: besides, it is left out where the other side is still in memory. Mods that wait for the loading screen do not see those trips."),
         F4OPT("F4RHI_MIRROR_MOTION", "Steady reflections", "Water and fog", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "Upscaling and frame generation follow what water and mirrors show, not the surface under it: reflections stay sharp while you move."),
         F4OPT("F4RHI_WAVES", "Water waves", "Water and fog", TOGGLE, LIVE, 0, 1, 1, "", "", "0", "Rolling waves on lakes, rivers and the sea; lower in the shallows and indoors. Needs Better water."),
         F4OPT("F4RHI_FOAM", "Water foam", "Water and fog", SLIDER, LIVE, 0, 2, 0.1, "", "", "0", "Foam that runs up the shore and gathers around posts, rocks and wrecks. 0 is off. Needs Better water."),

@@ -4374,6 +4374,7 @@ namespace hitchrep { size_t ScenePending() { return scenejobs::g_waiting + (scen
 #include "hitch/load_hold.inl"      // hitch: F4RHI_LOADHOLD, F4RHI_LoadReady
 #include "hitch/hitch_test.inl"     // hitch: F4RHI_HitchTest, for rhi\hitch\test
 #include "hitch/game_load.inl"      // the game's own loading: F4RHI_GAME_TEXPACE, F4RHI_GAME_TEXSWAPS, F4RHI_GAME_LOADPOLL
+namespace ownstart { static double Drawn(); }
 #include "hitch/engine.inl"
 #include "hitch/ext_cell_cache.inl" // F4RHI_EXTCACHE
 #include "hitch/tex_ahead.inl"      // streamed textures unpacked on several threads: F4RHI_TEX_THREADS
@@ -7913,6 +7914,7 @@ static void LowLatencyInit()
     lowLat.kind = LowLatency::OWN; Log("low latency: frames start just in time for the card (works with frame generation on): %s", state);
 }
 static void XeIdle();   // fg/xess_fg.inl
+#include "fg/own_start.inl"
 static void LowLatencyStart()
 {
 #ifdef F4_ANTILAG2
@@ -8027,6 +8029,7 @@ static void FgHold()
 static void ReflexFrameStart()
 {
     if (fg.most && !fg.xe) { FgHold(); f4fg::FrameStart(lowLat.Early() || (rx.on && rx.mode >= 1)); }
+    if (lowLat.Early() && !fg.making && g_presentIndex - g_worldLitAt.load() <= 2) ownstart::Start(N11_CardMs(fg.lateChain));
     LowLatencyStart(); fg.startedAt = NowMs(); g_stat.start = fg.startedAt;
     if (!rx.on) return;
     static int madeWas = 0; const int made = fg.fill ? f4fg::Chosen() : 0;   // (a change is told to the driver at once)
@@ -8051,8 +8054,8 @@ static bool ReflexPresentBegin()
 static void ReflexPresentEnd(bool marked)
 {
     if (marked) LatencyMark(f4reflex::PresentEnd);
-    if ((!rx.on && !fg.most && !lowLat.Paced()) || !OnMainThread()) return;
-    const unsigned long long calls = rx.gameCalls.load(); const bool untold = calls == rx.callsAtPresent; if (!untold) engine::InputShown(); rx.callsAtPresent = calls;   // no F4RHI_ReflexMark(0) since the last Present: this game does not call in
+    if ((!rx.on && !fg.most && !lowLat.Paced() && !lowLat.Early()) || !OnMainThread()) return;
+    const unsigned long long calls = rx.gameCalls.load(); const bool untold = calls == rx.callsAtPresent; if (!untold) { ownstart::Presented(fg.startedAt); engine::InputShown(); } rx.callsAtPresent = calls;   // no F4RHI_ReflexMark(0) since the last Present: this game does not call in
     if (rx.on && !g_cutTimed && ++rx.presents % 600 == 100) {   // (a `measure&` has these figures for itself)
         f4reflex::Poll(); f4reflex::Latency l; f4reflex::Status st; const bool have = f4reflex::GetLatency(&l, true); f4reflex::GetStatus(&st); const double slept = f4reflex::SleepMs(true);
         if (have) Log("reflex: latency over %u frames, ms: PC %.1f (largest %.1f; from the input sample %.1f) = game %.1f + render %.1f; simulation %.1f, drawing %.1f, present call %.1f, driver %.1f, system queue %.1f, card %.1f (active %.1f), frame %.2f; sleep point %.2f a frame",
@@ -8113,7 +8116,7 @@ extern "C" __declspec(dllexport) void __cdecl F4RHI_ReflexMark(int point)
     if (point == 0 && StatOn() && g.mode != 3) g_stat.start = NowMs();
     if (point == 0) optwin::FrameStart();   // our options window: whether time runs this frame
     if (point == 2 && !GameNew()) floattext::Sample();   // the classic mode: where the speakers' heads are, simulation done and drawing not begun
-    if (!rx.on && !fg.most && !lowLat.Paced()) return;
+    if (!rx.on && !fg.most && !lowLat.Paced() && !lowLat.Early()) return;
     if (point == 0) { rx.gameCalls.fetch_add(1, std::memory_order_relaxed); engine::InputBefore(); ReflexFrameStart(); engine::InputAfter(); if (rx.on || f4xell::On()) LatencyMark(f4reflex::InputSample); }
     else if (!rx.on && !f4xell::On()) return;
     else if (point == 2) { LatencyMark(f4reflex::SimulationEnd); LatencyMark(f4reflex::RenderSubmitStart); rx.drawingMarked = true; }

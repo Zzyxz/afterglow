@@ -438,6 +438,13 @@ WRAP(PollDevices, void, (void* manager, float seconds)) { F4RHI_InputPolled(); o
 WRAP(SavePack, unsigned, (const void* in, unsigned n, void* out, unsigned room)) { return F4RHI_SavePack(in, n, out, room, o_SavePack); }
 WRAP(SaveWrite, unsigned long long, (void* file, const void* p, unsigned long long n)) { return F4RHI_SaveWrite(file, p, n, o_SaveWrite); }
 WRAP(SaveTasks, void, (void* self)) { F4RHI_SaveTasks(self, o_SaveTasks); }
+static bool s_hiding;   // (the move to another place, one thread at a time)
+CALL(DoorMenu, void, (void* tes, void* place, bool there, bool simple))
+{
+    bool& without = G<bool>(AT(0x1458d08c0)); const bool was = without; if (F4RHI_DoorMenu(there)) without = true; o_DoorMenu(tes, place, there, simple); without = was;   // TES::bLoadingMenuDisabled
+}
+WRAP(HideLoadingMenu, void, (void* tes, void* place, bool noFade, float fade, bool closeFader)) { s_hiding = true; o_HideLoadingMenu(tes, place, noFade, fade, closeFader); s_hiding = false; }
+WRAP(ShowFader, void, (bool out, bool black, float fade, bool stays, float least, void* done, bool block, unsigned flags)) { if (s_hiding && !out && black && !stays) F4RHI_DoorFade(&least, &fade); o_ShowFader(out, black, fade, stays, least, done, block, flags); }
 
 // The two lists of places: that of the version that runs is used
 #define CALLSITE(n, g, rva)

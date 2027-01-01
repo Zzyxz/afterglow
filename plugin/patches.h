@@ -10,6 +10,8 @@ void __cdecl F4RHI_PlayerLight(const char* node, const float* at, const void* wi
 int __cdecl F4RHI_LoadReady(void);
 void __cdecl F4RHI_CellStep(void* grid, int all, void (*own)(void*, bool));
 void __cdecl F4RHI_InputPolled(void);
+int __cdecl F4RHI_DoorMenu(int there);
+void __cdecl F4RHI_DoorFade(float* black, float* fade);
 unsigned __cdecl F4RHI_SavePack(const void* in, unsigned n, void* out, unsigned room, unsigned (*own)(const void*, unsigned, void*, unsigned));
 unsigned long long __cdecl F4RHI_SaveWrite(void* file, const void* p, unsigned long long n, unsigned long long (*own)(void*, const void*, unsigned long long));
 void __cdecl F4RHI_SaveTasks(void* self, void (*own)(void*));
