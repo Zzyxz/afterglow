@@ -18,7 +18,7 @@
 
 ### New setting
 
-- **RT Light Level** ([#12](https://github.com/local-ai-demon/afterglow/pull/12)), F10, *Ray tracing*. **Off at first, because it changes how stealth plays.** The game works out by itself how brightly you are lit, and enemies use that number to see you. It counts most lamps through walls and knows nothing of the light Afterglow draws. With this on, rays measure the light that reaches you, so a spot that looks dark is dark for enemies too. In our test behind a wall in The Third Rail the game counted 29.8, and the rays found 4.6.
+- **RT Light Level** ([#12](https://github.com/local-ai-demon/afterglow/pull/12)), F10, *Lamps*. **Off at first, because it changes how stealth plays.** The game works out by itself how brightly you are lit, and enemies use that number to see you. It counts most lamps through walls and knows nothing of the light Afterglow draws. With this on, rays measure the light that reaches you, so a spot that looks dark is dark for enemies too. In our test behind a wall in The Third Rail the game counted 29.8, and the rays found 4.6.
   - Sunlight and muzzle flashes stay as the game has them. Other people are not affected.
   - It can be switched while playing and costs about 0.02 ms a frame. It needs ray-traced indirect light and lamp shadows.
   - To see it work, type `player.getlightlevel` in the console with it on and off.
