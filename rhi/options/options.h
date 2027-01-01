@@ -91,6 +91,7 @@ inline const PlayValue* PlayOptions(int* count)
 inline const PlayValue* PlaySwitches(int* count)
 {
     static const PlayValue k[] = {
+        { "F4RHI_INPUT_LATE", "1" }, { "F4RHI_SAO", "auto" }, { "F4RHI_CELLMS", "1" }, { "F4RHI_SAVEPACK", "1" }, { "F4RHI_AUDIOSLEEP", "8" }, { "F4RHI_GAME_LOADPOLL", "5" },   // the game's own machinery (hitch/engine.inl, hitch/game_load.inl)
         { "F4RHI_MODE", "native" },            // the game's Direct3D 11 calls carried out in Direct3D 12 (rhi\native); everything else needs it
         { "F4RHI_DXIL", "1" },                 // the dxc-built shader package f4rhi_shaders.bin beside the executable, where it exists
         { "F4RHI_GODRAYS_PACK", "1" }, { "F4RHI_GODRAYS_WARM", "1" }, { "F4RHI_GODRAYS_DARK", "1" }, { "F4RHI_GODRAYS_STRIDE", "4" },   // sun shafts: packed trace, warm pipeline, no pass without light, one pixel in 16

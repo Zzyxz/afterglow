@@ -432,6 +432,13 @@ WRAP(KillSubtitles, void, (void* subtitles, void* speaker)) { if (subtitles) o_K
 // The same moment: what a place has none of its own of is asked of an object that is gone already. As if that had none either.
 MID(NoneLeftToAsk) { if (!G<void*>(AT(0x1458d3300))) c.Goto(AT(0x1403b51c0)); }
 
+// The game's own machinery (rhi/hitch/engine.inl)
+WRAP(CellStep, void, (void* grid, bool all)) { F4RHI_CellStep(grid, all, o_CellStep); }
+WRAP(PollDevices, void, (void* manager, float seconds)) { F4RHI_InputPolled(); o_PollDevices(manager, seconds); }
+WRAP(SavePack, unsigned, (const void* in, unsigned n, void* out, unsigned room)) { return F4RHI_SavePack(in, n, out, room, o_SavePack); }
+WRAP(SaveWrite, unsigned long long, (void* file, const void* p, unsigned long long n)) { return F4RHI_SaveWrite(file, p, n, o_SaveWrite); }
+WRAP(SaveTasks, void, (void* self)) { F4RHI_SaveTasks(self, o_SaveTasks); }
+
 // The two lists of places: that of the version that runs is used
 #define CALLSITE(n, g, rva)
 #define IMM(n, g, rva, size, from, to)

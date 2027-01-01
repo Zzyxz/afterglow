@@ -4374,6 +4374,7 @@ namespace hitchrep { size_t ScenePending() { return scenejobs::g_waiting + (scen
 #include "hitch/load_hold.inl"      // hitch: F4RHI_LOADHOLD, F4RHI_LoadReady
 #include "hitch/hitch_test.inl"     // hitch: F4RHI_HitchTest, for rhi\hitch\test
 #include "hitch/game_load.inl"      // the game's own loading: F4RHI_GAME_TEXPACE, F4RHI_GAME_TEXSWAPS, F4RHI_GAME_LOADPOLL
+#include "hitch/engine.inl"
 #include "hitch/ext_cell_cache.inl" // F4RHI_EXTCACHE
 #include "hitch/tex_ahead.inl"      // streamed textures unpacked on several threads: F4RHI_TEX_THREADS
 #include "hitch/umbra_query.inl"    // the game's Umbra visibility query: F4RHI_UMBRA_STATS / _NOSHADOW / _EARLY / _JOBS, export F4RHI_Umbra
@@ -4386,7 +4387,7 @@ static void PostScalePresent();   // dlss/menu_scale.inl (F4RHI_POSTSCALE, F4RHI
 __declspec(dllexport) void __stdcall F4RHI_Frame(void* rendererData, void* renderTargetManager, void* mainContext)
 {
     joblog::FrameMark jobFrame; hitchrep::Frame(); hitch::Scope hsFrame(hitch::kDllOther);   // hitch: the frame's line, then this function's own time
-    scenejobs::FeedArm(); loadhold::Frame(); gameload::Frame(); extcache::Frame(); FogTick(); ColourTick(); metal::Tick(); VramTick(); TexRangeTick(); fargrass::Tick(); fovopt::Tick(); WetHoldTick(); bumps::Tick(); doorstep::Tick(); stuck::Tick(); campath::Tick(); if (!GameNew()) classic::Frame();   // hitch
+    scenejobs::FeedArm(); loadhold::Frame(); gameload::Frame(); engine::Frame(); extcache::Frame(); FogTick(); ColourTick(); metal::Tick(); VramTick(); TexRangeTick(); fargrass::Tick(); fovopt::Tick(); WetHoldTick(); bumps::Tick(); doorstep::Tick(); stuck::Tick(); campath::Tick(); if (!GameNew()) classic::Frame();   // hitch
     { static bool profAsked = false; if (!profAsked && OnMainThread()) { profAsked = true; if (EnvIs("F4RHI_PROFILE", "1")) prof::Start(); } }
     { static bool stacksAsked = false; if (!stacksAsked) { stacksAsked = true; char t[16]; if (GetEnvironmentVariableA("F4RHI_STACKS", t, sizeof t) && atoi(t) > 0) prof::StartStacks(atoi(t)); } }
     static int on = 0; static bool wasDown = false, said = false, envRead = false;
@@ -4601,10 +4602,20 @@ __declspec(dllexport) void __stdcall F4RHI_Frame(void* rendererData, void* rende
             static double profUntil = 0; if (profUntil && now >= profUntil) { profUntil = 0; prof::ask = 2; }
             static double thingsFrom = 0, thingsCap = 0, thingsSince = 0, thingsWorst = 0; static int thingsFrames = 0, thingsLong = 0; if (thingsCap) { int things = 0; ++thingsFrames; if (dtReal > thingsWorst) thingsWorst = dtReal; if (dtReal > 30) ++thingsLong; if (!roomthings::Ready(&things)) thingsSince = 0; else if (!thingsSince) thingsSince = real; const bool ok = thingsSince && real - thingsSince > 1200; if (ok || real > thingsCap) { Log("console: things: %s %.1f s after the word (%d things); frames meanwhile and 1.2 s after: %d, the longest %.1f ms, %d over 30 ms", ok ? "ready" : "NOT READY, gave up", ((ok ? thingsSince : real) - thingsFrom) / 1000, things, thingsFrames, thingsWorst, thingsLong); thingsCap = 0; } }
             while (state == 4 && (now >= holdUntil || byobjects::LogStopped()) && !settling && !waitLoad && !thingsCap && (!meas.on || meas.goesOn) && (!BurstOn() || g_burst.name[0] == '~') && !g_shotName[0] && !campath::Holding() && !byobjects::LogHolds()) {   // (a shot waits a few frames for its jitter step: the list waits with it)
-                if (!next || !*next) { state = 3; Log("console: list finished"); break; }
+                if (!next || !*next) {
+                    // F4RHI_CONSOLE_LIVE=FILE (tests): the game stays open; whenever that file turns up its text is the next list, and it is taken away. "console: live: ready" in the log: the last one is done
+                    static char live[MAX_PATH]; static const bool isLive = [] { const DWORD k = GetEnvironmentVariableA("F4RHI_CONSOLE_LIVE", live, sizeof live); return k > 0 && k < sizeof live; }();
+                    if (isLive) {
+                        static bool said = false; static double lookAt = 0; if (!said) { said = true; Log("console: live: ready"); }
+                        if (real < lookAt) break; lookAt = real + 30; FILE* f = nullptr; if (fopen_s(&f, live, "rb") || !f) break;
+                        const size_t k = fread(text, 1, sizeof text - 1, f); fclose(f); DeleteFileA(live); text[k] = 0; for (char* e = text + k; e > text && (e[-1] == '\n' || e[-1] == '\r'); ) *--e = 0;
+                        next = text; said = false; if (!*next) break; Log("console: live: %zu characters", strlen(text));
+                    } else { state = 3; Log("console: list finished"); break; }
+                }
                 char* bar = strchr(next, '|'); if (bar) *bar = 0; char* c = next; next = bar ? bar + 1 : nullptr;
                 if (byobjects::LogStopped() && strncmp(c, "classic cutlog", 14)) { holdUntil = 0; continue; }   // (tests: a walk that has ended early: classic/cutlog.inl)
                 if (!strncmp(c, "wait ", 5)) holdUntil = now + atof(c + 5) * 1000;
+                else if (!strcmp(c, "livequit")) { Log("console: live: quit asked"); state = 3; break; }
                 else if (!strcmp(c, "settle") || !strncmp(c, "settle ", 7)) { const double settleCap = c[6] && atof(c + 7) > 0 ? atof(c + 7) : 30; if (g.mode == 3) { settling = true; winN = good = 0; winSum = winPrev = 0; settleEnd = now + settleCap * 1000;   /* "settle N": gives up after N seconds instead of 30 */ settleFrom = real; awayMs = 0; trailAt = 0; settleMs.clear(); settleTrail[0] = 0; } else holdUntil = now + 5000; }
                 else if (!strncmp(c, "walk ", 5)) { if (!campath::WalkTo(c + 5)) Log("console: walk %s: no recorded walk is played (F4RHI_PATH=play)", c + 5); }   // camera/path.inl: the played walk stands still at that second ("walk go": on)
                 else if (!strncmp(c, "options ", 8)) { if (!optwin::Console(c + 8)) Log("console: %s: not done", c); }   // options/options_window.inl (tests)
@@ -4763,12 +4774,7 @@ __declspec(dllexport) void __stdcall F4RHI_Frame(void* rendererData, void* rende
         // F4RHI_SAO=0: the game's own screen-space ambient obscurance (DrawWorld::ImagespaceSAO 0x142851540) is held off
         // through its setting, bSAOEnable:Display (the value of the setting object at 0x1438c9b20), for this run only.
         // Nothing is written to the user's files. For comparing the picture and the GPU time with and without it.
-        {   static const bool saoOff = EnvIs("F4RHI_SAO", "0");
-            if (saoOff && Bridged()) {
-                unsigned char* sao = reinterpret_cast<unsigned char*>(GetModuleHandleA(nullptr)) + RVA(0x38c9b28); static bool said = false;
-                if (!BadRead(sao, 1) && *sao) { if (!said) { said = true; Log("ambient obscurance: the game's own (bSAOEnable:Display) was %d; held at 0 (F4RHI_SAO=0)", *sao); } *sao = 0; }
-            }
-        }
+        // (hitch/engine.inl)
     }
     g_viewOn = on; scene.on = (on >= 4 || g_sunShadows || g_localShadows || g_ambientOcclusion || (RtNextFlags() & (2 | 8 | 16))) && !(scene.tried && !scene.ok);   // (not once the scene's pipeline has failed for good, e.g. a card without DXR 1.1: nothing would ever take the meshes F4RHI_Geometry queues)   // F4RHI_GI alone needs the scene too (found in the first in-game run: without this the pass never ran)
     { static bool read = false; if (!read) { read = true; char t[32]; if (GetEnvironmentVariableA("F4RHI_MODES", t, sizeof t)) { scene.modeMask = (UINT)strtoul(t, nullptr, 0); Log("shadow-view render modes let in: mask 0x%x", scene.modeMask); } } }
@@ -8046,7 +8052,7 @@ static void ReflexPresentEnd(bool marked)
 {
     if (marked) LatencyMark(f4reflex::PresentEnd);
     if ((!rx.on && !fg.most && !lowLat.Paced()) || !OnMainThread()) return;
-    const unsigned long long calls = rx.gameCalls.load(); const bool untold = calls == rx.callsAtPresent; rx.callsAtPresent = calls;   // no F4RHI_ReflexMark(0) since the last Present: this game does not call in
+    const unsigned long long calls = rx.gameCalls.load(); const bool untold = calls == rx.callsAtPresent; if (!untold) engine::InputShown(); rx.callsAtPresent = calls;   // no F4RHI_ReflexMark(0) since the last Present: this game does not call in
     if (rx.on && !g_cutTimed && ++rx.presents % 600 == 100) {   // (a `measure&` has these figures for itself)
         f4reflex::Poll(); f4reflex::Latency l; f4reflex::Status st; const bool have = f4reflex::GetLatency(&l, true); f4reflex::GetStatus(&st); const double slept = f4reflex::SleepMs(true);
         if (have) Log("reflex: latency over %u frames, ms: PC %.1f (largest %.1f; from the input sample %.1f) = game %.1f + render %.1f; simulation %.1f, drawing %.1f, present call %.1f, driver %.1f, system queue %.1f, card %.1f (active %.1f), frame %.2f; sleep point %.2f a frame",
@@ -8108,9 +8114,8 @@ extern "C" __declspec(dllexport) void __cdecl F4RHI_ReflexMark(int point)
     if (point == 0) optwin::FrameStart();   // our options window: whether time runs this frame
     if (point == 2 && !GameNew()) floattext::Sample();   // the classic mode: where the speakers' heads are, simulation done and drawing not begun
     if (!rx.on && !fg.most && !lowLat.Paced()) return;
-    if (point == 0) { rx.gameCalls.fetch_add(1, std::memory_order_relaxed); ReflexFrameStart(); }
+    if (point == 0) { rx.gameCalls.fetch_add(1, std::memory_order_relaxed); engine::InputBefore(); ReflexFrameStart(); engine::InputAfter(); if (rx.on || f4xell::On()) LatencyMark(f4reflex::InputSample); }
     else if (!rx.on && !f4xell::On()) return;
-    else if (point == 1) LatencyMark(f4reflex::InputSample);
     else if (point == 2) { LatencyMark(f4reflex::SimulationEnd); LatencyMark(f4reflex::RenderSubmitStart); rx.drawingMarked = true; }
 }
 // Called by the game from Main::DrawWorld_And_UI (0x140d3cbe0) just before the menus are drawn (UI::ScreenSpace_RenderMenus):

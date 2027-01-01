@@ -148,3 +148,10 @@ wrap  SetWorldSpace       0x1400f7a90 extcache
 # closing the game
 wrap  KillSubtitles       0x1412b3220 quit
 mid   NoneLeftToAsk       0x1403b519c quit
+
+# the game's own machinery (hitch/engine.inl)
+wrap  CellStep            0x1401d38e0 cells
+wrap  PollDevices         0x141b2be30 inputage
+wrap  SavePack            0x140cff640 save
+wrap  SaveWrite           0x140cda410 save
+wrap  SaveTasks           0x140cf14c0 save
