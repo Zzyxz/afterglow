@@ -11,10 +11,20 @@
 - **Neural rendering (DLSS 5) on NVIDIA cards (experimental, not tested by us).** With DLSS on, NVIDIA's own software runs its own network, on the cards NVIDIA allows. F10 says so if it does not run on yours. You add NVIDIA's file yourself, as on AMD cards. If you have such a card, please tell us how it goes.
 - **Highlights** (F10, *Reflections*): switch to the game's own highlights. All metal then looks exactly as the game and your mods draw it.
 
+### Tested with
+
+- **A StoryWealth** (Nexus collection, 965 files, 735 plugins, 77 other script extender plugins, game 1.10.163): plays at its 60 FPS, doors, saves, Pip-Boy, a tour through the city and its rooms.
+- Addictol, High FPS Physics Fix, Buffout 4, X-Cell, Draw Calls Reducer, Community Shaders with Vanilla PBR.
+- Everything on one PC with an AMD card under Linux. Collections under Linux need Microsoft's Visual C++ runtime in the game's Proton folder, or some of their mods end the game.
+
 ### Fixed
 
 - **Metal from mods looked wrong**, above all on 1.11.240 since 0.8.3, such as dpillari's power armors and weapons and PrincessAries' Mechanist armor.
   - Reflections had lost the strength their authors gave them and looked dull, even with *Metal surfaces* off. They are back.
   - With *Metal surfaces* on, patinated armor turned nearly white. Armor, weapons, robots and everything from mods now shine as much as their own textures say, and keep their colour.
   - Under path tracing such metal was brightened twice, which could turn weapons white.
+- **Rooms lit by lighting mods** such as *Enhanced Lights and FX* (found with the collection *A StoryWealth*):
+  - A bright lamp far above the roof, which such mods use as a sun, filled the whole room with white fog.
+  - The helper lights these mods build their rooms from were dimmed and shadowed, so the dark side went nearly black. Lights placed by mods now shine as their authors made them; *Fill-light level* still moves them.
+  - Thin white lines stood on edges that mirror a lamp behind a wall. This could happen in the plain game too.
 - *Full size after upscaling* stood on the Reflections page; it is on Neural Rendering.
