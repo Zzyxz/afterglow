@@ -1484,10 +1484,14 @@ struct Scene {
     ComPtr<ID3D12RootSignature> root; ComPtr<ID3D12PipelineState> pso;
     // Texture cut-outs (shaders\cutout.hlsli). tiles and tileRequests are guarded by lock, the rest is the frame thread's.
     std::unordered_map<const void*, UINT> tiles;                              // texture (its name entry) -> atlas tile
-    struct TileRequest { UINT tile; ID3D11ShaderResourceView* srv; };         // srv: a reference is held until the tile is drawn
+    struct TileRequest { UINT tile; ID3D11ShaderResourceView* srv; UINT ref; };   // srv: a reference is held until the tile is drawn. ref: the alpha test's threshold (cut-out tiles)
     std::vector<TileRequest> tileRequests;
     unsigned char tileReady[kAtlasTiles] = {};
-    ComPtr<ID3D11Texture2D> atlas11; ComPtr<ID3D12Resource> atlas12, uvPool, infoBuffer; ComPtr<ID3D11RenderTargetView> atlasRtv; ComPtr<ID3D11PixelShader> atlasPs; ComPtr<ID3D11SamplerState> atlasSampler;
+    // What a tile or a colour was drawn from, and when to look again: the game loads its big textures late, and what stood in a texture's place when a place had just loaded (a small stand-in, or nothing yet) stayed in the tile for good
+    // (Vault Boy 101, 2026-12-31: vines and trees with 4096 textures cast no shadow at all). Drawn anew 2 and 10 seconds after the first time, and whenever the game has put another view in the texture's place.
+    struct TexSeen { const void* view = nullptr; UINT64 next = 0; unsigned char drawn = 0; };
+    std::vector<TexSeen> tileSeen, colorSeen; std::unordered_map<const void*, UINT64> colorNone; std::atomic<long> tilesAgain{ 0 }, tilesSwapped{ 0 }, colorsSwapped{ 0 };
+    ComPtr<ID3D11Texture2D> atlas11; ComPtr<ID3D12Resource> atlas12, uvPool, infoBuffer; ComPtr<ID3D11RenderTargetView> atlasRtv; ComPtr<ID3D11PixelShader> atlasPs; ComPtr<ID3D11VertexShader> atlasVs; ComPtr<ID3D11Buffer> atlasCb; ComPtr<ID3D11SamplerState> atlasSampler;
     UINT* infoAt = nullptr; std::vector<std::pair<UINT, UINT>> uvFree;        // uvFree: unused stretches of the pool (start, count), in uints
     // The rhi\rt passes' own scene data, beside the above so that the older shaders read what they always read (frame thread only):
     ComPtr<ID3D12Resource> attrPool, instBuffer; rtp::Instance* instAt = nullptr; std::vector<std::pair<UINT, UINT>> attrFree; long glassInstances = 0, thinInstances = 0, thinTris = 0, thinTrisOf = 0; std::atomic<long> glassSeen;
@@ -1666,6 +1670,17 @@ static ID3D11ShaderResourceView* SrvAt(const char* at, const char* lo, const cha
         return SUCCEEDED(p->QueryInterface(__uuidof(ID3D11ShaderResourceView), (void**)&v)) ? v : nullptr;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
 }
+static std::atomic<int> g_srvOff{ -1 };   // where FindSrv last found it
+static const void* PeekView(const void* gtex) { const int off = g_srvOff.load(std::memory_order_relaxed); if (!gtex || off < 0) return nullptr; __try { return *(const void* const*)((const char*)gtex + off); } __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; } }   // (to compare only)
+// true when the thing drawn from a texture is to be drawn anew (see TexSeen); `now` is the view in its place at present.
+static bool SeenStale(Scene::TexSeen& s, const void* view)
+{
+    const UINT64 now = scene.frameNow; if (now < s.next) return false;
+    static const bool on = !EnvIs("F4RHI_TILEAGAIN", "0"); const bool swapped = view && view != s.view, later = s.drawn < 3; s.next = now + (s.drawn < 2 ? 120 : s.drawn < 3 ? 480 : 32 + ((size_t)&s >> 5 & 15));   // (not all in the same frame)
+    if (!on || (!swapped && !later)) return false;
+    if (s.drawn < 255) ++s.drawn; return true;
+}
+static bool TileDue(UINT tile) { return tile < scene.tileSeen.size() && scene.frameNow >= scene.tileSeen[tile].next; }   // scene.lock held, shared is enough: the next look at its texture is due, which TileFor takes with the lock to itself
 static ID3D11ShaderResourceView* FindSrv(void* gtex)
 {
     static const char* lo = nullptr; static const char* hi = nullptr;
@@ -1673,12 +1688,12 @@ static ID3D11ShaderResourceView* FindSrv(void* gtex)
                const char* m = own ? (const char*)own : (const char*)GetModuleHandleA("d3d11.dll"); if (!m) return nullptr;
                lo = m; hi = m + ((const IMAGE_NT_HEADERS*)(m + ((const IMAGE_DOS_HEADER*)m)->e_lfanew))->OptionalHeader.SizeOfImage; }
     for (int off = 0; off <= 0x28; off += 8)
-        if (ID3D11ShaderResourceView* v = SrvAt((const char*)gtex + off, lo, hi)) { static std::atomic<int> said{ 0 }; if (said++ < 3) Log("cut-outs: the game's texture view is at +0x%x of its texture object", off); return v; }
+        if (ID3D11ShaderResourceView* v = SrvAt((const char*)gtex + off, lo, hi)) { g_srvOff = off; static std::atomic<int> said{ 0 }; if (said++ < 3) Log("cut-outs: the game's texture view is at +0x%x of its texture object", off); return v; }
     static std::atomic<int> said{ 0 }; if (said++ < 3) Log("cut-outs: no Direct3D view found in texture object %p", gtex);
     return nullptr;
 }
 // scene.lock held. 1 + the atlas tile for a texture, asked to be drawn at first sight; 0 when there is none to be had.
-static UINT TileFor(const void* key, ID3D11ShaderResourceView* direct, void* gtex);
+static UINT TileFor(const void* key, ID3D11ShaderResourceView* direct, void* gtex, UINT ref);
 static bool CopyUv(const unsigned char* vdata, const unsigned short* idata, UINT vertices, UINT count, UINT stride, UINT uvOffset, UINT* out)
 {
     __try { for (UINT i = 0; i < count; ++i) { unsigned short v = idata[i]; if (v >= vertices) return false; memcpy(out + i, vdata + (size_t)v * stride + uvOffset, 4); } return true; }
@@ -1755,13 +1770,20 @@ static void SceneApplyTouches(std::vector<const void*>* which = nullptr)   // wh
     CullKeepApply(now);
 }
 
-static UINT TileFor(const void* key, ID3D11ShaderResourceView* direct, void* gtex)
+static UINT TileFor(const void* key, ID3D11ShaderResourceView* direct, void* gtex, UINT ref)
 {
-    auto it = scene.tiles.find(key); if (it != scene.tiles.end()) return it->second + 1;
+    auto it = scene.tiles.find(key);
+    if (it != scene.tiles.end()) {
+        Scene::TexSeen& s = scene.tileSeen[it->second];
+        if (scene.frameNow >= s.next) { const void* was = s.view; if (SeenStale(s, direct ? direct : PeekView(gtex))) {
+            ID3D11ShaderResourceView* srv = direct; if (srv) srv->AddRef(); else srv = FindSrv(gtex);
+            if (srv) { ++scene.tilesAgain; if (srv != was) ++scene.tilesSwapped; s.view = srv; scene.tileRequests.push_back({ it->second, srv, ref ? ref : 128 }); } } }
+        return it->second + 1;
+    }
     if (scene.tiles.size() >= kAtlasTiles) return 0;
     ID3D11ShaderResourceView* srv = direct; if (srv) srv->AddRef(); else srv = FindSrv(gtex);
     if (!srv) { ++scene.cutoutNoTexture; return 0; }
-    UINT tile = (UINT)scene.tiles.size(); scene.tiles[key] = tile; scene.tileRequests.push_back({ tile, srv }); return tile + 1;
+    UINT tile = (UINT)scene.tiles.size(); scene.tiles[key] = tile; Scene::TexSeen s; s.view = srv; s.next = scene.frameNow + 120; s.drawn = 1; scene.tileSeen.resize(tile + 1); scene.tileSeen[tile] = s; scene.tileRequests.push_back({ tile, srv, ref ? ref : 128 }); return tile + 1;
 }
 
 // ---- what a surface looks like to the indirect light (F4RHI_GI) ------------------------------------------------------
@@ -1793,15 +1815,21 @@ enum { kTableSize = 256, kTableEntries = kTableSize * kTableSize };
 static UINT ColorFor(const void* key, void* gtex)
 {
     if (!key || !gtex || !scene.tableOn.load(std::memory_order_relaxed)) return 0;
-    AcquireSRWLockShared(&scene.colorLock); auto it = scene.colors.find(key); const UINT have = it != scene.colors.end() ? it->second + 1 : 0; ReleaseSRWLockShared(&scene.colorLock);
-    if (have) return have == ~0u ? 0 : have;
+    AcquireSRWLockShared(&scene.colorLock); auto it = scene.colors.find(key); const UINT have = it != scene.colors.end() ? it->second + 1 : 0;
+    bool again = have && have != ~0u && scene.frameNow >= scene.colorSeen[have - 1].next; if (have == ~0u) { auto n = scene.colorNone.find(key); again = n == scene.colorNone.end() || scene.frameNow >= n->second; } ReleaseSRWLockShared(&scene.colorLock);
+    if (have && !again) return have == ~0u ? 0 : have;
+    if (have && have != ~0u) {   // (as with the tiles)
+        const void* view = PeekView(gtex); AcquireSRWLockExclusive(&scene.colorLock); Scene::TexSeen& s = scene.colorSeen[have - 1]; const void* was = s.view; const bool stale = scene.frameNow >= s.next && SeenStale(s, view); ReleaseSRWLockExclusive(&scene.colorLock);
+        if (stale) if (ID3D11ShaderResourceView* srv = FindSrv(gtex)) { AcquireSRWLockExclusive(&scene.colorLock); if (srv != was) ++scene.colorsSwapped; scene.colorSeen[have - 1].view = srv; scene.colorRequests.push_back({ have - 1, srv, 0 }); ReleaseSRWLockExclusive(&scene.colorLock); }
+        return have;
+    }
     ID3D11ShaderResourceView* srv = FindSrv(gtex);   // (outside the lock: it asks the view for its interface)
     AcquireSRWLockExclusive(&scene.colorLock);
-    UINT got = 0; it = scene.colors.find(key);
-    if (it != scene.colors.end()) { got = it->second + 1; if (got == ~0u) got = 0; if (srv) srv->Release(); }
-    else if (!srv) { scene.colors[key] = ~0u - 1; ++scene.colorNoTexture; }   // remembered as having none: not asked again every frame
-    else if (scene.colors.size() >= kTableEntries) srv->Release();
-    else { const UINT entry = (UINT)scene.colors.size(); scene.colors[key] = entry; scene.colorRequests.push_back({ entry, srv }); got = entry + 1; }
+    UINT got = 0; it = scene.colors.find(key); if (it != scene.colors.end() && it->second == ~0u - 1 && srv) { scene.colors.erase(it); scene.colorNone.erase(key); it = scene.colors.end(); }   // (it had none before, and has one now)
+    if (it != scene.colors.end()) { got = it->second + 1; if (got == ~0u) { got = 0; scene.colorNone[key] = scene.frameNow + 120; } if (srv) srv->Release(); }
+    else if (!srv) { scene.colors[key] = ~0u - 1; scene.colorNone[key] = scene.frameNow + 120; ++scene.colorNoTexture; }   // remembered as having none: asked again only after a while
+    else if (scene.colorSeen.size() >= kTableEntries) srv->Release();
+    else { const UINT entry = (UINT)scene.colorSeen.size(); scene.colors[key] = entry; { Scene::TexSeen s; s.view = srv; s.next = scene.frameNow + 120; s.drawn = 1; scene.colorSeen.push_back(s); } scene.colorRequests.push_back({ entry, srv, 0 }); got = entry + 1; }
     ReleaseSRWLockExclusive(&scene.colorLock);
     return got;
 }
@@ -1820,9 +1848,12 @@ static bool ReadName(const char* geo, char* out, size_t room)
 static void Skip(int reason, const void* geometry, const GeomRead& r)
 {
     ++scene.skipped[reason];
-    static const bool on = EnvIs("F4RHI_SKIPLOG", "1"); if (!on || scene.frame < 600) return;
+    // F4RHI_SKIPLOG=N (console: "env F4RHI_SKIPLOG=1500"): what is left out within N units of the camera, by name, once each; 1 stands for 400
+    static std::atomic<UINT64> readAt{ ~0ull }; static std::atomic<int> reach{ 0 };
+    if (readAt.load(std::memory_order_relaxed) != scene.frame / 64) { readAt = scene.frame / 64; char e[16]; const int v = GetEnvironmentVariableA("F4RHI_SKIPLOG", e, sizeof e) ? atoi(e) : 0; reach = v == 1 ? 400 : v; }
+    const float far1 = (float)reach.load(std::memory_order_relaxed); if (far1 <= 0 || scene.frame < 600) return;
     float d[3] = { r.xf[12] - g_cameraPos[0], r.xf[13] - g_cameraPos[1], r.xf[14] - g_cameraPos[2] };
-    if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > 400.f * 400.f) return;
+    if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > far1 * far1) return;
     static std::mutex m; static std::unordered_map<const void*, int> said; std::lock_guard<std::mutex> hold(m);
     if (said.size() >= 300 || said.count(geometry)) return; said[geometry] = 1;
     char name[96] = "?"; ReadName(static_cast<const char*>(geometry), name, sizeof name);
@@ -2398,7 +2429,7 @@ static void SceneGeometry(const void* accumulator, const void* geometry, const v
             else if (mergeInstanced != 0 && m->second.vtable == r.vtable && m->second.verts == r.vertices && scene.known.find(m->second.key) != scene.known.end()) {
                 CutRead cr = {}; const bool cut = scene.cutouts && m->second.triUv && r.alpha && (r.alphaFlags & 0x200) && ReadCutout(static_cast<const char*>(geometry), &cr);
                 done = true;
-                if (cut) { auto t = scene.tiles.find(cr.key); if (t == scene.tiles.end()) done = false; else { tile = t->second + 1; alphaRef = (cr.ref ? cr.ref : 128) / 255.0f; ++scene.cutoutSeen; } }
+                if (cut) { auto t = scene.tiles.find(cr.key); if (t == scene.tiles.end() || TileDue(t->second)) done = false; else { tile = t->second + 1; alphaRef = (cr.ref ? cr.ref : 128) / 255.0f; ++scene.cutoutSeen; } }
                 if (done && !cut && t_touch.mat && m->second.triUv && scene.known.find(m->second.key)->second == 1) { if (MatRemake()) done = false; else { scene.lock.unlock_shared(); return; } }   // (its turn comes)
                 if (done) mk = m->second.key;
             }
@@ -2413,7 +2444,7 @@ static void SceneGeometry(const void* accumulator, const void* geometry, const v
         if (m != g_merged.end() && (mergeInstanced == 0 || m->second.vtable != r.vtable || m->second.verts != r.vertices)) { g_merged.erase(m); m = g_merged.end(); ++g_mergedStale; }   // another object now lives at that address
         if (m == g_merged.end()) { if (mergeInstanced > 0) { ++scene.skipped[SKIP_MERGE_INSTANCED]; return; } hold.unlock(); goto plain; }
         CutRead cr = {}; bool cut = scene.cutouts && m->second.triUv && r.alpha && (r.alphaFlags & 0x200) && ReadCutout(static_cast<const char*>(geometry), &cr);
-        if (cut) { ++scene.cutoutSeen; t_touch.alphaRef = (cr.ref ? cr.ref : 128) / 255.0f; t_touch.tile = TileFor(cr.key, nullptr, cr.gtex); }
+        if (cut) { ++scene.cutoutSeen; t_touch.alphaRef = (cr.ref ? cr.ref : 128) / 255.0f; t_touch.tile = TileFor(cr.key, nullptr, cr.gtex, cr.ref); }
         const bool mat = !cut && t_touch.mat && m->second.triUv; const auto have = scene.known.find(m->second.key);
         if (have == scene.known.end() || (mat && have->second == 1)) {   // first sight, or its structure was dropped after long disuse; or it is there without coordinates
             scene.known[m->second.key] = cut ? 3 : mat ? 2 : 1;
@@ -2454,14 +2485,14 @@ plain:
     {   // the usual case, with the lock only shared: a mesh seen before (and its tile, if it is a cut-out, already asked for)
         bool have = false; int state = 0; UINT tile = 0;
         scene.lock.lock_shared();
-        { auto it = scene.known.find(key); if (it != scene.known.end()) { state = it->second; have = true; if (cut) { auto t = scene.tiles.find(cr.key); if (t != scene.tiles.end()) tile = t->second + 1; else have = false; } } }
+        { auto it = scene.known.find(key); if (it != scene.known.end()) { state = it->second; have = true; if (cut) { auto t = scene.tiles.find(cr.key); if (t != scene.tiles.end() && !TileDue(t->second)) tile = t->second + 1; else have = false; } } }
         scene.lock.unlock_shared();
         if (have && mat && state == 1) { if (!MatRemake()) return; have = false; }   // (its turn comes)
         if (have) { t_touch.tile = tile; if (state > 0) SceneTouch(geometry, key, r.xf, hints); return; }
     }
     {
         std::lock_guard<SceneLock> hold(scene.lock);
-        if (cut) t_touch.tile = TileFor(cr.key, nullptr, cr.gtex);
+        if (cut) t_touch.tile = TileFor(cr.key, nullptr, cr.gtex, cr.ref);
         auto it = scene.known.find(key);
         if (it != scene.known.end()) {
             if (it->second > 0) SceneTouch(geometry, key, r.xf, hints);
@@ -2853,10 +2884,26 @@ static bool RayViewReady()
         s.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE; s.MiscFlags = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
         step = 10; if (FAILED(hr = ShareAs(s, scene.atlas11, scene.atlas12))) break;
         step = 11; if (FAILED(hr = g.device11->CreateRenderTargetView(scene.atlas11.Get(), nullptr, &scene.atlasRtv))) break;
-        static const char kTile[] = "Texture2D<float4> t : register(t0); SamplerState s : register(s0);\nfloat4 ps(float4 pos : SV_Position) : SV_Target { return t.Sample(s, frac(pos.xy / 128.0)); }\n";   // tiles lie on a 128-pixel grid
-        ComPtr<ID3DBlob> tilePs;
+        // A tile is 128 x 128 whatever the texture's size. Twigs a few texels wide in a 4096 texture are thinner than a tile's texel: averaged, they fall under the test's threshold, and a tree of a
+        // texture mod let all of the sun through (Vault Boy 101, Pine Forest Redone). The vertex shader measures what share of the texture itself passes the test (4096 points of its first mip) and
+        // finds the factor that lets the same share of the tile pass; leaves that are wide enough keep factor 1. F4RHI_CUTCOVER=0: as it was.
+        static const char kTile[] = "Texture2D<float4> t : register(t0); SamplerState s : register(s0); cbuffer C : register(b0) { float ref; float3 pad; };\n"
+            "struct V { float4 pos : SV_Position; nointerpolation float gain : GAIN; };\n"
+            "float2 Point(uint k) { return frac(0.5 + k * float2(0.7548776662, 0.5698402910)); }\n"
+            "float Share(float gain, float lod) { float n = 0; [loop] for (uint k = 0; k < 4096; ++k) n += t.SampleLevel(s, Point(k), lod).a * gain >= ref; return n / 4096; }\n"
+            "V vs(uint id : SV_VertexID) {\n"
+            "    V o; float2 p = float2((id << 1) & 2, id & 2); o.pos = float4(p * float2(2, -2) + float2(-1, 1), 0, 1); o.gain = 1; if (id != 0 || ref <= 0) return o;\n"
+            "    uint w, h, m; t.GetDimensions(0, w, h, m); float lod = log2(max(w, h) / 128.0); if (lod <= 0) return o;\n"
+            "    float want = 0; [loop] for (uint k = 0; k < 4096; ++k) want += t.Load(int3(Point(k) * float2(w, h), 0)).a >= ref; want /= 4096;\n"
+            "    if (want <= 0 || Share(1, lod) >= want * 0.95) return o;\n"
+            "    float lo = 1, hi = 8; [loop] for (uint i = 0; i < 7; ++i) { float mid = sqrt(lo * hi); if (Share(mid, lod) < want) lo = mid; else hi = mid; } o.gain = hi; return o; }\n"
+            "float4 ps(V v) : SV_Target { float4 c = t.Sample(s, frac(v.pos.xy / 128.0)); c.a = saturate(c.a * v.gain); return c; }\n";   // tiles lie on a 128-pixel grid
+        ComPtr<ID3DBlob> tilePs, tileVs;
         step = 12; if (FAILED(hr = D3DCompile(kTile, sizeof kTile - 1, "tile", nullptr, nullptr, "ps", "ps_5_0", 0, 0, &tilePs, &err))) break;
         step = 13; if (FAILED(hr = g.device11->CreatePixelShader(tilePs->GetBufferPointer(), tilePs->GetBufferSize(), nullptr, &scene.atlasPs))) break;
+        if (FAILED(hr = D3DCompile(kTile, sizeof kTile - 1, "tile", nullptr, nullptr, "vs", "vs_5_0", 0, 0, &tileVs, &err))) break;
+        if (FAILED(hr = g.device11->CreateVertexShader(tileVs->GetBufferPointer(), tileVs->GetBufferSize(), nullptr, &scene.atlasVs))) break;
+        { D3D11_BUFFER_DESC bd = {}; bd.ByteWidth = 16; bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER; if (FAILED(hr = g.device11->CreateBuffer(&bd, nullptr, &scene.atlasCb))) break; }
         D3D11_SAMPLER_DESC sd = {}; sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR; sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_WRAP; sd.MaxLOD = D3D11_FLOAT32_MAX; sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
         step = 14; if (FAILED(hr = g.device11->CreateSamplerState(&sd, &scene.atlasSampler))) break;
         step = 15; if (FAILED(hr = Buffer12((UINT64)kUvPoolUints * 4, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COMMON, scene.uvPool))) break;
@@ -2930,11 +2977,12 @@ static void AtlasService()
         if (!any) {
             any = true; ID3D11RenderTargetView* rt = scene.atlasRtv.Get(); ID3D11SamplerState* sm = scene.atlasSampler.Get();
             c->OMSetRenderTargets(1, &rt, nullptr); c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            c->VSSetShader(dv.vs11.Get(), nullptr, 0); c->PSSetShader(scene.atlasPs.Get(), nullptr, 0); c->PSSetSamplers(0, 1, &sm);
+            c->VSSetShader(scene.atlasVs.Get(), nullptr, 0); c->PSSetShader(scene.atlasPs.Get(), nullptr, 0); c->PSSetSamplers(0, 1, &sm); c->VSSetSamplers(0, 1, &sm); ID3D11Buffer* cb = scene.atlasCb.Get(); c->VSSetConstantBuffers(0, 1, &cb);
         }
         const UINT across = kAtlasSize / kTileSize;
         D3D11_VIEWPORT v = { (float)(q.tile % across * kTileSize), (float)(q.tile / across * kTileSize), (float)kTileSize, (float)kTileSize, 0, 1 };
-        c->RSSetViewports(1, &v); c->PSSetShaderResources(0, 1, &q.srv); c->Draw(3, 0);
+        c->RSSetViewports(1, &v); static const bool cover = !EnvIs("F4RHI_CUTCOVER", "0"); const float ref[4] = { cover ? q.ref / 255.0f : 0.0f }; c->UpdateSubresource(scene.atlasCb.Get(), 0, nullptr, ref, 0, 0);
+        c->VSSetShaderResources(0, 1, &q.srv); c->PSSetShaderResources(0, 1, &q.srv); c->Draw(3, 0);
         scene.tileReady[q.tile] = 1; ++scene.tilesDrawn;
     }
     if (any) { ComPtr<ID3D11CommandList> cl; if (SUCCEEDED(c->FinishCommandList(FALSE, &cl))) g.context11->ExecuteCommandList(cl.Get(), TRUE); }
@@ -3237,6 +3285,7 @@ static void SceneCheck(UINT n)
 // the picture (shares of its width and height) meets in the ray tracing scene's static meshes, nearest first, worked out on
 // the CPU from the game's own data: names the mesh behind a wrong shadow.
 struct PickHit { float t; const void* geometry; bool merged; UINT tri; float u, v; UINT uv[3], col[3]; };
+static float g_pickFar = 600;
 static void PickTris(const void* geo, bool merged, const unsigned char* v, UINT stride, bool full, UINT verts, const unsigned short* idx, UINT tris, const float* xf, const float* o, const float* d, UINT uvOff, UINT colOff, const UINT* mergedUv, const UINT* mergedAlpha, std::vector<PickHit>* hits)
 {
     __try {
@@ -3247,7 +3296,7 @@ static void PickTris(const void* geo, bool merged, const unsigned char* v, UINT 
             float e1[3], e2[3], h[3], s[3], q[3]; for (int i = 0; i < 3; ++i) { e1[i] = p[1][i] - p[0][i]; e2[i] = p[2][i] - p[0][i]; s[i] = -p[0][i]; }
             h[0] = d[1] * e2[2] - d[2] * e2[1]; h[1] = d[2] * e2[0] - d[0] * e2[2]; h[2] = d[0] * e2[1] - d[1] * e2[0]; const float det = e1[0] * h[0] + e1[1] * h[1] + e1[2] * h[2]; if (fabsf(det) < 1e-9f) continue;
             const float u = (s[0] * h[0] + s[1] * h[1] + s[2] * h[2]) / det; if (u < 0 || u > 1) continue; q[0] = s[1] * e1[2] - s[2] * e1[1]; q[1] = s[2] * e1[0] - s[0] * e1[2]; q[2] = s[0] * e1[1] - s[1] * e1[0];
-            const float w = (d[0] * q[0] + d[1] * q[1] + d[2] * q[2]) / det; if (w < 0 || u + w > 1) continue; const float at = (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) / det; if (at < 1 || at > 600) continue;
+            const float w = (d[0] * q[0] + d[1] * q[1] + d[2] * q[2]) / det; if (w < 0 || u + w > 1) continue; const float at = (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) / det; if (at < 1 || at > g_pickFar) continue;
             PickHit x = { at, geo, merged, t, u, w }; for (int k = 0; k < 3; ++k) { x.uv[k] = mergedUv ? mergedUv[(size_t)t * 3 + k] : uvOff && !merged ? *(const UINT*)(v + (size_t)iv[k] * stride + uvOff) : 0; x.col[k] = mergedAlpha ? (mergedAlpha[t] >> (8 * k)) << 24 : colOff && !merged ? *(const UINT*)(v + (size_t)iv[k] * stride + colOff) : 0; }
             hits->push_back(x); }
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
@@ -3260,16 +3309,21 @@ static void Pick(const RayViewArgs& a)
         float x = 0, y = 0; if (sscanf_s(s, "%f,%f", &x, &y) != 2) continue; float e[2][3];
         for (int k = 0; k < 2; ++k) { const float c[4] = { x * 2 - 1, 1 - y * 2, k ? 0.5f : 0.0f, 1 }; float w[4]; for (int r = 0; r < 4; ++r) w[r] = a.clipToWorld[r * 4] * c[0] + a.clipToWorld[r * 4 + 1] * c[1] + a.clipToWorld[r * 4 + 2] * c[2] + a.clipToWorld[r * 4 + 3] * c[3]; for (int i = 0; i < 3; ++i) e[k][i] = w[i] / w[3] + (scene.usePosAdjust ? a.posAdjust[i] : 0); }
         float d[3] = { e[1][0] - e[0][0], e[1][1] - e[0][1], e[1][2] - e[0][2] }; const float l = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]); for (float& q : d) q /= l;
+        // "shot picksun...": from the surface under the point on toward the sun, 8000 units far: everything that should shade it
         std::vector<PickHit> hits; LifeRead life;
+        for (int leg = 0; leg < (strncmp(g_shotName, "picksun", 7) ? 1 : 2); ++leg) {
+        g_pickFar = leg ? 8000.f : strncmp(g_shotName, "picksun", 7) ? 600.f : 4000.f;
+        if (leg) { if (hits.empty()) break; float t = 1e9f; for (auto& h : hits) t = (std::min)(t, h.t); for (int n = 0; n < 3; ++n) { e[0][n] += d[n] * t + a.toSun[n] * 2; d[n] = a.toSun[n]; } hits.clear(); }
         for (auto& it : scene.instances) { const float* xf = it.second.xf; if (LifeDead(it.first)) continue;
             auto m = g_merged.find(it.first); GeomRead r = {};
             if (m != g_merged.end()) { PickTris(it.first, true, m->second.positions->data(), 12, true, (UINT)(m->second.positions->size() / 12), nullptr, (UINT)(m->second.positions->size() / 36), xf, e[0], d, 0, 0, m->second.triUv ? m->second.triUv->data() : nullptr, m->second.triAlpha ? m->second.triAlpha->data() : nullptr, &hits); continue; }
             const float dx = xf[12] - e[0][0], dy = xf[13] - e[0][1]; if (dx * dx + dy * dy > 6000.f * 6000.f || !ReadGeometry((const char*)it.first, &r) || r.skinned) continue;
             std::shared_ptr<Readback> keep; if (!EnsureCpuData(r, keep)) continue; const UINT st = (UINT)(r.desc & 0xf) * 4; if (st < 8) continue; if (r.type == 5 && r.lod0 && r.lod0 <= r.triangles) r.triangles = r.lod0;
             PickTris(it.first, false, r.vdata, st, (r.desc >> 54) & 1, r.vertices, (const unsigned short*)r.idata, r.triangles, xf, e[0], d, (r.desc >> 45) & 1 ? (UINT)((r.desc >> 8) & 0xf) * 4 : 0, ColorOffset(r.desc, st), nullptr, nullptr, &hits); }
+        }
         std::sort(hits.begin(), hits.end(), [](const PickHit& p, const PickHit& q) { return p.t < q.t; });
         Log("pick %s at %.3f,%.3f: from %.1f %.1f %.1f along %.3f %.3f %.3f: %zu hits", g_shotName, x, y, e[0][0], e[0][1], e[0][2], d[0], d[1], d[2], hits.size());
-        for (size_t i = 0; i < hits.size() && i < 14; ++i) { const PickHit& h = hits[i]; GeomRead r = {}; ReadGeometry((const char*)h.geometry, &r); char name[96] = "?"; ReadName((const char*)h.geometry, name, sizeof name); CutRead cr = {}; const bool rc = ReadCutout((const char*)h.geometry, &cr); const SceneInstance& si = scene.instances[h.geometry];
+        for (size_t i = 0; i < hits.size() && i < 24; ++i) { const PickHit& h = hits[i]; GeomRead r = {}; ReadGeometry((const char*)h.geometry, &r); char name[96] = "?"; ReadName((const char*)h.geometry, name, sizeof name); CutRead cr = {}; const bool rc = ReadCutout((const char*)h.geometry, &cr); const SceneInstance& si = scene.instances[h.geometry];
             auto bl = scene.blas.find(si.key); const float w0 = 1 - h.u - h.v; auto uvAt = [&](int c) { float s_ = 0; const float w[3] = { w0, h.u, h.v }; for (int k = 0; k < 3; ++k) s_ += w[k] * HalfToFloat((unsigned short)(h.uv[k] >> (16 * c))); return s_; };
             Log("pick   %.1f units: '%s' %p%s type %d, alpha %d flags 0x%x threshold %u (texture read %d), shader flags %016llx, desc %016llx, tile %u ready %d, coordinates %d, corner alpha words %u, uv %.3f %.3f, corner alphas %u %u %u -> %.0f, triangle %u of %u, caster %d", h.t, name, h.geometry, h.merged ? " (flattened)" : "", (int)r.type, (int)r.alpha, r.alphaFlags, cr.ref, (int)rc, r.flags, r.desc, si.tile, si.tile ? (int)scene.tileReady[si.tile - 1] : -1, bl == scene.blas.end() ? -1 : (int)(bl->second.uvBase != ~0u), bl == scene.blas.end() ? 0 : bl->second.attrPre, uvAt(0), uvAt(1), h.col[0] >> 24, h.col[1] >> 24, h.col[2] >> 24, w0 * (h.col[0] >> 24) + h.u * (h.col[1] >> 24) + h.v * (h.col[2] >> 24), h.tri, si.key.indices / 3, (int)si.caster); }
     }
@@ -3654,6 +3708,7 @@ static void RayViewBuild(const RayViewArgs& a)
         { UINT freeUints = 0; for (auto& f : scene.uvFree) freeUints += f.second; size_t tiles, waiting; { std::lock_guard<SceneLock> hold(scene.lock); tiles = scene.tiles.size(); waiting = scene.tileRequests.size(); }
           Log("ray view: cut-outs %s: %ld instances in the structure, %zu textures (%ld tiles drawn, %ld not 2D, %zu waiting), registrations %ld (no texture view %ld), meshes with vertex alpha in the test %ld (%ld of their %ld triangles can never show and are left out), coordinate pool %.1f of %.1f MB used (most %.1f, meshes left without %ld), attribute pool %.1f of %.1f MB (most %.1f, left without %ld)",
               scene.cutouts ? "on" : "off", scene.cutoutInstances, tiles, scene.tilesDrawn, scene.tilesFailed, waiting, scene.cutoutSeen.exchange(0), scene.cutoutNoTexture.exchange(0), g_alphaMeshes.load(), g_culledTris.load(), g_alphaTris.load(), (kUvPoolUints - freeUints) / 262144.0, kUvPoolUints / 262144.0, g_uvPeak / 262144.0, g_uvLost, g_attrNow / 262144.0, kAttrPoolUints / 262144.0, g_attrPeak / 262144.0, g_attrLost); }
+        Log("ray view: drawn anew because time had passed or the game had brought in another texture: %ld cut-out tiles, %ld of them from another texture; colours from another texture %ld", scene.tilesAgain.load(), scene.tilesSwapped.load(), scene.colorsSwapped.load());
         Log("ray view: meshes read back from the GPU so far %ld (failed %ld), kept %zu", g_readbackDone.load(), g_readbackFailed.load(), g_readback.size());
         Log("ray view: scene build %.2f ms a frame on the CPU (%ld frames), whole shadow pass %.2f ms (%ld); flattened shapes kept %zu", g_buildCount ? g_buildMs / g_buildCount : 0.0, g_buildCount,
             g_maskCount ? g_maskMs / g_maskCount : 0.0, g_maskCount, g_merged.size());
@@ -3972,7 +4027,7 @@ __declspec(dllexport) int __stdcall F4RHI_CutoutView(ID3D11Texture2D* depth, ID3
             for (unsigned short i : idx) m.triUv.push_back(uv[i]);
             scene.pending.push_back(std::move(m));
         }
-        t_touch.tile = TileFor(texture, texture, nullptr); t_touch.alphaRef = 0.5f;
+        t_touch.tile = TileFor(texture, texture, nullptr, 128); t_touch.alphaRef = 0.5f;
         SceneTouch(quad, key, identity, 1u << 25); t_touch.tile = 0;
     }
     RayViewArgs a = {}; a.shadows = 1; a.bias = 0.001f; memcpy(a.toSun, toSun, sizeof a.toSun);
