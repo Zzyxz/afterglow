@@ -18,6 +18,7 @@ static void __fastcall Load(void* data, void* stream, unsigned kind)
 static void Start()   // before the game reads its first material
 {
     char e[32]; if (!f4opt::Env("F4RHI_METAL", e, sizeof e) || atoi(e) != 1) return;
+    if (!f4opt::Env("F4RHI_GGX", e, sizeof e) || atoi(e) < 1) { Log("metal: left out: the highlights are the game's own (F4RHI_GGX=0), and its shaders would take the marks for light from behind"); return; }
     on = detour::Call("the material files' reader", RVA(0x1c9cb18), RVA(0x27bf030), (void*)Load, (void**)&loadWas); Log("metal (F4RHI_METAL=1): %s", on ? "materials are judged as the game reads them" : "NOT available: this executable is not the expected one");
 }
 static float Knob(const char* name, float usual, float most) { char e[32]; const float v = GetEnvironmentVariableA(name, e, sizeof e) ? (float)atof(e) : usual; return v < 0 ? 0 : v > most ? most : v; }

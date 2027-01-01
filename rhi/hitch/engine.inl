@@ -86,7 +86,7 @@ static void Frame()
 {
     static UINT64 at = 0; if (at && g_presentIndex - at < 30) return; at = g_presentIndex + 1;
     char e[f4opt::VALUE] = {}; const DWORD n = f4opt::Env("F4RHI_SAO", e, sizeof e); g_sao = !n ? 1 : e[0] == '0' ? 0 : e[0] == 'a' ? 2 : 1;
-    g_late = (int)Value("F4RHI_INPUT_LATE", 0, 0, 2); g_pack = Value("F4RHI_SAVEPACK", 0, 0, 1) > 0; g_cellMs = Value("F4RHI_CELLMS", 0, 0, 20); g_doors = (int)Value("F4RHI_DOORS", 0, 0, 2); Sao(); Audio(); SaveSaid();
+    g_late = (int)Value("F4RHI_INPUT_LATE", 0, 0, 2); g_pack = Value("F4RHI_SAVEPACK", 0, 0, 1) > 0; g_cellMs = Value("F4RHI_CELLMS", 0, 0, 20); g_doors = (int)Value("F4RHI_DOORS", 0, 0, 2); if (g_doors == 2 && GetModuleHandleA("HighFPSPhysicsFix.dll")) { static bool said = false; if (!said) { said = true; Log("door: High FPS Physics Fix times loading screens too: the loading picture stays (as F4RHI_DOORS=1)"); } g_doors = 1; } Sao(); Audio(); SaveSaid();
 }
 
 // --- saving: how long, and of what
