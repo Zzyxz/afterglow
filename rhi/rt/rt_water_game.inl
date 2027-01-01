@@ -85,7 +85,7 @@ static bool WaterRun12(const rtp::Frame& frame, bool reset)
         if (rfw.width) WaitForD3D12((std::max)(dv.lastSubmitted, g.fenceValue)); rfw.width = rfw.height = 0;
         if (!rfw.pass.Init(rt.device.Get(), dv.width, dv.height, 16)) { Log("better water: Init failed (%s); off", rfw.pass.Error()); rfw.failed = true; return false; }
         rfw.pass.mark = [](ID3D12GraphicsCommandList4* l, const char* name) { Crumb(l, name); g_gpuTime.Mark(l, !strcmp(name, "reflect water") ? "water trace" : "water shade"); };
-        rfw.pass.SetMaterialTexture(0, scene.atlas12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM); if (scene.table12) rfw.pass.SetMaterialTexture(1, scene.table12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM);
+        rfw.pass.SetMaterialTexture(0, scene.atlas12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM); if (scene.mask12) rfw.pass.SetMaterialTexture(5, scene.mask12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM); if (scene.table12) rfw.pass.SetMaterialTexture(1, scene.table12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM);
         rfw.width = dv.width; rfw.height = dv.height; reset = true;
         Log("better water: ready at %ux%u; mirror rays of %.0f units off water within %.0f units; %.0f MB of textures", dv.width, dv.height, s.waterReach, s.waterMaxDist, rfw.pass.TextureBytes() / 1048576.0);
     }

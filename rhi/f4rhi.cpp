@@ -1491,7 +1491,7 @@ struct Scene {
     // (Vault Boy 101, 2026-12-31: vines and trees with 4096 textures cast no shadow at all). Drawn anew 2 and 10 seconds after the first time, and whenever the game has put another view in the texture's place.
     struct TexSeen { const void* view = nullptr; UINT64 next = 0; unsigned char drawn = 0; };
     std::vector<TexSeen> tileSeen, colorSeen; std::unordered_map<const void*, UINT64> colorNone; std::atomic<long> tilesAgain{ 0 }, tilesSwapped{ 0 }, colorsSwapped{ 0 };
-    ComPtr<ID3D11Texture2D> atlas11; ComPtr<ID3D12Resource> atlas12, uvPool, infoBuffer; ComPtr<ID3D11RenderTargetView> atlasRtv; ComPtr<ID3D11PixelShader> atlasPs; ComPtr<ID3D11VertexShader> atlasVs; ComPtr<ID3D11Buffer> atlasCb; ComPtr<ID3D11SamplerState> atlasSampler;
+    ComPtr<ID3D11Texture2D> atlas11; ComPtr<ID3D12Resource> atlas12, uvPool, infoBuffer; ComPtr<ID3D11RenderTargetView> atlasRtv; ComPtr<ID3D11PixelShader> atlasPs; ComPtr<ID3D11VertexShader> atlasVs; ComPtr<ID3D11Texture2D> mask11; ComPtr<ID3D12Resource> mask12; ComPtr<ID3D11RenderTargetView> maskRtv; ComPtr<ID3D11PixelShader> maskPs; ComPtr<ID3D11Buffer> atlasCb; ComPtr<ID3D11SamplerState> atlasSampler;
     UINT* infoAt = nullptr; std::vector<std::pair<UINT, UINT>> uvFree;        // uvFree: unused stretches of the pool (start, count), in uints
     // The rhi\rt passes' own scene data, beside the above so that the older shaders read what they always read (frame thread only):
     ComPtr<ID3D12Resource> attrPool, instBuffer; rtp::Instance* instAt = nullptr; std::vector<std::pair<UINT, UINT>> attrFree; long glassInstances = 0, thinInstances = 0, thinTris = 0, thinTrisOf = 0; std::atomic<long> glassSeen;
@@ -1845,13 +1845,15 @@ static bool ReadName(const char* geo, char* out, size_t room)
             for (; i + 1 < room && s[i]; ++i) { if ((unsigned char)s[i] < 32 || (unsigned char)s[i] > 126) return false; out[i] = s[i]; } out[i] = 0; return i > 0; }
     __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
+static std::atomic<bool> g_pickLod{ false }; static std::mutex g_pickLodLock; static std::unordered_map<const void*, std::array<float, 16>> g_pickLodSeen;   // "picksun": the distant LOD's shapes, which the ray scene does not hold
 static void Skip(int reason, const void* geometry, const GeomRead& r)
 {
+    if (reason == SKIP_LOD && g_pickLod.load(std::memory_order_relaxed)) { std::lock_guard<std::mutex> hold(g_pickLodLock); std::array<float, 16> x; memcpy(x.data(), r.xf, 64); g_pickLodSeen[geometry] = x; }
     ++scene.skipped[reason];
     // F4RHI_SKIPLOG=N (console: "env F4RHI_SKIPLOG=1500"): what is left out within N units of the camera, by name, once each; 1 stands for 400
-    static std::atomic<UINT64> readAt{ ~0ull }; static std::atomic<int> reach{ 0 };
-    if (readAt.load(std::memory_order_relaxed) != scene.frame / 64) { readAt = scene.frame / 64; char e[16]; const int v = GetEnvironmentVariableA("F4RHI_SKIPLOG", e, sizeof e) ? atoi(e) : 0; reach = v == 1 ? 400 : v; }
-    const float far1 = (float)reach.load(std::memory_order_relaxed); if (far1 <= 0 || scene.frame < 600) return;
+    static std::atomic<UINT64> readAt{ ~0ull }; static std::atomic<int> reach{ 0 }, only{ -1 };   // "N,R": reason R alone (0 other accumulator, 1 distant LOD, 5 alpha, 6 type)
+    if (readAt.load(std::memory_order_relaxed) != scene.frame / 64) { readAt = scene.frame / 64; char e[16]; int v = 0, o = -1; if (GetEnvironmentVariableA("F4RHI_SKIPLOG", e, sizeof e)) sscanf_s(e, "%d,%d", &v, &o); only = o; reach = v == 1 ? 400 : v; }
+    const float far1 = (float)reach.load(std::memory_order_relaxed); if (far1 <= 0 || scene.frame < 600 || (only.load(std::memory_order_relaxed) >= 0 && only.load(std::memory_order_relaxed) != reason)) return;
     float d[3] = { r.xf[12] - g_cameraPos[0], r.xf[13] - g_cameraPos[1], r.xf[14] - g_cameraPos[2] };
     if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > far1 * far1) return;
     static std::mutex m; static std::unordered_map<const void*, int> said; std::lock_guard<std::mutex> hold(m);
@@ -2406,7 +2408,7 @@ static void SceneGeometry(const void* accumulator, const void* geometry, const v
     // shapes also cover the loaded area, where the real geometry is: the main view hides that part, the shadow views do not.
     if (r.flags & (3ull << 33)) {
         if (LodCensusOn()) { const int v = shadowView ? 1 : 0, k = (r.flags >> 33 & 1) ? 0 : 1; g_lodSeen[v][k].fetch_add(1, std::memory_order_relaxed); g_lodSeenTris[v][k].fetch_add(r.triangles < 4000000 ? r.triangles : 0, std::memory_order_relaxed); if (r.flags >> 9 & 1) g_lodSeenCast[v].fetch_add(1, std::memory_order_relaxed); }   // counted only: refused as before
-        ++scene.skipped[SKIP_LOD]; return; }
+        Skip(SKIP_LOD, geometry, r); return; }
     // The loaded cells' land (flag 14, a landscape's many textures): always solid. The game marks only some of its pieces with the depth hint (none of
     // those with flag 46), and the others were left out of the structure: no bounce, no shadow, no lake bed there, and a line in the water at the cell's edge.
     if (LandIn() && r.flags >> 14 & 1) hints |= 1u << 25;
@@ -2887,7 +2889,7 @@ static bool RayViewReady()
         // A tile is 128 x 128 whatever the texture's size. Twigs a few texels wide in a 4096 texture are thinner than a tile's texel: averaged, they fall under the test's threshold, and a tree of a
         // texture mod let all of the sun through (Vault Boy 101, Pine Forest Redone). The vertex shader measures what share of the texture itself passes the test (4096 points of its first mip) and
         // finds the factor that lets the same share of the tile pass; leaves that are wide enough keep factor 1. F4RHI_CUTCOVER=0: as it was.
-        static const char kTile[] = "Texture2D<float4> t : register(t0); SamplerState s : register(s0); cbuffer C : register(b0) { float ref; float3 pad; };\n"
+        static const char kTile[] = "Texture2D<float4> t : register(t0); SamplerState s : register(s0); cbuffer C : register(b0) { float ref, cut; float2 pad; };\n"
             "struct V { float4 pos : SV_Position; nointerpolation float gain : GAIN; };\n"
             "float2 Point(uint k) { return frac(0.5 + k * float2(0.7548776662, 0.5698402910)); }\n"
             "float Share(float gain, float lod) { float n = 0; [loop] for (uint k = 0; k < 4096; ++k) n += t.SampleLevel(s, Point(k), lod).a * gain >= ref; return n / 4096; }\n"
@@ -2897,12 +2899,23 @@ static bool RayViewReady()
             "    float want = 0; [loop] for (uint k = 0; k < 4096; ++k) want += t.Load(int3(Point(k) * float2(w, h), 0)).a >= ref; want /= 4096;\n"
             "    if (want <= 0 || Share(1, lod) >= want * 0.95) return o;\n"
             "    float lo = 1, hi = 8; [loop] for (uint i = 0; i < 7; ++i) { float mid = sqrt(lo * hi); if (Share(mid, lod) < want) lo = mid; else hi = mid; } o.gain = hi; return o; }\n"
-            "float4 ps(V v) : SV_Target { float4 c = t.Sample(s, frac(v.pos.xy / 128.0)); c.a = saturate(c.a * v.gain); return c; }\n";   // tiles lie on a 128-pixel grid
+            "float4 ps(V v) : SV_Target { float4 c = t.Sample(s, frac(v.pos.xy / 128.0)); c.a = saturate(c.a * v.gain); return c; }\n"
+            // the fine mask (rt_common.hlsli, CutBit): 64 x 128 texels a tile, each 8 x 4 yes or no
+            "float4 mask(V v) : SV_Target {\n"
+            "    uint2 px = uint2(v.pos.xy), cell = uint2(px.x % 64, px.y % 128) * uint2(8, 4); uint4 o = 0;\n"
+            "    for (uint y = 0; y < 4; ++y) for (uint x = 0; x < 8; ++x) o[y] |= (t.SampleLevel(s, (cell + uint2(x, y) + 0.5) / 512.0, 0).a >= cut ? 1u : 0u) << x;\n"
+            "    return o / 255.0; }\n";   // tiles lie on a 128-pixel grid
         ComPtr<ID3DBlob> tilePs, tileVs;
         step = 12; if (FAILED(hr = D3DCompile(kTile, sizeof kTile - 1, "tile", nullptr, nullptr, "ps", "ps_5_0", 0, 0, &tilePs, &err))) break;
         step = 13; if (FAILED(hr = g.device11->CreatePixelShader(tilePs->GetBufferPointer(), tilePs->GetBufferSize(), nullptr, &scene.atlasPs))) break;
         if (FAILED(hr = D3DCompile(kTile, sizeof kTile - 1, "tile", nullptr, nullptr, "vs", "vs_5_0", 0, 0, &tileVs, &err))) break;
         if (FAILED(hr = g.device11->CreateVertexShader(tileVs->GetBufferPointer(), tileVs->GetBufferSize(), nullptr, &scene.atlasVs))) break;
+        if (RtNextFlags() && !EnvIs("F4RHI_CUTMASK", "0")) {   // the rhi\rt passes' finer mask, 32 MB (a failure leaves them the tiles' alpha)
+            ComPtr<ID3DBlob> maskPs; D3D11_TEXTURE2D_DESC ms = s; ms.Width = 32 * 64; ms.Height = 32 * 128; HRESULT mh;
+            if (SUCCEEDED(mh = D3DCompile(kTile, sizeof kTile - 1, "tile", nullptr, nullptr, "mask", "ps_5_0", 0, 0, &maskPs, &err)) && SUCCEEDED(mh = g.device11->CreatePixelShader(maskPs->GetBufferPointer(), maskPs->GetBufferSize(), nullptr, &scene.maskPs))
+                && SUCCEEDED(mh = ShareAs(ms, scene.mask11, scene.mask12)) && SUCCEEDED(mh = g.device11->CreateRenderTargetView(scene.mask11.Get(), nullptr, &scene.maskRtv))) Log("rt passes: the fine mask of the cut-out textures is ready, 512 x 512 a texture, 32 MB");
+            else { Log("rt passes: no fine mask of the cut-out textures (0x%08lx)", mh); scene.maskRtv.Reset(); scene.mask11.Reset(); scene.mask12.Reset(); }
+        }
         { D3D11_BUFFER_DESC bd = {}; bd.ByteWidth = 16; bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER; if (FAILED(hr = g.device11->CreateBuffer(&bd, nullptr, &scene.atlasCb))) break; }
         D3D11_SAMPLER_DESC sd = {}; sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR; sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_WRAP; sd.MaxLOD = D3D11_FLOAT32_MAX; sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
         step = 14; if (FAILED(hr = g.device11->CreateSamplerState(&sd, &scene.atlasSampler))) break;
@@ -2981,8 +2994,13 @@ static void AtlasService()
         }
         const UINT across = kAtlasSize / kTileSize;
         D3D11_VIEWPORT v = { (float)(q.tile % across * kTileSize), (float)(q.tile / across * kTileSize), (float)kTileSize, (float)kTileSize, 0, 1 };
-        c->RSSetViewports(1, &v); static const bool cover = !EnvIs("F4RHI_CUTCOVER", "0"); const float ref[4] = { cover ? q.ref / 255.0f : 0.0f }; c->UpdateSubresource(scene.atlasCb.Get(), 0, nullptr, ref, 0, 0);
+        c->RSSetViewports(1, &v); static const bool cover = !EnvIs("F4RHI_CUTCOVER", "0"); const float ref[4] = { cover ? q.ref / 255.0f : 0.0f, (q.ref ? q.ref : 128) / 255.0f }; c->UpdateSubresource(scene.atlasCb.Get(), 0, nullptr, ref, 0, 0);
         c->VSSetShaderResources(0, 1, &q.srv); c->PSSetShaderResources(0, 1, &q.srv); c->Draw(3, 0);
+        if (scene.maskRtv) {
+            ID3D11RenderTargetView* mt = scene.maskRtv.Get(); c->OMSetRenderTargets(1, &mt, nullptr); c->PSSetShader(scene.maskPs.Get(), nullptr, 0); c->PSSetConstantBuffers(0, 1, scene.atlasCb.GetAddressOf());
+            D3D11_VIEWPORT mv = { (float)(q.tile % across * 64), (float)(q.tile / across * 128), 64, 128, 0, 1 }; c->RSSetViewports(1, &mv); c->Draw(3, 0);
+            ID3D11RenderTargetView* rt = scene.atlasRtv.Get(); c->OMSetRenderTargets(1, &rt, nullptr); c->PSSetShader(scene.atlasPs.Get(), nullptr, 0);
+        }
         scene.tileReady[q.tile] = 1; ++scene.tilesDrawn;
     }
     if (any) { ComPtr<ID3D11CommandList> cl; if (SUCCEEDED(c->FinishCommandList(FALSE, &cl))) g.context11->ExecuteCommandList(cl.Get(), TRUE); }
@@ -3301,10 +3319,13 @@ static void PickTris(const void* geo, bool merged, const unsigned char* v, UINT 
             hits->push_back(x); }
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
+static void KeyText(const void* key, char* out, size_t room) { __try { const char* s = (const char*)key + 0x18; size_t n = 0; for (; n + 1 < room && s[n] >= 32 && s[n] < 127; ++n) out[n] = s[n]; out[n] = 0; } __except (EXCEPTION_EXECUTE_HANDLER) { out[0] = '?'; out[1] = 0; } }
+static void SaveShot(int number, UINT64 frame, ID3D11Texture2D* source, const char* prefix);
 static void Pick(const RayViewArgs& a)
 {
-    static char list[256]; static const bool on = GetEnvironmentVariableA("F4RHI_PICK", list, sizeof list) > 0; static char last[64] = "";
-    if (!on || strncmp(g_shotName, "pick", 4) || !strcmp(last, g_shotName)) return; strcpy_s(last, g_shotName);
+    static char list[256]; static char last[64] = "";
+    g_pickLod = EnvIs("F4RHI_PICKLOD", "1") && GetEnvironmentVariableA("F4RHI_PICK", list, sizeof list) > 0;
+    if (strncmp(g_shotName, "pick", 4) || !strcmp(last, g_shotName)) return; strcpy_s(last, g_shotName); if (!GetEnvironmentVariableA("F4RHI_PICK", list, sizeof list)) return;
     for (const char* s = list; s && *s; s = strchr(s, ';') ? strchr(s, ';') + 1 : nullptr) {
         float x = 0, y = 0; if (sscanf_s(s, "%f,%f", &x, &y) != 2) continue; float e[2][3];
         for (int k = 0; k < 2; ++k) { const float c[4] = { x * 2 - 1, 1 - y * 2, k ? 0.5f : 0.0f, 1 }; float w[4]; for (int r = 0; r < 4; ++r) w[r] = a.clipToWorld[r * 4] * c[0] + a.clipToWorld[r * 4 + 1] * c[1] + a.clipToWorld[r * 4 + 2] * c[2] + a.clipToWorld[r * 4 + 3] * c[3]; for (int i = 0; i < 3; ++i) e[k][i] = w[i] / w[3] + (scene.usePosAdjust ? a.posAdjust[i] : 0); }
@@ -3322,6 +3343,21 @@ static void Pick(const RayViewArgs& a)
             PickTris(it.first, false, r.vdata, st, (r.desc >> 54) & 1, r.vertices, (const unsigned short*)r.idata, r.triangles, xf, e[0], d, (r.desc >> 45) & 1 ? (UINT)((r.desc >> 8) & 0xf) * 4 : 0, ColorOffset(r.desc, st), nullptr, nullptr, &hits); }
         }
         std::sort(hits.begin(), hits.end(), [](const PickHit& p, const PickHit& q) { return p.t < q.t; });
+        {   // the distant LOD over the same line: counted apart, named by shape
+            std::vector<PickHit> far2; std::lock_guard<std::mutex> hold(g_pickLodLock);
+            for (auto& it : g_pickLodSeen) { GeomRead r = {}; if (!ReadGeometry((const char*)it.first, &r) || !(r.flags & (3ull << 33)) || r.skinned) continue; std::shared_ptr<Readback> keep; if (!EnsureCpuData(r, keep)) continue; const UINT st = (UINT)(r.desc & 0xf) * 4; if (st < 8) continue;   // (an address may hold another thing by now)
+                PickTris(it.first, false, r.vdata, st, (r.desc >> 54) & 1, r.vertices, (const unsigned short*)r.idata, r.triangles, r.xf, e[0], d, (r.desc >> 45) & 1 ? (UINT)((r.desc >> 8) & 0xf) * 4 : 0, 0, nullptr, nullptr, &far2); }
+            far2.erase(std::remove_if(far2.begin(), far2.end(), [](const PickHit& p) { return !(p.t > 0); }), far2.end());
+            std::sort(far2.begin(), far2.end(), [](const PickHit& p, const PickHit& q) { return p.t < q.t; });
+            Log("pick   distant LOD on the same line: %zu hits in %zu shapes", far2.size(), g_pickLodSeen.size());
+            for (size_t i = 0; i < far2.size() && i < 8; ++i) { GeomRead r = {}; ReadGeometry((const char*)far2[i].geometry, &r); char name[96] = "?"; ReadName((const char*)far2[i].geometry, name, sizeof name); Log("pick   LOD %.1f units: '%s' %p, triangle %u of %u, alpha flags 0x%x", far2[i].t, name, far2[i].geometry, far2[i].tri, r.triangles, r.alphaFlags); }
+        }
+        for (const PickHit& h : hits) {   // the texture a cut-out's tile is drawn from, once each
+            static std::vector<const void*> told; CutRead cr = {}; if (!ReadCutout((const char*)h.geometry, &cr) || std::find(told.begin(), told.end(), cr.key) != told.end()) continue; told.push_back(cr.key);
+            char tex[160]; KeyText(cr.key, tex, sizeof tex);
+            if (ID3D11ShaderResourceView* v = FindSrv(cr.gtex)) { D3D11_SHADER_RESOURCE_VIEW_DESC vd = {}; v->GetDesc(&vd); ComPtr<ID3D11Resource> res; v->GetResource(&res); ComPtr<ID3D11Texture2D> t2; D3D11_TEXTURE2D_DESC td = {}; if (res && SUCCEEDED(res.As(&t2))) t2->GetDesc(&td);
+                Log("pick   texture '%s': %u x %u, %u mips, format %d, the view from mip %u on (%d mips), least detail clamp %.1f; tile %u", tex, td.Width, td.Height, td.MipLevels, (int)td.Format, vd.Texture2D.MostDetailedMip, (int)vd.Texture2D.MipLevels, res ? g.context11->GetResourceMinLOD(res.Get()) : -1.0f, scene.tiles.count(cr.key) ? scene.tiles[cr.key] + 1 : 0); v->Release(); } }
+        if (s == list && !strncmp(g_shotName, "picksun", 7)) { if (scene.atlas11) SaveShot(0, scene.frame, scene.atlas11.Get(), "pickatlas"); if (scene.mask11) SaveShot(0, scene.frame, scene.mask11.Get(), "pickmask"); }
         Log("pick %s at %.3f,%.3f: from %.1f %.1f %.1f along %.3f %.3f %.3f: %zu hits", g_shotName, x, y, e[0][0], e[0][1], e[0][2], d[0], d[1], d[2], hits.size());
         for (size_t i = 0; i < hits.size() && i < 24; ++i) { const PickHit& h = hits[i]; GeomRead r = {}; ReadGeometry((const char*)h.geometry, &r); char name[96] = "?"; ReadName((const char*)h.geometry, name, sizeof name); CutRead cr = {}; const bool rc = ReadCutout((const char*)h.geometry, &cr); const SceneInstance& si = scene.instances[h.geometry];
             auto bl = scene.blas.find(si.key); const float w0 = 1 - h.u - h.v; auto uvAt = [&](int c) { float s_ = 0; const float w[3] = { w0, h.u, h.v }; for (int k = 0; k < 3; ++k) s_ += w[k] * HalfToFloat((unsigned short)(h.uv[k] >> (16 * c))); return s_; };
@@ -3533,7 +3569,7 @@ static void RayViewBuild(const RayViewArgs& a)
             else if (d.Flags & D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE) {   // a cut-out: the atlas (material texture 0) and its tile; without coordinates in the pool it stays solid
                 if (it->second.attrBase != ~0u && it->second.attrUv) {
                     const float across = (float)(kAtlasSize / kTileSize), tx = (float)((tile - 1) % (kAtlasSize / kTileSize)), ty = (float)((tile - 1) / (kAtlasSize / kTileSize));
-                    rec.flags = rtp::INST_CUTOUT | rtp::INST_UV | (it->second.attrPre ? rtp::INST_VALPHA : 0); rec.tex = 0; rec.alphaRef = instances[k].alphaRef; rec.albedo[0] = rec.albedo[1] = rec.albedo[2] = 1;
+                    rec.flags = rtp::INST_CUTOUT | rtp::INST_UV | (it->second.attrPre ? rtp::INST_VALPHA : 0) | (scene.mask12 && !(g_rtTune & 524288) ? rtp::INST_MASK : 0) /* "rttune 524288": the coarse tiles */; rec.tex = 0; rec.alphaRef = instances[k].alphaRef; rec.albedo[0] = rec.albedo[1] = rec.albedo[2] = 1;
                     rec.uvRect[0] = tx / across; rec.uvRect[1] = ty / across; rec.uvRect[2] = rec.uvRect[3] = 1 / across;
                 }
             } else if (it->second.attrUv) rec.flags = rtp::INST_UV;   // (the mesh carries coordinates although this instance is not cut out: the layout flag must still say so)
@@ -6133,7 +6169,7 @@ static bool PathRender(const rtp::Frame& f, rtp::Frame& used, const double* clip
         p.madeW = 0; rn.path.settings.pathTrace = true;
         if (!rn.path.Init(rt.device.Get(), dv.width, dv.height, 16, p.ratio)) { Log("path tracing: Init failed (%s); off", rn.path.Error()); p.failed = true; p.on.store(0); return false; }
         rn.path.mark = [](ID3D12GraphicsCommandList4* l, const char* name) { Crumb(l, name); g_gpuTime.Mark(l, strstr(name, "upsample") ? "path upsample" : strstr(name, "temporal") || strstr(name, "atrous") ? "path denoise" : strstr(name, "spatial") ? "path reuse" : "path trace"); };
-        rn.path.SetMaterialTexture(0, scene.atlas12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM); if (scene.table12) rn.path.SetMaterialTexture(1, scene.table12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM);
+        rn.path.SetMaterialTexture(0, scene.atlas12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM); if (scene.mask12) rn.path.SetMaterialTexture(5, scene.mask12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM); if (scene.table12) rn.path.SetMaterialTexture(1, scene.table12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM);
         if (g_lodAlpha.t12) rn.path.SetMaterialTexture(2, g_lodAlpha.t12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM);
         p.matBound = false; p.madeW = dv.width; p.madeH = dv.height; p.madeRatio = p.ratio; Log("path tracing: ready at %ux%u, a pixel of the trace for %u x %u; %.0f MB of textures", dv.width, dv.height, p.ratio, p.ratio, rn.path.TextureBytes() / 1048576.0);
     }
@@ -6241,7 +6277,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
                 rn.useRestir = true;
                 rn.restir.denoiser = [](ID3D12GraphicsCommandList4* l, const rtp::RestirDenoise& io) { return rn.passes.NrdRadiance(l, io.noisy, io.dest, io.reset); };   // NRD's ReLAX while F4RHI_RTDENOISE=nrd is running (false: the own denoiser of rtp::RestirGi takes the frame)
                 rn.restir.mark = [](ID3D12GraphicsCommandList4* l, const char* name) { Crumb(l, name); g_gpuTime.Mark(l, strstr(name, "upsample") ? "gi upsample" : strstr(name, "temporal") || strstr(name, "atrous") ? "gi denoise" : "gi trace"); };   // (prep, sample, spatial: the trace)
-                rn.restir.SetMaterialTexture(0, scene.atlas12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM); if (scene.table12) rn.restir.SetMaterialTexture(1, scene.table12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM);
+                rn.restir.SetMaterialTexture(0, scene.atlas12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM); if (scene.mask12) rn.restir.SetMaterialTexture(5, scene.mask12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM); if (scene.table12) rn.restir.SetMaterialTexture(1, scene.table12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM);
                 rtp::RestirSettings& s = rn.restir.settings; char e[32];   // the peel-back switches (docs/port/rt_restir_gi.md section 6)
                 s.temporal = !EnvIs("F4RHI_GI_RESTIR_TEMPORAL", "0"); s.spatial = !EnvIs("F4RHI_GI_RESTIR_SPATIAL", "0"); s.visibility = !EnvIs("F4RHI_GI_RESTIR_VISIBILITY", "0"); s.denoise = !EnvIs("F4RHI_RTDENOISE", "0");
                 if (GetEnvironmentVariableA("F4RHI_GI_RESTIR_VALIDATE", e, sizeof e)) { const int v = atoi(e); s.validate = v > 0; if (v > 1 && v <= 64) s.validateEvery = (UINT)v; }
@@ -6258,7 +6294,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
         rn.passes.settings.giTextures = !rn.useRestir;   // (the plain indirect pass's own textures: not made when ReSTIR has the indirect light)
         if (RtNextFlags() & (3 | 8)) {   // (reflections alone have their own textures: these passes' are not made)
         if (!rn.passes.Init(rt.device.Get(), dv.width, dv.height, 16)) { Log("rt passes: Init failed (%s); off", rn.passes.Error()); rn.failed = true; return 0; }
-        rn.passes.SetMaterialTexture(0, scene.atlas12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM);   // the cut-out atlas; RtInstance.uvRect picks the tile
+        rn.passes.SetMaterialTexture(0, scene.atlas12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM); if (scene.mask12) rn.passes.SetMaterialTexture(5, scene.mask12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM);   // the cut-out atlas; RtInstance.uvRect picks the tile
         if (scene.table12) rn.passes.SetMaterialTexture(1, scene.table12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM);   // the colour table; uvRect is one texel
         startNrd();
         startRegen();
@@ -6500,7 +6536,7 @@ static int RtNextRun(const game::RendererData* rd, const UINT* rtIds, const UINT
         const D3D12_RESOURCE_STATES kRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         if (g_lodAlpha.bind && g_lodAlpha.t12) { g_lodAlpha.bind = false; rn.passes.SetMaterialTexture(2, g_lodAlpha.t12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM); if (rn.useRestir) rn.restir.SetMaterialTexture(2, g_lodAlpha.t12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM); if (pathTune.madeW) rn.path.SetMaterialTexture(2, g_lodAlpha.t12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM); }   // F4RHI_LODCASTERS_TREES: the LOD atlas copy (also after the passes were made again: bind is set there)
         f.material = rn.matNow ? rn.mat12.Get() : nullptr; if (f.material) f.c.flags |= rtp::FLAG_SKIN;
-        ID3D12Resource* in[8] = { dv.depth12.Get(), dv.extra12[0].Get(), dv.extra12[1].Get(), scene.atlas12.Get(), scene.table12.Get(), litNow ? rn.lit12.Get() : nullptr, g_lodAlpha.t12.Get(), f.material };
+        ID3D12Resource* in[9] = { scene.mask12.Get(), dv.depth12.Get(), dv.extra12[0].Get(), dv.extra12[1].Get(), scene.atlas12.Get(), scene.table12.Get(), litNow ? rn.lit12.Get() : nullptr, g_lodAlpha.t12.Get(), f.material };
         for (ID3D12Resource* r : in) if (r) Transition(r, D3D12_RESOURCE_STATE_COMMON, kRead);
         if (MatDebug() & 1) { static int said = 0; if (said++ < 8) { auto va = [](const char* n, ID3D12Resource* r) { if (r) Log("matdebug: %s %llx + %llx", n, (unsigned long long)r->GetGPUVirtualAddress(), (unsigned long long)r->GetDesc().Width); };
             Log("matdebug: frame %d, %zu meshes, tlas %llx, %ld instances with tiles", said, scene.blas.size(), (unsigned long long)scene.tlasAddress, g_mat.instances); va("attributes", scene.attrPool.Get()); va("coordinates", scene.uvPool.Get()); va("records", scene.instBuffer.Get()); va("upload", scene.upload.Get()); va("scratch", scene.scratch.Get()); va("lights", rn.lightBuf.Get()); va("grid", rn.gridBuf.Get());
@@ -7008,7 +7044,7 @@ __declspec(dllexport) int __cdecl F4RHI_LightShadows(int stage, void* light, uns
     subq::BeforeReset(g.list.Get()); g.list->Reset(List12Allocator(), nullptr);   // (no wait for our previous list: RayViewBuild, which RtNextRun ran above, waited for last frame's; F4RHI_LISTWAIT=1 waits here as before)
     Crumb(g.list.Get(), "LIST lamps");   // hitch-s1d
     const D3D12_RESOURCE_STATES kRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-    ID3D12Resource* in[7] = { dv.depth12.Get(), dv.extra12[0].Get(), dv.extra12[1].Get(), scene.atlas12.Get(), ls.in12[0].Get(), ls.in12[1].Get(), g_lodAlpha.t12.Get() };
+    ID3D12Resource* in[8] = { scene.mask12.Get(), dv.depth12.Get(), dv.extra12[0].Get(), dv.extra12[1].Get(), scene.atlas12.Get(), ls.in12[0].Get(), ls.in12[1].Get(), g_lodAlpha.t12.Get() };
     for (ID3D12Resource* r : in) if (r) Transition(r, D3D12_RESOURCE_STATE_COMMON, kRead);
     g_gpuTime.Mark(g.list.Get(), "lights inputs");
     { const bool rr = RawLight(); rn.passes.settings.lightsRaw = rr; if (rr) f.c.flags |= rtp::FLAG_WHITE_NOISE; }   // Ray Reconstruction denoises the composed frame: the lamps hand over one-ray estimates, nothing carried between frames (as a hook answering DENOISE_RAW, from the first frame)

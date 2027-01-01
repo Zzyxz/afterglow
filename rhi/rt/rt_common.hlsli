@@ -109,6 +109,7 @@ static uint g_rtBody = RT_BODY_ALL;
 #define RT_INST_THIN_TRI 32u  // with RT_INST_THIN and RT_INST_UV: only the triangles whose normal word in triAttr has bit 0 set are thin; the others stop the ray (a trunk drawn with the leaves' material: rt_thin.h)
 #define RT_INST_NOGLOW  64u  // its glow is in the lights' lists as lights of its own (F4RHI_EMISSIVE_LIGHTS, rt_emissive.h): the indirect light's hits leave its emissive out (reflections still show it)
 #define RT_INST_VALPHA 128u  // with RT_INST_CUTOUT: the alpha test takes the texture's alpha times the vertices' (three bytes a triangle, triangle t at g_triAttr[attrBase - 1 - t]): skirts that fade out over solid texture
+#define RT_INST_MASK   512u  // with RT_INST_CUTOUT and the atlas (g_matTex 0): the alpha test reads the fine mask (g_matTex 5; CutBit below) in place of the tile's alpha
 #define RT_INST_MAT    256u  // a solid thing whose material has a tile of the path tracer's sheets (rt_mat_game.inl; g_matTex 3 and 4): alphaRef is the tile, and g_triAttr[attrBase - 1 - t] triangle t's tangent
 struct RtInstance {
     uint   attrBase;   // where the mesh's triangles start in g_triAttr, ~0: none
@@ -247,14 +248,23 @@ float3 HitNormalObject(RtInstance i, uint prim)
     if (i.attrBase == ~0u) return 0;
     return OctDecode(g_triAttr[i.attrBase + ((i.flags & RT_INST_UV) ? prim * 4 + 3 : prim)]);
 }
+// The fine mask of the cut-out textures: 512 x 512 yes or no a tile, taken from the texture's first mip with the object's own threshold; a texel of g_matTex 5 holds 8 x 4 of them, a byte a row.
+// The tiles of 128 x 128 made lumps of the twigs of a 4096 texture that covers a whole tree, or nothing (Vault Boy 101, 2027-01-01). Laid out as the atlas is: 32 x 32 tiles.
+bool CutBit(RtInstance i, float2 uv)
+{
+    uint2 b = min(uint2(frac(uv) * 512), 511), tile = uint2(i.uvRect.xy * 32 + 0.25);
+    uint4 rows = uint4(g_matTex[5].Load(int3(tile * uint2(64, 128) + (b >> uint2(3, 2)), 0)) * 255 + 0.5);
+    return (rows[b.y & 3] >> (b.x & 7)) & 1;
+}
 // Colour (texture times albedo, linear) and alpha at a hit.
 float4 Material(RtInstance i, float2 uv)
 {
+    const bool mask = (i.flags & RT_INST_MASK) != 0; if (mask && !CutBit(i, uv)) return 0;
     float4 c = float4(i.albedo, 1);
     if (i.tex != ~0u) {
         float4 t = g_matTex[NonUniformResourceIndex(i.tex)].SampleLevel(g_clampSampler, i.uvRect.xy + frac(uv) * i.uvRect.zw, 0);
         if (g_flags & RT_FLAG_TEX_GAMMA) t.rgb = pow(t.rgb, 2.2);
-        c *= t;
+        c *= t; if (mask) c.a = 1;
     }
     return c;
 }

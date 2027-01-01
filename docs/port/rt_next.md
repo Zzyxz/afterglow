@@ -745,3 +745,13 @@ blotchy; `interior_512_lights_denoised` is saturated at the picture's gain.
 - Per registration `ReadSurface` adds a pointer walk and a shared-lock lookup on the registering threads (only with
   `F4RHI_GI=1`); not measured.
 - Two-device mode is untested as before.
+
+## Cut-out textures: drawn anew, and a fine mask (0.9.0)
+
+Found with the Vault Boy 101 collection (517 mods, 2027-01-01).
+
+- A tile of the atlas and an entry of the colour table were drawn once, at first sight, and keyed by the texture's name entry. The game puts another view in the texture's place when the large one has loaded; the tile kept the stand-in. `Scene::TexSeen` remembers the view a tile was drawn from. It is drawn again 2 and 10 seconds later, and whenever the view has changed (looked at every 32 to 47 frames). In two places of the collection 231 tiles and 947 colours came from another texture than at first; in Sanctuary without mods 0 and 6. `F4RHI_TILEAGAIN=0`: as before.
+- The registering threads hold scene.lock shared on the usual path: they only ask `TileDue` there; `TileFor` writes with the lock to itself. (A first version wrote under the shared lock: a view released twice, crash while loading.)
+- The fine mask: 32 x 32 tiles of 64 x 128 texels, each texel 8 x 4 yes-or-no bits, 32 MB, g_matTex 5, drawn with the atlas tile. `CutBit` in rt_common.hlsli, RT_INST_MASK. `Material` returns 0 at a hole without reading the colour. `F4RHI_CUTMASK=0`, console `rttune 524288`: the coarse tiles. The tiles' own alpha now keeps the share of the texture that passes the test (`F4RHI_CUTCOVER=0`: plain average).
+- Tests: `shot picksunNAME` with F4RHI_PICK="x,y;..." lists what lies between a point of the picture and the sun and saves both sheets as pictures; `env F4RHI_SKIPLOG=DISTANCE,REASON` names what the ray scene leaves out.
+

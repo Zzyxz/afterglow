@@ -19,6 +19,8 @@
 
 ### Fixed
 
+- **Shadows and bounced light of leaves, vines, fences and grates with large textures.** The ray-traced scene kept a small copy of each texture, drawn once. When the game brought the real texture in later, which it does with most 2K and 4K texture mods, the copy stayed wrong: in one large mod list 231 see-through textures and 947 surface colours. They are now drawn again when the game swaps a texture.
+- **Finer see-through shadows.** What lets light through is now kept at 512 x 512 for each texture instead of 128 x 128, so thin twigs and wires keep their shape. It takes 32 MB of video memory.
 - **DLSS Ray Reconstruction with ReSTIR: no more crawling grain on walls.** ReSTIR keeps good rays over several frames and shares them between neighbours, which our own denoiser is made for; NVIDIA's model took the repeated rays for detail. With Ray Reconstruction on, plain rays, one for every pixel, now take ReSTIR's place. Path tracing with Ray Reconstruction drops its ray reuse for the same reason. ReSTIR stays as it is with every other upscaler and denoiser.
 - **DLSS Ray Reconstruction: the flickering dots on your hands and weapon in dark rooms are gone**, with ray-traced bounced light and with path tracing. The brightness is unchanged.
 - **Metal from mods looked wrong**, above all on 1.11.240 since 0.8.3, such as dpillari's power armors and weapons and PrincessAries' Mechanist armor.

@@ -209,7 +209,7 @@ static bool ReflectRun12(const rtp::Frame& frame, bool reset)
         rfl.width = rfl.height = 0; rfl.pass.settings.ratio = rfl.madeRatio = ratio; rfl.pass.settings.rawOut = rfl.madeRaw = raw; rfl.pass.settings.denoise = rfl.denoiseAsked && !raw;
         if (!rfl.pass.Init(rt.device.Get(), dv.width, dv.height, 16)) { Log("rt reflections: Init failed (%s); off", rfl.pass.Error()); rfl.failed = true; return false; }
         rfl.pass.mark = [](ID3D12GraphicsCommandList4* l, const char* name) { Crumb(l, name); g_gpuTime.Mark(l, !strcmp(name, "reflect trace") ? "reflections trace" : !strcmp(name, "reflect water") ? "reflections water" : !strcmp(name, "reflect resolve") ? "reflections resolve" : "reflections filter"); };   // the "gpu time:" line
-        rfl.pass.SetMaterialTexture(0, scene.atlas12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM);
+        rfl.pass.SetMaterialTexture(0, scene.atlas12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM); if (scene.mask12) rfl.pass.SetMaterialTexture(5, scene.mask12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM);
         if (scene.table12) rfl.pass.SetMaterialTexture(1, scene.table12.Get(), DXGI_FORMAT_R8G8B8A8_UNORM);
         rfl.width = dv.width; rfl.height = dv.height; reset = true; rfl.matBound = false;
         const rtp::ReflectSettings& s = rfl.pass.settings;
